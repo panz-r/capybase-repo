@@ -1088,6 +1088,32 @@ def test_early_exit_for_near_perfect_model():
     assert tp and "early-exit" in tp[0].detail
 
 
+def test_early_exit_profile_records_base_mechanism_config():
+    """The early exit skips the mechanism DOE, but the profile it writes is
+    applied over the TOML at run time: seeding the six mechanism fields from
+    fresh defaults would replace a tuned configuration (samples=3 reads back
+    as 1, mechanisms re-off) on exactly the run that decided nothing — and
+    the early exit's own spot-check verdict was measured UNDER that tuned
+    configuration. The early exit must record the base configuration it ran
+    with, the same seed the mechanism probe's keep paths use."""
+    from capybase.probes import ModelCapability, run_calibration
+
+    cap = ModelCapability(
+        json_success_rate=1.0, mean_cot_chars=50,
+        is_thinking_model=False, follows_instructions=True, n_samples=5,
+        corpus_correct_rate=1.0, corpus_spotcheck_n=3,
+    )
+    assert cap.is_strong_model is True
+
+    client = CorpusAwareClient()
+    tuned = ModelConfig(model="m", samples=3, enable_self_consistency=True)
+    report = run_calibration(client, tuned)
+    tp = [r for r in report.results if r.name == "two_phase"]
+    assert tp and "early-exit" in tp[0].detail  # the branch this pins
+    assert report.profile.samples == 3, report.profile.samples
+    assert report.profile.enable_self_consistency is True
+
+
 def test_early_exit_does_not_fire_when_corpus_imperfect():
     """A model that parses fine (100% on the trivial probe) but gets corpus
     conflicts wrong does NOT trigger the early-exit — the DOE should run to

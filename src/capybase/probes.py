@@ -813,6 +813,24 @@ class MechanismChoices:
     enable_self_consistency: bool = False
 
 
+def _base_mechanism_kwargs(model_cfg: ModelConfig) -> dict:
+    """The BASE config's six mechanism fields, as kwargs for
+    :class:`MechanismChoices` and ``ModelProfile`` — the configuration the
+    probes actually ran with. Every keep path records this seed instead of
+    fresh defaults: the saved profile is applied OVER the TOML at run time,
+    so a default-seeded keep silently downgrades a tuned config (samples=3
+    read back as 1, two_pass=true as false) on exactly the runs that
+    decided nothing about the mechanisms.
+    """
+    return {
+        "samples": model_cfg.samples, "two_pass": model_cfg.two_pass,
+        "plan_search": model_cfg.plan_search,
+        "prompt_variants": model_cfg.prompt_variants,
+        "diverse_sampling": model_cfg.diverse_sampling,
+        "enable_self_consistency": model_cfg.enable_self_consistency,
+    }
+
+
 def _resolve_under_config(
     client: Any, model_cfg: ModelConfig, conflict, context
 ) -> tuple[Any, float]:
@@ -1483,14 +1501,10 @@ def probe_two_phase(
     # overlays every knob onto the TOML at run time — a default-seeded
     # profile silently downgraded a tuned config (samples=3 read back
     # as 1, two_pass=true as false) on exactly the runs that decided
-    # nothing.
-    best_cfg_kwargs = {
-        "samples": model_cfg.samples, "two_pass": model_cfg.two_pass,
-        "plan_search": model_cfg.plan_search,
-        "prompt_variants": model_cfg.prompt_variants,
-        "diverse_sampling": model_cfg.diverse_sampling,
-        "enable_self_consistency": model_cfg.enable_self_consistency,
-    }
+    # nothing. (The seed itself is _base_mechanism_kwargs — shared with
+    # the early-exit's initialization, the one branch that skips this
+    # probe entirely.)
+    best_cfg_kwargs = _base_mechanism_kwargs(model_cfg)
     best_profile = winner_profile
 
     if best is not None and run_phase2:
@@ -1848,7 +1862,11 @@ def run_calibration(
     # The capability signals adapt WHICH factors are screened (Part 1b) and can
     # short-circuit the DOE for near-perfect models (Part 2).
     mech_cfg = e2e_cfg
-    choices = MechanismChoices()
+    # The mechanism fields start from the BASE config — the configuration the
+    # probes above ran with — not fresh defaults: a keep that records defaults
+    # replaces a tuned TOML at run time (the early exit below and the
+    # too-small-corpus guard are the keeps that never decided).
+    choices = MechanismChoices(**_base_mechanism_kwargs(model_cfg))
     existing_choices = None
     # s27-90: the DOE is INDEPENDENT of prior calibrations — baseline and
     # Phase-2 inheritance come from the TOML-known-good levels; the stored
@@ -1883,9 +1901,18 @@ def run_calibration(
                    "DOE skipped, cheap baseline locked in",
         ))
         prompt_winner = _DEFAULT_PROMPT
+        _kept_on = [name for name, on in (
+            ("two_pass", choices.two_pass),
+            ("plan_search", choices.plan_search),
+            ("prompt_variants", choices.prompt_variants),
+            ("diverse_sampling", choices.diverse_sampling),
+            ("self_consistency", choices.enable_self_consistency),
+        ) if on]
         mech_result = ProbeResult(
             "mechanisms", ok=False,
-            detail="skipped (early-exit: near-perfect model); samples=1, all off",
+            detail="skipped (early-exit: near-perfect model); base config "
+                   f"recorded (samples={choices.samples}, mechanisms "
+                   f"{'/'.join(_kept_on) or 'all off'})",
         )
         results.append(mech_result)
         pp_result = ProbeResult(
@@ -1940,11 +1967,22 @@ def run_calibration(
         results.append(pp_result)
     else:
         # s27-90: independence — an elided sweep means NO mechanism decision
-        # was made; the profile records the plain defaults.
+        # was made; the profile records the base configuration it ran with
+        # (never written under --dry-run / phase-1-only, but the report text
+        # is).
         prompt_winner = _DEFAULT_PROMPT
+        _elided_on = [name for name, on in (
+            ("two_pass", choices.two_pass),
+            ("plan_search", choices.plan_search),
+            ("prompt_variants", choices.prompt_variants),
+            ("diverse_sampling", choices.diverse_sampling),
+            ("self_consistency", choices.enable_self_consistency),
+        ) if on]
         mech_result = ProbeResult(
             "mechanisms", ok=False,
-            detail="skipped (sweep elided); samples=1, all mechanisms off",
+            detail="skipped (sweep elided); base config recorded "
+                   f"(samples={choices.samples}, mechanisms "
+                   f"{'/'.join(_elided_on) or 'all off'})",
         )
         results.append(mech_result)
         pp_result = ProbeResult(
