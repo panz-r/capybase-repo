@@ -346,7 +346,7 @@ def conflicts_with_context(
         raise ValueError(
             f"unknown calibration task {task_type!r}; "
             f"valid tasks: {', '.join(sorted(ALL_CONFLICTS_BY_TASK))}")
-    corpus = ALL_CONFLICTS_BY_TASK.get(task_type, CALIBRATION_CONFLICTS)
+    corpus = ALL_CONFLICTS_BY_TASK[task_type]
     return [
         (CalibrationConflict(
             title=c.title, unit=copy.deepcopy(c.unit),
