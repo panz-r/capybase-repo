@@ -104,6 +104,14 @@ def _int_feature(feats: dict, key: str) -> int:
     return val
 
 
+def _unit_id(outcome) -> str:
+    """The outcome's unit id: the unit object's own id when it rides
+    one, else the flat ``unit_id`` attribute, else ``"?"``."""
+    return str(getattr(outcome, "unit", None)
+               and outcome.unit.unit_id
+               or getattr(outcome, "unit_id", "") or "?")
+
+
 def _unit_evidence(outcome) -> UnitEvidence:
     """Derive one unit's evidence from a resolution-outcome object."""
     val = getattr(outcome, "validation", None)
@@ -125,8 +133,7 @@ def _unit_evidence(outcome) -> UnitEvidence:
             and not feats.get("syntax_checked")
             and feats.get("syntax_outcome") != "fail"))
     return UnitEvidence(
-        unit_id=str(getattr(outcome, "unit", None) and outcome.unit.unit_id
-                    or getattr(outcome, "unit_id", "") or "?"),
+        unit_id=_unit_id(outcome),
         # Non-model = a D-class exists (exact reuse has no "deterministic"
         # prefix but is the purest D0 — the class, not the string, decides).
         deterministic=_sc is not None,

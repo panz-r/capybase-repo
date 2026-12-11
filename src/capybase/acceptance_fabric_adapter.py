@@ -81,12 +81,6 @@ def _relevant_outcomes(outcomes):
             and not getattr(o, "superseded", False)]
 
 
-def _unit_id(outcome) -> str:
-    return str(getattr(outcome, "unit", None)
-               and outcome.unit.unit_id
-               or getattr(outcome, "unit_id", "") or "?")
-
-
 def _digest12(text: str) -> str:
     import hashlib
     return hashlib.sha256(
