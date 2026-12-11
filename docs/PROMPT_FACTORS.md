@@ -383,7 +383,7 @@ a valid stopping point. A full run is unaffected.
 The calibrated profile is written to `~/.config/capybase/model_profile.json`
 (the shared config dir, so it's available across all repos on the machine — the
 model doesn't vary by directory). Override with `[calibration]
-model_profile_path` or `--profile`. RR47-43: the ambient auto-apply on
+model_path` or `--profile`. RR47-43: the ambient auto-apply on
 rebase runs is RETIRED (the loader is a no-op shim) — the provider
 config's `profile` reference is the ONLY wiring (an unwired run
 refuses; see PROVIDER_CONFIG.md). An explicit env-var

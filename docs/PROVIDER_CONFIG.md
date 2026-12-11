@@ -146,7 +146,7 @@ CB_PROVIDER=acme ./scripts/run-live-test.sh
 ```
 
 `run-live-test.sh` consumes `capybase provider show --shell` output and
-writes the resolved endpoint + `model_profile_path` into the run's generated
+writes the resolved endpoint, model and profile into the run's generated
 config, so the rerun logs are self-describing.
 
 ## The guard
