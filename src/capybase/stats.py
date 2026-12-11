@@ -26,6 +26,7 @@ __all__ = [
     "ks_stat",
     "median",
     "mad",
+    "MAD_TO_SIGMA",
     "mad_scaled",
     "trimmed",
     "huber_loss",
@@ -277,15 +278,22 @@ def mad(xs: list[float]) -> float:
     return median([abs(x - m) for x in xs])
 
 
-def mad_scaled(xs: list[float]) -> float:
-    """MAD scaled to estimate σ: ``mad(xs) * 1.4826``.
+#: The conventional normal-consistency constant — MAD × MAD_TO_SIGMA
+#: estimates σ under mild normality. stats.mad_scaled applies it to a
+#: sample; the embeddings calibration's drift yardstick imports it to
+#: scale a stored baseline MAD. One definition, no second literal.
+MAD_TO_SIGMA = 1.4826
 
-    The 1.4826 factor is the conventional normal-consistency constant, so
+
+def mad_scaled(xs: list[float]) -> float:
+    """MAD scaled to estimate σ: ``mad(xs) * MAD_TO_SIGMA``.
+
+    The MAD_TO_SIGMA factor is the conventional normal-consistency constant, so
     ``mad_scaled`` approximates the standard deviation under mild assumptions
     while keeping MAD's 50% breakdown. Use this where a σ-interpretation matters
     (e.g. choosing a Huber cutoff k·σ); use :func:`mad` for the raw statistic.
     """
-    return mad(xs) * 1.4826
+    return mad(xs) * MAD_TO_SIGMA
 
 
 def trimmed(xs: list[float], pct: float = 5.0) -> list[float]:

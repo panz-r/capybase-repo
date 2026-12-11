@@ -36,6 +36,7 @@ from capybase.stats import (
     isotonic_fit,
     ks_stat,
     mad as _mad,
+    MAD_TO_SIGMA as _MAD_TO_SIGMA,
     median as _median,
     percentile as _percentile,
 )
@@ -704,9 +705,9 @@ def _failed(model: str, notes: list[str]) -> EmbeddingCalibration:
 # A median shift is "large" relative to the baseline's own robust spread.
 _MEDIAN_SHIFT_K = 2.0
 # The envelope persists RAW MADs (summary statistics, not score lists), so
-# the location yardstick scales the stored MAD to a σ estimate here — the
-# same normal-consistency factor stats.mad_scaled applies to a sample.
-_MAD_TO_SIGMA = 1.4826
+# the location yardstick scales the stored MAD to a σ estimate — with the
+# normal-consistency factor stats owns (MAD_TO_SIGMA, imported above; the
+# constant stats.mad_scaled multiplies by).
 # A scale (MAD) change outside this ratio band signals dispersion drift.
 _MAD_RATIO_BAND = (0.5, 2.0)
 # A KS-separation swing larger than this flags a class-separation change.
