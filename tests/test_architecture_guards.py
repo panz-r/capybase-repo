@@ -528,3 +528,22 @@ def test_no_tracked_python_file_emits_a_syntax_warning():
     found = _syntax_warnings(planted, "planted.py")
     assert len(found) == 2 and "invalid escape" in found[0], found
     assert "always true" in found[1], found
+
+
+def test_no_vestigial_true_and_gate_under_src():
+    """No gate under ``src/`` opens on a ``True and`` constant.
+
+    A switch purge that removed the flag left the ``True and`` constant
+    opening the gate: it reads as a switch whose flag no longer exists
+    anywhere, and the split-line form (``if (True`` ending the line, the
+    ``and`` clauses on the next) hides from a one-line search of the
+    full literal. The pin scans for the opening literal, which matches
+    both the split and the one-line form.
+    """
+    hits = []
+    for path in sorted(SRC.rglob("*.py")):
+        for lineno, line in enumerate(
+                path.read_text(encoding="utf-8").splitlines(), 1):
+            if "if (True" in line:
+                hits.append(f"{path.relative_to(SRC)}:{lineno}")
+    assert hits == []

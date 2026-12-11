@@ -12764,8 +12764,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                     _no_clear_n = max(
                         2, getattr(self.config.future,
                                    "no_clear_stop_rounds", 3) or 3)
-                    if (True
-                            and _ss_no_clear >= _no_clear_n):
+                    if _ss_no_clear >= _no_clear_n:
                         self.journal.emit(
                             "no_clear_progress_stop",
                             {"rounds": _ss_no_clear,
@@ -13544,8 +13543,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # ALL-CAPS macro invocation means the gate cannot judge
                     # ANY resolution of this file (the oracle fails it too);
                     # skip the repair budget and the rungs entirely.
-                    if (True
-                            and not getattr(self, "_ju_stamped", set())
+                    if (not getattr(self, "_ju_stamped", set())
                             .intersection({path})):
                         try:
                             _ju_buf = _resolved_buffer(original, accepted)
@@ -13595,8 +13593,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # all four texts, rust-analyzer passed all four) —
                     # keep the buffer, skip the repair draws, let the
                     # escalation carry the stamp for the harness doors.
-                    if (True
-                            and language == "rust"
+                    if (language == "rust"
                             and path not in getattr(self, "_ra_refuted", set())
                             and accepted):
                         try:
@@ -24694,8 +24691,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # draws/session on one unterminated string, UNVERIFIED either
             # way) — decline instead of drawing. The deterministic arms
             # own the class.
-            if (True
-                    and validation is not None and not validation.passed
+            if (validation is not None and not validation.passed
                     and decision.action == "retry"
                     and validation.hard_failures
                     and ("syntax" in getattr(
