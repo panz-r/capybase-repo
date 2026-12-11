@@ -3285,8 +3285,10 @@ def find_symbol_declaration_lines(
         for raw in text.splitlines():
             s = raw.strip()
             if not s or s.startswith(("//", "*", "/*", "#")):
-                if not (not is_rust and s.startswith("#include")):
-                    continue
+                # A `#include` line cannot pass the declaration shape test
+                # below (no directive ends with `;`) — there is no
+                # directive arm to waive anything into.
+                continue
             if s in out:
                 continue
             if is_rust:
