@@ -33,7 +33,7 @@ from capybase.import_union import (
     STATUS_APPLIED, STATUS_NOT_APPLICABLE, STATUS_BLOCKED, STATUS_AMBIGUOUS,
     RISK_TIER_A,
 )
-from capybase.union_text import file_eol, file_lines
+from capybase.union_text import file_eol, file_lines, line_cells
 
 
 def _normalize(line: str) -> str:
@@ -237,7 +237,13 @@ def propose_block_insertion(
         # - after only: insert BEFORE the (unique) after-anchor — the
         #   old search had zero handling for an empty before_anchor
         #   (start-of-hunk blocks were systematically AMBIGUOUS).
-        candidate_lines_list = resolved_text.splitlines(keepends=True)
+        # The candidate reads on the family's cells grid (line_cells —
+        # only a newline ends a line), the axis the other-side read
+        # above states: splitlines(keepends=True) also broke at a form
+        # feed, \x0b, \x85, \u2028 or \u2029, so a cell ending in one
+        # matched an anchor and the splice appended its newline inside
+        # what the family counts as one line.
+        candidate_cells = line_cells(resolved_text)
         before_norm = _normalize(before_anchor)
         after_norm = _normalize(after_anchor)
 
@@ -255,11 +261,11 @@ def propose_block_insertion(
             # braces, wrong scope). A distinctive anchor (fn
             # signature, statement) keeps the nearest-pair law.
             pairs: list[tuple[int, int]] = []
-            for i, cl in enumerate(candidate_lines_list):
+            for i, cl in enumerate(candidate_cells):
                 if _normalize(cl) != before_norm:
                     continue
-                for j in range(i + 1, len(candidate_lines_list)):
-                    if _normalize(candidate_lines_list[j]) == after_norm:
+                for j in range(i + 1, len(candidate_cells)):
+                    if _normalize(candidate_cells[j]) == after_norm:
                         pairs.append((i, j))
                         break
             _TRIVIAL_ANCHORS = {"}", "};", "{", "()", "{}", ";"}
@@ -288,7 +294,7 @@ def propose_block_insertion(
                 )
             insert_after_idx = best[0]
         elif before_anchor:
-            occ = [i for i, cl in enumerate(candidate_lines_list)
+            occ = [i for i, cl in enumerate(candidate_cells)
                    if _normalize(cl) == before_norm]
             if len(occ) != 1:
                 return ImportUnionResult(
@@ -300,7 +306,7 @@ def propose_block_insertion(
                 )
             insert_after_idx = occ[0]
         else:  # after_anchor only
-            occ = [j for j, cl in enumerate(candidate_lines_list)
+            occ = [j for j, cl in enumerate(candidate_cells)
                    if _normalize(cl) == after_norm]
             if len(occ) != 1:
                 return ImportUnionResult(
@@ -335,21 +341,23 @@ def propose_block_insertion(
             for line in block_lines
         )
 
-        # RR16-14: a candidate without a trailing newline leaves its
-        # last line bare (splitlines keepends) — splicing the block
-        # after it FUSED the tokens ('let c = 3;let z = 9;') and the
+        # RR16-14 (on the cells grid): a candidate without a trailing
+        # newline leaves its final cell bare — splicing the block after
+        # it FUSED the tokens ('let c = 3;let z = 9;') and the
         # round-trip presence check declined a purely mechanical
-        # insertion. The head's last line gains its newline first
-        # (RR24-42: in the candidate's own convention).
-        head = list(candidate_lines_list[:insert_after_idx + 1])
-        if head and not head[-1].endswith("\n"):
-            head[-1] = head[-1] + nl
-        edited_lines = (
-            head
-            + [block_with_endings]
-            + candidate_lines_list[insert_after_idx + 1:]
-        )
-        edited_text = "".join(edited_lines)
+        # insertion. The head's last cell gains its terminator first
+        # (RR24-42: in the candidate's own convention); the cells join
+        # reattaches every other cell's own newline.
+        head = candidate_cells[:insert_after_idx + 1]
+        tail = candidate_cells[insert_after_idx + 1:]
+        head_text = "\n".join(head)
+        if head and insert_after_idx == len(candidate_cells) - 1:
+            # the head's last cell is the candidate's bare final cell
+            # (no trailing terminator): the candidate's own convention
+            head_text += nl
+        elif head:
+            head_text += "\n"
+        edited_text = head_text + block_with_endings + "\n".join(tail)
 
         # --- Local validity: brace balance. ---
         if not edit_preserves_balance(
@@ -363,7 +371,9 @@ def propose_block_insertion(
             )
 
         # --- Verify: the fresh lines are now present. ---
-        edited_norms = {_normalize(l) for l in edited_text.splitlines() if l.strip()}
+        # the same family axis the candidate reads on (line_cells)
+        edited_norms = {_normalize(l) for l in line_cells(edited_text)
+                        if l.strip()}
         if not all(_normalize(l) in edited_norms for l in fresh_lines):
             return ImportUnionResult(
                 status=STATUS_BLOCKED, text=resolved_text,
