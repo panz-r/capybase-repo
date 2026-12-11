@@ -80,8 +80,9 @@ def classify(unit: "object", config: "object | None" = None) -> ConflictClassifi
 
     Returns a :class:`ConflictClassification` with the legacy ``difficulty``
     label (backward-compatible), the richer ``band``, and the ``reasons`` list.
-    Never raises — a unit missing its cached signals degrades to ``medium``
-    with a "missing signals" reason rather than crashing routing.
+    Never raises — a unit whose cached signals are unavailable runs on
+    defaults and carries the ordinary graded-severity reason rather than
+    crashing routing.
     """
     feats = _features(unit)
     reasons: list[str] = []
