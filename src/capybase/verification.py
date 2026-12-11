@@ -7912,11 +7912,15 @@ def _compile_ccs(
     diagnostics with ``file:line:col:``, so the first line CONTAINING
     ``" error:"`` is the actionable diagnostic the CEGIS repair loop wants.
 
-    A 30s timeout bounds runaway compiles (``-fsyntax-only`` on a single TU
-    should be subsecond; 30s is generous). Any invocation failure (missing
-    binary, crash, timeout) maps to ``(False, message)``; ``FileNotFoundError``
-    is re-raised so the caller can gate hard-rejection on the tool actually
-    being available (``_resolve``), keeping a missing compiler a "not checked"
+    Compiles run UNBOUNDED (S30-240 doctrine: heavy macro/template
+    expansion legitimately exceeds any fixed cap; every in-tree caller
+    passes ``timeout=None``, and the rust twin runs the same doctrine).
+    A caller that passes a finite ``timeout`` maps a hit to
+    ``(False, "cc compile did not complete")`` — undecidable, never a
+    syntax failure. Any invocation failure (missing binary, crash) maps
+    to ``(False, message)``; ``FileNotFoundError`` is re-raised so the
+    caller can gate hard-rejection on the tool actually being available
+    (``_resolve``), keeping a missing compiler a "not checked"
     non-failure rather than a false syntax failure.
 
     Headers (``.h``/``.hpp``) compile standalone under ``-fsyntax-only``
