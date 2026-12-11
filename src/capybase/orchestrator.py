@@ -21343,6 +21343,17 @@ attach_brief_advisory(prompt, _brief, _window)
              "bar": ratio},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
+        # M10-16: routed — the NO_ELIGIBLE class, the guard's own
+        # forcing fact: the model answer is structurally unusable at
+        # this shape (a fragment that would ship as the entire file),
+        # so nothing is invocable at this seam. The decline event above
+        # and the outcome's reason below stay the guard's own; this row
+        # is the auditable layer, not a behavior change.
+        self._stop_decision(
+            unit, eligible=(), attempted=set(),
+            budget_exhausted=False,
+            state_seen_before=False,
+            cegis_cap_reached=False)
         outcome.accepted = None
         outcome.escalated = True
         outcome.reason = (
@@ -23143,8 +23154,9 @@ attach_brief_advisory(prompt, _brief, _window)
             ):
                 # M10-16: routed — the same BUDGET class, the WALL
                 # dimension, as the unit-budget arm below (2026-12-01:
-                # this arm was the one escalation in the loop with no
-                # stop_decision row).
+                # this arm entered with no stop_decision row; the
+                # whole-file fragment guard at _resolve_unit's exit
+                # carries its own).
                 self._stop_decision(
                     unit, eligible=("llm",), attempted=set(),
                     budget_exhausted=True,
