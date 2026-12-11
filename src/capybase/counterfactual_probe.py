@@ -118,20 +118,22 @@ def run_counterfactual(repo, spec_journal, plan, origin_position,
                        authoritative_state,
                        authoritative_counts: dict,
                        worktree_root) -> CounterfactualOutcome:
-    """The probe. `authoritative_counts` is the per-path marker
-    count AT THE AUTHORITATIVE STOP — captured when the state was
-    (the repo's worktree may have moved on since; the counts are
-    part of the captured evidence, never re-read from a worktree
-    that no longer holds the stop). The fork goes to THE ONTO
+    """The probe. `repo` is the repository the probe forks in —
+    the speculative branch opens there. `authoritative_counts` is
+    the per-path marker count of the authoritative stop, computed
+    CALLER-SIDE (marker_counts over the stop's stages) and passed
+    in — the counts are part of the captured evidence, never
+    re-read from a worktree that no longer holds the stop, and a
+    path with no recorded count makes the outcome NOT RUN, never
+    guessed. The fork goes to THE ONTO
     SIDE (upstream) — the authoritative replay's own base — then the clean prefix
     (base..origin) replays, the ALTERNATIVE realizes at the
     origin's step, and the suffix (origin..through) replays onto
     it: the focal conflict then reproduces through the SAME
     three-way structure as the authoritative stop, with the
-    alternative riding in the prefix. `authoritative_repo`/
-    `authoritative_state` are the authoritative repo and its
-    captured stopped state at the focal escalation (the same
-    reader the recovery seat uses)."""
+    alternative riding in the prefix. `authoritative_state` is the
+    authoritative stop's captured state at the focal escalation
+    (the same reader the recovery seat uses)."""
     if not 0 <= origin_position < through_position < len(
             plan.commits):
         raise ValueError(
