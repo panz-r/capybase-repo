@@ -214,9 +214,9 @@ def direction(base: str, current: str, replayed: str) -> SideDirections:
         # vs unchanged (one side removed base content, the other kept it), so
         # it must outrank the one_unchanged classification below.
         kind = "modify_delete"
-        who = _side_label("current" if cur_deleted else "replayed")
-        other = _side_label("replayed" if cur_deleted else "current")
-        summary = f"modify/delete: {who} DELETED this block; {other} kept/changed it"
+        summary = modify_delete_summary(
+            "current" if cur_deleted else "replayed",
+            "replayed" if cur_deleted else "current")
     elif cur_kind == "unchanged" or rep_kind == "unchanged":
         kind = "one_unchanged"
         summary = "one-sided change (one side conceded to base)"
@@ -238,6 +238,19 @@ def direction(base: str, current: str, replayed: str) -> SideDirections:
         summary=summary,
         deleting_side=deleting_side,
     )
+
+
+def modify_delete_summary(deleting: str, other: str) -> str:
+    """The modify/delete summary sentence — the classifier's one spelling.
+
+    The sentence reaches the prompts and the escalation bundles; it used to
+    be built twice (here in :func:`direction` and re-spelled in
+    conflict_extractor's delete_delete re-read), so a wording edit at one
+    seat left the other stating the old sentence in the same run. Both
+    seats call this; ``deleting``/``other`` are the raw side names.
+    """
+    return (f"modify/delete: {_side_label(deleting)} DELETED this block; "
+            f"{_side_label(other)} kept/changed it")
 
 
 # ---------------------------------------------------------------------------

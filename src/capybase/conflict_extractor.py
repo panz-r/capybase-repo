@@ -16,9 +16,8 @@ from typing import TYPE_CHECKING
 from capybase.adapters.parsers import MarkerBlock, parse_marker_blocks
 from capybase.conflict_model import (
     ConflictSide, ConflictUnit,
-    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED,
-    _side_label)
-from capybase.merge_intent import direction
+    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
+from capybase.merge_intent import direction, modify_delete_summary
 from capybase.union_text import newline_lines
 from capybase.git_backend import (
     STAGE_BASE,
@@ -1966,8 +1965,7 @@ def _merge_direction_of(unit: "ConflictUnit") -> dict[str, object]:
     return {
         "kind": "modify_delete",
         who: "deleted",
-        "summary": (f"modify/delete: {_side_label(who)} DELETED this block; "
-                    f"{_side_label(other)} kept/changed it"),
+        "summary": modify_delete_summary(who, other),
         "deleting_side": who,
     }
 
