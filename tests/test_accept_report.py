@@ -258,6 +258,67 @@ def test_rr24_73_arrow_bearing_and_cross_side_drops_report_honestly():
     assert lines2[1] == "- preserved REPLAYED: (none — flagged)"
 
 
+def test_accept_report_section_survives_a_surrogate_in_the_body(tmp_path):
+    """(fails pre-fix): the accept report was the one artifact writer
+    still on strict UTF-8 — the pipeline's front door decodes every
+    side and path with surrogateescape, so a name or line that is not
+    UTF-8 travels as text with lone surrogates, and the strict encode
+    raised inside the write; the advisory caught it and the step's
+    whole section never landed in the acceptance audit. The section
+    now writes through surrogateescape (the module's own debug-bundle
+    law), and the append read-back tolerates the bytes the first
+    section wrote."""
+    from types import SimpleNamespace
+
+    from capybase.reporting import ReportingMixin
+    from capybase.unit_outcomes import StepResult
+
+    events: list = []
+    fake = SimpleNamespace(
+        config=SimpleNamespace(journal=SimpleNamespace(
+            write_accept_reports=True)),
+        journal=SimpleNamespace(
+            emit=lambda et, payload, **kw: events.append(et)),
+        _last_test_verdict="ok",
+        _class_prior=lambda: {},
+        session_id="s", step=1,
+        log=SimpleNamespace(debug=lambda *a, **k: None),
+        paths=SimpleNamespace(final=tmp_path / "final",
+                              repo_root=tmp_path),
+    )
+    (tmp_path / "final").mkdir()
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="cfg\udcff.py",
+        language="python", conflict_type="UU", unit_id="u",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="a = 1"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="a = 1\nb = 2"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="a = 1\nc = 3"),
+        original_worktree_text="a = 1", marker_span=(0, 0),
+    )
+    result = StepResult(step_index=1,
+                        outcomes=[_outcome(unit, _cand("a = 1\nb = 2\nc = 3"))],
+                        tests_passed=True)
+    ReportingMixin._write_accept_report(fake, result)
+    report = tmp_path / "final" / "accept-report.md"
+    assert "acceptance_report_degraded" not in events, events
+    assert report.exists(), "no section written for the surrogate body"
+    back = report.read_text(encoding="utf-8", errors="surrogateescape")
+    assert "cfg\udcff.py" in back
+    # a second step appends: the read-back must tolerate the bytes
+    # the first section wrote, or the next section vanishes the same
+    # way
+    result2 = StepResult(
+        step_index=2,
+        outcomes=[_outcome(_unit(), _cand("x = 1"))],
+        tests_passed=True)
+    ReportingMixin._write_accept_report(fake, result2)
+    back2 = report.read_text(encoding="utf-8", errors="surrogateescape")
+    assert "## step 1" in back2 and "## step 2" in back2
+
+
 def test_report_marks_syntax_never_run_when_features_carry_no_syntax():
     """A fast-verify accept's features carry no syntax record at all —
     the three-way syntax arm rendered NOTHING for it, while the marker

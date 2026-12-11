@@ -27,7 +27,13 @@ def _atomic_write_text(path, text: str) -> None:
     step's section along with the new one."""
     tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        # The module's own bytes writer (_wb, the debug bundles) and
+        # the review bundle encode utf-8/surrogateescape: the body
+        # embeds unit paths and side lines the front door decoded
+        # surrogateescape, and a strict encode dropped the step's
+        # whole section on the first lone surrogate.
+        with open(tmp, "w", encoding="utf-8",
+                  errors="surrogateescape") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
@@ -207,7 +213,11 @@ class ReportingMixin:
             # acceptance audit — a torn in-place write would destroy
             # every earlier step's section, not just this one's.
             if report.exists():
-                existing = report.read_text(encoding="utf-8")
+                # the append read-back tolerates the bytes the
+                # surrogateescape write laid down, or the next
+                # section vanishes the same way
+                existing = report.read_text(encoding="utf-8",
+                                            errors="surrogateescape")
                 text = existing.rstrip("\n") + "\n\n" + header + body
             else:
                 text = "# capybase accept report\n\n" + header + body
