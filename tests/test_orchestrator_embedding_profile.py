@@ -49,7 +49,6 @@ def _profile_path(repo: Path) -> Path:
 def _cfg(repo: Path, *, model: str = "vibethink", retriever: str = "lexical") -> Config:
     cfg = Config()
     cfg.model.model = model
-    cfg.calibration.model_profile_path = str(_profile_path(repo))
     # Enable RAG so the orchestrator builds a retriever at all.
     cfg.memory.retriever = retriever
     return cfg

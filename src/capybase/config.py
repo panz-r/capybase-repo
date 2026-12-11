@@ -1213,16 +1213,6 @@ class CalibrationConfig(_FloatWallBase):
 
     enabled: bool = False
     model_path: str = ".rebase-agent/memory/calibration.json"
-    # Path to the model capability profile written by ``capybase calibrate``.
-    # When present and its model name matches the active model, the profile's
-    # tuned knobs (max_tokens, json_mode, capture_token_entropy,
-    # generation_timeout_seconds) override the [model] settings at runtime —
-    # "Profile wins". Inert when absent/mismatched/corrupt (never crashes).
-    # Empty by default: there is NO ambient calibration. The provider-named
-    # profile (apply_to_config) is the canonical source; a live run without
-    # one is an error at the entry points. An explicit non-empty path is a
-    # deliberate override (tests, experiments) — never repo-local by default.
-    model_profile_path: str = ""
     escalate_threshold: float = 0.7
     # Consensus entropy above this → escalate (high-entropy splits mean no
     # candidate is trustworthy). 0=unanimous, 1=maximally split. Set high
@@ -1453,8 +1443,7 @@ class Config(_FloatWallBase):
         always respected (a deliberate override). The RAG experience store
         stays repo-relative (repo-specific merge patterns). Model profiles
         are NOT loaded from any ambient path — provider configs are the
-        canonical profile source (``calibration.model_profile_path`` is only
-        the output path ``capybase calibrate`` writes).
+        canonical profile source.
         """
         cdir = Path(config_dir).expanduser() if config_dir else default_config_dir()
         # STRICT (s27-extend-41): --config naming an existing FILE must not
@@ -1793,18 +1782,14 @@ def _deep_merge_toml(base: dict, override: dict) -> dict:
 
 
 def _relocate_calibration_paths(cfg: "Config", config_dir: Path) -> None:
-    """Rewrite the calibration artifact paths to the config dir.
+    """Rewrite the calibration artifact path to the config dir.
 
-    ``model_profile.json`` and ``calibration.json`` are machine/user-specific
-    (the model endpoint's capability profile + fitted risk model), shared across
-    repos — so they live in the config dir, not each user repo. Only the
-    repo-relative *defaults* (``.rebase-agent/memory/...``) are rewritten; any
-    other value (an absolute path, or a different relative path) is a deliberate
-    override and is left untouched.
+    ``calibration.json`` is machine/user-specific (the fitted risk model),
+    shared across repos — so it lives in the config dir, not each user repo.
+    Only the repo-relative *default* (``.rebase-agent/memory/calibration.json``)
+    is rewritten; any other value (an absolute path, or a different relative
+    path) is a deliberate override and is left untouched.
     """
-    # CONSTRAINTS #3: no remap, no discovery. The legacy repo-relative
-    # default is left untouched (explicit is explicit); the default is ""
-    # and nothing rewrites it.
     if cfg.calibration.model_path == _REPO_DEFAULT_CALIBRATION_PATH:
         cfg.calibration.model_path = str(config_dir / _CALIBRATION_FILENAME)
 

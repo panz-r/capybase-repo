@@ -53,12 +53,12 @@ def _write_profile(repo: Path, profile: ModelProfile) -> Path:
     return path
 
 
-def _cfg_with_profile_path(repo: Path, model: str = "vibethink") -> Config:
-    """Config pinned to an explicit profile path so these tests are self-contained
-    and unaffected by the suite-wide profile-isolation fixture in conftest."""
+def _cfg(repo: Path, model: str = "vibethink") -> Config:
+    """A plain Config with the model set; profile application goes through
+    ``_applied_cfg`` (the provider path), so these tests stay unaffected by
+    the suite-wide profile-isolation fixture in conftest."""
     cfg = Config()
     cfg.model.model = model
-    cfg.calibration.model_profile_path = str(_profile_path(repo))
     return cfg
 
 
@@ -128,7 +128,7 @@ def test_mismatched_model_profile_is_intentional_reuse(repo: Path):
 
 def test_absent_profile_is_noop(repo: Path):
     # No profile written at all.
-    cfg = _cfg_with_profile_path(repo)
+    cfg = _cfg(repo)
     original_max = cfg.model.max_tokens
 
     orch = Orchestrator(cfg, repo=str(repo))
@@ -143,7 +143,7 @@ def test_corrupt_profile_is_noop(repo: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("not valid json {{{", encoding="utf-8")
 
-    cfg = _cfg_with_profile_path(repo)
+    cfg = _cfg(repo)
 
     # Must not raise.
     orch = Orchestrator(cfg, repo=str(repo))
@@ -201,7 +201,7 @@ def test_env_override_wins_over_prompt_section(repo: Path, monkeypatch):
     set_active_profile(None)
     _write_profile(repo, _profile(prompt=PromptProfileSection(
         profile=PromptProfile(output_layout=OutputLayout.MARKDOWN_CODE))))
-    cfg = _cfg_with_profile_path(repo)
+    cfg = _cfg(repo)
     # The env override forces JSON_V6 — the orchestrator must NOT apply the
     # profile's markdown_code section.
     monkeypatch.setenv("CAPYBASE_PROMPT_LAYOUT", "json_v6")

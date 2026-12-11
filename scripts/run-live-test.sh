@@ -39,7 +39,6 @@ CB_BASE_URL="${CB_BASE_URL:-${CAPYBASE_BASE_URL:-}}"
 CB_API_KEY="${CB_API_KEY:-${CAPYBASE_API_KEY:-}}"
 CB_MODEL="${CB_MODEL:-${CAPYBASE_MODEL:-}}"
 CB_PROFILE="${CB_PROFILE:-${CAPYBASE_PROFILE:-}}"
-CB_PROFILE_PATH="${CB_PROFILE_PATH:-${CAPYBASE_PROFILE_PATH:-}}"
 CB_MAX_TOKENS="${CB_MAX_TOKENS:-8192}"
 CB_REQUEST_TIMEOUT="${CB_REQUEST_TIMEOUT:-600}"
 CB_GENERATION_TIMEOUT="${CB_GENERATION_TIMEOUT:-180}"
@@ -107,13 +106,6 @@ if [ -z "$CB_PROFILE" ]; then
   exit 2
 fi
 CB_API_KEY="${CB_API_KEY:-sk-local}"
-# Resolve a bare profile name (e.g. "e2b") to its file path so the generated
-# config can reference it explicitly.
-if [ -z "$CB_PROFILE_PATH" ]; then
-  CB_PROFILE_PATH="$("$PYTHON" -c \
-    'import sys; from capybase.provider_config import profile_path_for; print(profile_path_for(sys.argv[1] if len(sys.argv) > 1 else ""))' \
-    "$CB_PROFILE")"
-fi
 
 if [ ! -f "$REPO_ROOT/fixtures/specs/$FIXTURE.json" ]; then
   echo "ERROR: no fixture spec at fixtures/specs/$FIXTURE.json" >&2
@@ -150,7 +142,6 @@ toml_str() { printf '%s' "$1" | sed 's/\\/\\\\/g'; }
 M_ESC="$(toml_str "$CB_MODEL")"
 U_ESC="$(toml_str "$CB_BASE_URL")"
 K_ESC="$(toml_str "$CB_API_KEY")"
-P_ESC="$(toml_str "$CB_PROFILE_PATH")"
 
 cat > "$CFG_FILE" <<EOF
 schema_version = 2
@@ -168,9 +159,6 @@ sampling_temperature = $CB_SAMPLING_TEMP
 two_pass = $CB_TWO_PASS
 parallel_samples = $CB_PARALLEL_SAMPLES
 enable_self_consistency = $CB_ENABLE_SELF_CONSISTENCY
-
-[calibration]
-model_profile_path = "$P_ESC"
 
 [policy]
 max_retries_per_unit = $CB_MAX_RETRIES

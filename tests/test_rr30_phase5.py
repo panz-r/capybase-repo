@@ -214,7 +214,6 @@ def test_rr30_21_default_profile_reports_absent(repo, capsys, monkeypatch):
     from capybase.cli import _run_check
     cfg = Config()
     cfg.model.model = "fake"
-    assert cfg.calibration.model_profile_path == ""   # the precondition
     buf = io.StringIO()
     rc = _run_check(cfg, repo=str(repo), out=buf,
                     client_factory=lambda mc: _Reachable())

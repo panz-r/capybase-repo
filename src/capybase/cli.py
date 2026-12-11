@@ -1809,9 +1809,6 @@ def main(argv: list[str] | None = None) -> int:
         from capybase.config import default_config_dir
         _cfg_dir = Path(args.config) if args.config else default_config_dir()
         profile_path = str(_cfg_dir / "model_profile.json")
-    if args.profile:
-        # RR35-34: the same resolver (a bare name is a NAME here too)
-        config.calibration.model_profile_path = profile_path
 
     # calibrate doesn't need an orchestrator or a git repo session.
     if args.command == "calibrate":

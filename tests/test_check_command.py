@@ -151,12 +151,9 @@ def test_check_blocks_when_profile_fails_to_apply(repo: Path, monkeypatch):
 def test_check_warns_on_missing_profile(repo: Path):
     _init_repo(repo)
     cfg = _cfg()
-    # Point profile at a path that doesn't exist. RR33-02 moved the
-    # law: check reports the RUN's own resolution chain, never
-    # config.calibration.model_profile_path (the dead flag's field)
-    # — the stale field below is invisible now; with nothing
-    # resolving, the honest line is the run's own refusal.
-    cfg.calibration.model_profile_path = str(Path(repo) / "nope" / "model_profile.json")
+    # Nothing resolves here. RR33-02 moved the law: check reports the
+    # RUN's own resolution chain, so the honest line is the run's own
+    # refusal (never a presence claim about a config field).
     buf = io.StringIO()
     rc = _run_check(cfg, repo=str(repo), out=buf, client_factory=lambda mc: Reachable())
     text = buf.getvalue()

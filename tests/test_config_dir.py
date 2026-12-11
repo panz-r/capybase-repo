@@ -11,7 +11,7 @@ Resolution order (highest precedence first):
   3. ``<config_dir>/capybase.toml``
   4. built-in defaults
 
-The calibration paths are relocated to the config dir (machine/user-specific,
+The calibration path is relocated to the config dir (machine/user-specific,
 shared across repos) UNLESS the toml sets an explicit path (a deliberate
 override). The RAG experience store stays repo-relative.
 """
@@ -55,26 +55,22 @@ def test_repo_toml_beats_config_dir(tmp_path, monkeypatch):
     assert cfg.source_path == str(repo / "capybase.toml")
 
 
-def test_calibration_paths_resolve_to_config_dir(tmp_path, monkeypatch):
-    """model_profile_path + calibration_path relocate to the config dir.
-
-    These are the defaults (``.rebase-agent/memory/...``), which capybase
-    rewrites to live in the config dir so the user repo need not duplicate them.
-    """
+def test_calibration_path_resolves_to_config_dir(tmp_path, monkeypatch):
+    """calibration.model_path's repo-relative default relocates to the config
+    dir, so the user repo need not duplicate it."""
     cdir = tmp_path / "cfg"
     cdir.mkdir()
     repo = tmp_path / "repo"
     repo.mkdir()
     monkeypatch.chdir(repo)
     cfg = Config.load(config_dir=cdir)
-    assert cfg.calibration.model_profile_path == ""  # no ambient default (arch decision)
     assert cfg.calibration.model_path == str(cdir / "calibration.json")
 
 
 def test_explicit_toml_path_respected(tmp_path, monkeypatch):
     """An explicit calibration path in the toml is NOT rewritten to the config dir.
 
-    A user who sets ``model_profile_path`` explicitly is making a deliberate
+    A user who sets ``calibration.model_path`` explicitly is making a deliberate
     choice (a custom location); capybase must respect it rather than clobber it.
     """
     cdir = tmp_path / "cfg"
@@ -85,11 +81,9 @@ def test_explicit_toml_path_respected(tmp_path, monkeypatch):
     toml = repo / "capybase.toml"
     toml.write_text(
         '[calibration]\n'
-        'model_profile_path = "/abs/custom-profile.json"\n'
         'model_path = "/abs/custom-calib.json"\n'
     )
     cfg = Config.load(config_dir=cdir)
-    assert cfg.calibration.model_profile_path == "/abs/custom-profile.json"
     assert cfg.calibration.model_path == "/abs/custom-calib.json"
 
 
@@ -109,10 +103,10 @@ def test_explicit_path_file_still_works(tmp_path, monkeypatch):
     assert cfg.model.model == "direct"
     assert cfg.model.samples == 7
     assert cfg.source_path == str(toml)
-    # Calibration paths still relocate to the default config dir even when a
+    # Calibration path still relocates to the default config dir even when a
     # file path is given directly (the relocation is independent of how the toml
     # was found).
-    assert cfg.calibration.model_profile_path == ""  # no ambient default
+    assert cfg.calibration.model_path == str(default_config_dir() / "calibration.json")
 
 
 def test_xdg_config_home_respected(tmp_path, monkeypatch):
@@ -140,8 +134,8 @@ def test_defaults_when_nothing_present(tmp_path, monkeypatch):
     cfg = Config.load(config_dir=cdir)
     assert cfg.model.model == "vibethink"  # built-in default
     assert cfg.source_path is None
-    # Calibration paths still point at the config dir (relocated defaults).
-    assert cfg.calibration.model_profile_path == ""  # no ambient default (arch decision)
+    # Calibration path still points at the config dir (relocated default).
+    assert cfg.calibration.model_path == str(cdir / "calibration.json")
 
 
 def test_config_dir_relative_path_expanded(tmp_path, monkeypatch):
@@ -152,9 +146,10 @@ def test_config_dir_relative_path_expanded(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()
     monkeypatch.chdir(repo)
-    # Pass a ~-relative dir; Config.load must expand it.
+    # Pass a ~-relative dir; Config.load must expand it (the relocated
+    # calibration path lands inside the expanded dir).
     cfg = Config.load(config_dir="~/myconfig")
-    assert cfg.calibration.model_profile_path == ""  # no ambient default
+    assert cfg.calibration.model_path == str(tmp_path / "myconfig" / "calibration.json")
 
 
 # ---------------------------------------------------------------------------
