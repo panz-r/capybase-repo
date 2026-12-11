@@ -2887,8 +2887,9 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
     1. Mechanical-side classification (via _is_mechanical_side) — conservative,
        works for small conflicts.
     2. Frequency-based detection — scans both sides' diffs for repeated known
-       lint substitutions. If the same transform appears >5 times in one side,
-       it's a lint pass regardless of total op count. This handles large
+       lint substitutions. If the same transform appears at least
+       ``_LINT_TRANSFORM_MIN_FREQ`` times in one side, it's a lint pass
+       regardless of total op count. This handles large
        refactor-vs-lint conflicts (e.g. nlohmann-0020) where the conservative
        _is_mechanical_side guards reject the lint side because the total
        number of ops exceeds their thresholds.
@@ -2939,7 +2940,8 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
     from collections import Counter
     cur_counts = Counter(cur_transforms)
     rep_counts = Counter(rep_transforms)
-    # If one side has a lint transform appearing >5 times, it's the lint side
+    # If one side has a lint transform appearing at least
+    # _LINT_TRANSFORM_MIN_FREQ times, it's the lint side
     cur_dominant = sum(
         1 for t, c in cur_counts.items() if c >= _LINT_TRANSFORM_MIN_FREQ)
     rep_dominant = sum(
