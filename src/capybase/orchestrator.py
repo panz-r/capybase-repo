@@ -24115,7 +24115,6 @@ attach_brief_advisory(prompt, _brief, _window)
                 # 2b. Enrichment-retry: if block removal doesn't work, fall
                 # back to granting one extra CEGIS iteration.
                 if not _dup_def_retried:
-                    _dup_block_resolved = False
                     try:
                         from capybase.structural_resolver import (
                             _extract_definition_names as _edn,
@@ -24253,7 +24252,6 @@ attach_brief_advisory(prompt, _brief, _window)
                                     unit_id=unit.unit_id,
                                 )
                                 return outcome
-                            _dup_block_resolved = False  # tried but didn't compile
                     except Exception:  # noqa: BLE001
                         pass
                     # 2b. Block removal didn't produce a compiling candidate.
