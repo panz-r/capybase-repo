@@ -316,6 +316,13 @@ def mine_call_families(path: str, before_text: str,
     is ONE family with three sites, not three unrelated pairs)."""
     before_lines = before_text.splitlines(keepends=True)
     after_lines = after_text.splitlines(keepends=True)
+    # RR16-16's wall at this boundary too: the same quadratic
+    # SequenceMatcher over the same full texts — a direct call on a
+    # giant file declines at the door (the oversized REPORT is the
+    # runtime caller's own PathMining; this guard is the direct
+    # call's, the exposure the site miner's comment names)
+    if max(len(before_lines), len(after_lines)) > MAX_LINES:
+        return []
     groups: dict = {}
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
             None, before_lines, after_lines,
@@ -667,6 +674,13 @@ def mine_multiline_call_families(path: str, before_text: str,
     vocabulary)."""
     before_lines = before_text.splitlines(keepends=True)
     after_lines = after_text.splitlines(keepends=True)
+    # RR16-16's wall at this boundary too: the matcher AND the
+    # per-line call-block walk are quadratic here — a direct call on
+    # a giant file declines at the door (the oversized REPORT is the
+    # runtime caller's own PathMining; this guard is the direct
+    # call's, the exposure the site miner's comment names)
+    if max(len(before_lines), len(after_lines)) > MAX_LINES:
+        return []
     bblocks = _call_blocks(before_lines)
     ablocks = _call_blocks(after_lines)
     bmap = {k: i for i, (a, b) in enumerate(bblocks)
