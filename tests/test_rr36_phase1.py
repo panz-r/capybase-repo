@@ -513,7 +513,8 @@ def test_rf723_bare_float_get_intakes_are_classified():
         "risk.py": 1,                     # the verifier's own (walled) feature
         "orchestrator.py": 1,             # policy_v1's learned snapshot
         # the family law's satisfied form: walled right below the read
-        "f1_adjudication.py": 1,          # isfinite -> neutral, [0,1] clamp
+        # (f1_adjudication's seat LEFT this table when its parser stopped
+        # reading a boolean confidence through float())
         "materialization.py": 1,          # env wall, RR33-30 clamp form
     }
     found = {}
