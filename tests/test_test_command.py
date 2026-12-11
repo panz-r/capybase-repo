@@ -128,6 +128,57 @@ def test_explicit_command_is_never_overridden(repo: Path):
 
 
 # ---------------------------------------------------------------------------
+# the gate's skip message must name WHY the resolved default is missing
+# ---------------------------------------------------------------------------
+
+
+def _gate_missing_cmd(repo: Path, monkeypatch):
+    """Drive the gate's first stage with the resolved command missing
+    (the shape of a cargo binary off PATH, or a pytest-less repo)."""
+    from types import SimpleNamespace
+
+    from capybase.orchestrator import Orchestrator, StepResult
+
+    lines = []
+    cfg = Config()
+    cfg.journal.store_snapshots = False
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "pytest"
+    orch = Orchestrator(cfg, repo=str(repo), out=lines.append)
+    monkeypatch.setattr(
+        orch, "_run_test_command",
+        lambda cmd, cwd=None, **kw: SimpleNamespace(
+            passed=False, timed_out=False, stdout="", stderr="",
+            verdict=SimpleNamespace(kind="unknown",
+                                    summary="command not found")))
+    result = StepResult(step_index=0, units_by_path={})
+    assert orch._run_command_stage("pre_continue", result) is True
+    return "\n".join(lines)
+
+
+def test_skip_message_names_the_cargo_binary_when_resolver_substituted(
+        repo: Path, monkeypatch):
+    """The gate's skip arm said "no cargo detected" for a command the
+    resolver substituted BECAUSE the tree says cargo: a cargo repo
+    whose cargo binary is off PATH was reported as having no cargo.
+    The clause must branch on the substitution — the binary is
+    missing, the manifest was detected."""
+    (repo / "Cargo.toml").write_text('[package]\nname="x"\nversion="0"\n')
+    text = _gate_missing_cmd(repo, monkeypatch)
+    assert "cargo binary not found" in text
+    assert "no cargo detected" not in text
+
+
+def test_skip_message_still_names_no_cargo_when_not_substituted(
+        repo: Path, monkeypatch):
+    """Without a cargo manifest the resolver keeps the pytest default;
+    the original clause stays true for that case."""
+    text = _gate_missing_cmd(repo, monkeypatch)
+    assert "no cargo detected" in text
+    assert "cargo binary not found" not in text
+
+
+# ---------------------------------------------------------------------------
 # _cargo_test_cwd: where to run cargo in a workspace (the edit-resolved regression)
 # ---------------------------------------------------------------------------
 

@@ -482,7 +482,12 @@ class TestExecutionMixin:
         # for this repo, not a failing test. An explicit user command that's
         # missing still fails (it was a deliberate choice).
         is_default_cmd = cmd.strip() == "pytest"
+        configured_cmd = cmd
         cmd = self._resolve_test_command(cmd)
+        # the resolver substituted `cargo test` for the pytest default
+        # because the tree says cargo: a "not found" verdict then means
+        # the cargo BINARY is missing, not that the repo has no cargo
+        _resolver_substituted = cmd != configured_cmd
         # S28-168: honor the SYNTAX_ONLY degrade in the gate itself. After
         # a generic full-build timeout, "re-running a build that just timed
         # out at the same cap adds zero information" — yet this gate kept
@@ -543,9 +548,11 @@ class TestExecutionMixin:
                                      "_last_gate_launches", 1)),
             step=self.step)
         # The shipped-default command wasn't found and couldn't be auto-resolved
-        # to one that exists (e.g. a Go/JS repo with no pytest and no cargo).
-        # Treat it as "no test gate for this repo" rather than a hard failure:
-        # warn and continue. Never applies to an explicit user-configured command.
+        # to one that exists (e.g. a Go/JS repo with no pytest and no cargo),
+        # or the resolver substituted `cargo test` and the cargo binary itself
+        # is missing. Treat it as "no test gate for this repo" rather than a
+        # hard failure: warn and continue. Never applies to an explicit
+        # user-configured command.
         if (
             is_default_cmd
             and not run.passed
@@ -557,9 +564,11 @@ class TestExecutionMixin:
                 {"label": label, "command": cmd, "summary": run.verdict.summary},
                 step_index=self.step,
             )
+            _why_not = ("cargo binary not found" if _resolver_substituted
+                        else "no cargo detected")
             self.out(
                 f"  no test command for this repo (default `{cmd}` not found, "
-                f"no cargo detected); skipping the {label} test gate. Set "
+                f"{_why_not}); skipping the {label} test gate. Set "
                 f"[tests] {label} to your suite's command to enable it."
             )
             return True
