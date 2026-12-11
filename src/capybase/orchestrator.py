@@ -26692,6 +26692,10 @@ attach_brief_advisory(prompt, _brief, _window)
                     _trips = set()
                     self._scaffold_floor_trips = _trips
                 _trips.add(path)
+                # the escalation this trip leaves standing is THIS
+                # path's; the recovery below may only clear it for the
+                # path that set it, not for a sibling
+                self._scaffold_floor_standing_trip = path
                 self.git.write_worktree_file(
                     path, accepted[0][0].original_worktree_text.encode(
                         "utf-8", "surrogateescape"))
@@ -26824,7 +26828,9 @@ attach_brief_advisory(prompt, _brief, _window)
             _trips.discard(path)
             if (result.escalated
                     and str(result.reason or "").startswith(
-                        "scaffold floor")):
+                        "scaffold floor")
+                    and getattr(self, "_scaffold_floor_standing_trip",
+                                None) == path):
                 result.escalated = False
                 result.reason = ""
         if self.config.policy.stage_only_validated_paths:

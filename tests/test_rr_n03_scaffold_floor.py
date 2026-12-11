@@ -174,6 +174,45 @@ def _restore_presence():
     importlib.reload(_mi)
 
 
+def test_recovery_clears_only_the_tripping_path_escalation():
+    """The write's recovery may clear only the escalation of the path
+    that tripped — a sibling file's success cannot clear this file's
+    block (the seam's own contract). Two files trip in one step, the
+    second trip's escalation stands; the FIRST tripper's recovery must
+    leave it untouched, and only the standing tripper's own recovery
+    clears it. The prefix check alone cannot tell which path's trip
+    set it: both trips write a "scaffold floor" reason."""
+    orch = _seam_orch(None, shares=[0.05, 0.05, 0.95, 0.95])
+    orch.config.journal.store_snapshots = False
+    result = _result()
+    try:
+        # both files trip in one step
+        Orchestrator._write_and_stage(
+            orch, "src/a.c", _GUTTED, result,
+            accepted=[(_unit("src/a.c"), _cand())])
+        assert result.escalated
+        assert result.reason.startswith("scaffold floor")
+        Orchestrator._write_and_stage(
+            orch, "src/b.c", _GUTTED, result,
+            accepted=[(_unit("src/b.c"), _cand())])
+        assert result.escalated
+        # the FIRST tripper recovers: the standing escalation is the
+        # second file's — it must NOT be cleared
+        Orchestrator._write_and_stage(
+            orch, "src/a.c", _RECOVERED, result,
+            accepted=[(_unit("src/a.c"), _cand(_RECOVERED))])
+        assert result.escalated, (
+            "the first tripper's recovery cleared the second's escalation")
+        # the standing tripper recovers: its own escalation clears
+        Orchestrator._write_and_stage(
+            orch, "src/b.c", _RECOVERED, result,
+            accepted=[(_unit("src/b.c"), _cand(_RECOVERED))])
+        assert not result.escalated
+        assert result.reason == ""
+    finally:
+        _restore_presence()
+
+
 def test_rr_n03_seam_rejects_still_gutted_merge():
     cm_cand = _cand(provenance="model_context_merge", text=_GUTTED)
     cm = [(_unit(), cm_cand)], _GUTTED      # the leg "merged" nothing
