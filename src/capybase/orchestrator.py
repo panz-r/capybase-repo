@@ -22671,9 +22671,9 @@ attach_brief_advisory(prompt, _brief, _window)
         # retries. Incremented only when the retry was critic-driven.
         critic_retry_count = 0
         # Separate ledger for recovery retries (needs_human self-refusals): a
-        # model that gave up gets one retry with build_recovery_prompt before
-        # escalating. Uses max_recovery_retries_per_unit; incremented only when
-        # the retry was recovery-driven.
+        # model that gave up gets up to two retries with build_recovery_prompt
+        # before escalating. Uses max_recovery_retries_per_unit; incremented
+        # only when the retry was recovery-driven.
         recovery_retry_count = 0
         # Carries the recovery-retry flag across loop iterations: set in the
         # retry-seed block (after a needs_human decision grants a recovery
@@ -23453,10 +23453,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 candidates = [_uv_pending["candidate"]]
 
             # Recovery retry (CEGIS loop hardening): a model that self-reported
-            # needs_human gets one retry with build_recovery_prompt (a reframed
-            # resolve that strips the needs_human escape hatch). Overrides the
-            # normal difficulty routing — it's a single-sample recovery probe,
-            # not a fresh multi-sample resolve.
+            # needs_human gets up to two retries with build_recovery_prompt (a
+            # reframed resolve that strips the needs_human escape hatch).
+            # Overrides the normal difficulty routing — it's a single-sample
+            # recovery probe, not a fresh multi-sample resolve.
             if candidates is None and pending_recovery:
                 pending_recovery = False  # consume
                 # S28-157: the recovery ladder ROTATES strategies — a model
