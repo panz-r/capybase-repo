@@ -9501,6 +9501,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         except Exception:  # noqa: BLE001 — fail-closed
             return ""
 
+    def _checkout_adoption_branch(self, branch_ref: str) -> None:
+        """The adoption resume's checkout of the branch itself (the
+        body is series_recovery.checkout_adoption_branch)."""
+        from capybase.series_recovery import checkout_adoption_branch
+        return checkout_adoption_branch(self, branch_ref)
+
     def _reconcile_adopted_branch(self) -> None:
         """S30-122: THE RESUME-MECHANICS KILL WINDOW'S
         RECONCILIATION — the last series_adoption event is the
@@ -9573,7 +9579,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             except Exception:  # noqa: BLE001 — no rebase live
                 pass
             self.git._run_raw(["update-ref", branch, tip])
-            self.git._run_raw(["checkout", "-q", branch])
+            self._checkout_adoption_branch(branch)
         except Exception as exc:  # noqa: BLE001 — named; the
             #                          next construction retries
             #                          (the switch already landed,

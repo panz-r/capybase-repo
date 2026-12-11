@@ -580,6 +580,27 @@ def test_rebase_returns_the_adopted_state_as_completed(tmp_path):
     assert not res.escalated
 
 
+def test_the_adoption_resume_lands_on_the_branch(tmp_path):
+    """THE CHECKOUT'S ARGUMENT: the resume mechanics must check the
+    branch OUT, not its commit — `git checkout refs/heads/topic`
+    names a commit, git detaches HEAD, and the worktree stands at
+    the trajectory tip on NO branch (the branch ref is right, but
+    the next commit by the user or by the tool lands on a detached
+    head). After the adoption seat, HEAD answers symbolic-ref with
+    the branch."""
+    repo, orch, _t1 = _armed_for_adoption(tmp_path, "l1Y\nl2\nl3X\nl4\n")
+    orch._series_recovery_consider(_result())
+    ad = _events(orch, "series_adoption")
+    assert ad and ad[0]["outcome"] == "adopted"
+    # the worktree rides the branch itself
+    sym = subprocess.run(
+        ["git", "-C", str(repo), "symbolic-ref", "-q", "HEAD"],
+        capture_output=True, text=True)
+    assert sym.returncode == 0, "HEAD detached after the adoption"
+    assert sym.stdout.strip() == "refs/heads/topic"
+    assert _git(repo, "rev-parse", "HEAD").stdout.strip() == ad[0]["tip"]
+
+
 def test_the_adoption_seat_refuses_a_moved_world(tmp_path):
     """CAS_MISMATCH: the authoritative head moved since the
     freeze — the speculative history is stale; NOTHING merges, the

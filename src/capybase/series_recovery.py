@@ -245,6 +245,17 @@ def close_speculative_branch(orch, branch, *,
         counter_evidence=counter_evidence)
 
 
+def checkout_adoption_branch(orch, branch_ref: str) -> None:
+    """THE ADOPTION'S RESUME CHECKOUT (the S30-122 reconcile shares
+    it): checkout the BRANCH, never its commit — `git checkout
+    refs/heads/topic` names a commit and git detaches HEAD (the
+    branch ref and the worktree stand at the tip, but on no branch;
+    the next commit by the user or by the tool lands on a detached
+    head). The short name attaches."""
+    orch.git._run_raw(["checkout", "-q",
+                       branch_ref.removeprefix("refs/heads/")])
+
+
 def maybe_adopt_counterfactual(orch, out, plan, position
                                 ) -> None:
     """S30-88: THE ADOPTION SEAT (M13-17, the designed
@@ -392,8 +403,7 @@ def maybe_adopt_counterfactual(orch, out, plan, position
             orch.git._run_raw(
                 ["update-ref", branch_ref,
                  out.trajectory_tip])
-            orch.git._run_raw(["checkout", "-q",
-                               branch_ref])
+            checkout_adoption_branch(orch, branch_ref)
             resumed = "normal_git_first"
         except Exception as exc:  # noqa: BLE001
             resumed = (f"resume_mechanics_failed: "

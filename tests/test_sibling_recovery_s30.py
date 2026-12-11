@@ -1340,6 +1340,67 @@ def test_the_cross_restart_namespace_sweep(tmp_path):
     assert ev2 and ev2[-1]["swept"] == 0
 
 
+def test_the_reconciliation_checks_out_the_branch_itself(tmp_path):
+    """The reconcile's checkout, like the live resume mechanics', must
+    land the worktree ON the branch: `git checkout refs/heads/witness`
+    names a COMMIT — git detaches HEAD (the branch ref right, the
+    worktree beside it, the next commit on a detached head). After the
+    reconcile completes the mechanics, HEAD answers symbolic-ref with
+    the branch."""
+    import subprocess as _sp
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _sp.run(["git", "-C", str(repo), "init", "-q", "-b", "main"],
+            capture_output=True, check=True)
+    (repo / "f.txt").write_text("one\n")
+    _sp.run(["git", "-C", str(repo), "add", "-A"], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "-c", "user.email=t@t",
+             "-c", "user.name=t", "commit", "-qm", "o"],
+            check=True, capture_output=True)
+    old = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                  capture_output=True, text=True).stdout.strip()
+    _sp.run(["git", "-C", str(repo), "checkout", "-q", "-b",
+             "witness"], check=True, capture_output=True)
+    (repo / "f.txt").write_text("two\n")
+    _sp.run(["git", "-C", str(repo), "add", "-A"], check=True,
+            capture_output=True)
+    _sp.run(["git", "-C", str(repo), "-c", "user.email=t@t",
+             "-c", "user.name=t", "commit", "-qm", "t"],
+            check=True, capture_output=True)
+    tip = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                  capture_output=True, text=True).stdout.strip()
+    # the journaled adoption whose resume mechanics were eaten by the
+    # kill window: the branch short of the tip
+    orch = _orch(repo)
+    orch.journal.emit(
+        "series_adoption",
+        {"outcome": "adopted", "branch": "refs/heads/witness",
+         "tip": tip}, step_index=1)
+    _sp.run(["git", "-C", str(repo), "update-ref",
+             "refs/heads/witness", old], check=True,
+            capture_output=True)
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_snapshots = False
+    orch2 = Orchestrator(cfg, repo=str(repo),
+                         session_id=orch.session_id,
+                         resolution_engine=None)
+    ev = _events(orch2, "series_adoption_reconciled")
+    assert ev and ev[-1]["state"] == "completed"
+    now = _sp.run(
+        ["git", "-C", str(repo), "rev-parse", "refs/heads/witness"],
+        capture_output=True, text=True).stdout.strip()
+    assert now == tip                     # the switch re-applied
+    head = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                   capture_output=True, text=True).stdout.strip()
+    assert head == tip                    # the worktree landed
+    sym = _sp.run(["git", "-C", str(repo), "symbolic-ref", "-q", "HEAD"],
+                  capture_output=True, text=True)
+    assert sym.returncode == 0, "HEAD detached after the reconcile"
+    assert sym.stdout.strip() == "refs/heads/witness"
+
+
 def test_the_resume_mechanics_kill_window_reconciles(tmp_path):
     """S30-122: THE KILL WINDOW CLOSED — a crash inside the
     adopted branch's resume mechanics leaves the branch short of
@@ -1413,10 +1474,9 @@ def test_the_resume_mechanics_kill_window_reconciles(tmp_path):
     # S30-122b: THE FORWARD-ONLY GUARD — post-adoption work on the
     # branch is NEVER clobbered: a commit beyond the adopted tip
     # reads advanced and the branch is untouched. (The
-    # reconciliation's checkout uses the full ref path verbatim —
-    # the live mechanics' own shape — which DETACHES; attach to
-    # the branch before committing, as a resumed session's
-    # git-first flow would.)
+    # reconciliation's checkout lands ON the branch — HEAD attaches
+    # — so the explicit checkout below is a no-op guard kept for the
+    # test's own clarity.)
     _sp.run(["git", "-C", str(repo), "checkout", "-q", "witness"],
             check=True, capture_output=True)
     (repo / "f.txt").write_text("three\n")
