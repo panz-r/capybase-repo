@@ -356,27 +356,39 @@ def test_r102b_the_rescue_keeps_the_nearest_side_on_a_sibling_failure():
     assert not any(n == "churn_fallback_evidence_flip" for n, _ in events)
 
 
-def test_r102b_wiring_the_write_site_records_blame_beside_the_buffer():
-    """The record is written with its blame, at the one write site."""
-    import os as _os
-    src = open(_os.path.join(_os.path.dirname(__file__), _os.pardir, "src",
-                             "capybase", "orchestrator.py")).read()
-    lines = src.split("\n")
-    i = next(k for k, l in enumerate(lines)
-             if "self._failed_tree_buffers[path] = buffer" in l)
-    j = next(k for k, l in enumerate(lines)
-             if "self._failed_tree_blame[path] = (" in l)
-    # same `if not _build_ok and buffer` block: the blame write follows
-    # the buffer write, and no other statement of the Phase-2 flow sits
-    # between them beyond the buffer's own AttributeError fallback
-    assert j > i
-    between = [l for l in lines[i + 1:j] if l.strip()
-               and not l.strip().startswith("#")]
-    # the only non-comment lines between them: the buffer write's own
-    # AttributeError fallback and the blame write's opening `try:`
-    assert [l.strip() for l in between] == [
-        "except AttributeError:",
-        "self._failed_tree_buffers = {",
-        "path: buffer}",
-        "try:",
-    ], between
+def test_r102b_a_session_tree_failure_leaves_the_blame_record(
+        tmp_path):
+    """The write seat, driven on a real session: a tree build that
+    died in a SIBLING file leaves the buffer record AND the blame
+    record ({path: False}), and the flip the records feed declines.
+    A blame write with no initializer behind it cannot leave a record
+    in a session at all: its first store raises into the seat's
+    silent except, the attribute never exists, and the guard reads
+    its default for the whole session."""
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    import subprocess as _sp
+    _sp.run(["git", "init", "-q", str(tmp_path)], check=True)
+    orch = Orchestrator(Config(), repo=str(tmp_path),
+                        out=lambda *_a, **_k: None)
+    events: list = []
+    orch.journal = NS(emit=lambda name, payload, **kw:
+                      events.append((name, payload)))
+    buf = "int probe_used(void) {\n    return 0;\n}\n"
+    # a real build output that names only a SIBLING of the merged file
+    out = ("cc -c companion.c\n"
+           "companion.c:3:9: error: 'sibling_only' undeclared\n")
+    orch._record_failed_tree_build("include/probe.h", buf, False, out)
+    assert orch._failed_tree_buffers["include/probe.h"] == buf
+    assert orch._failed_tree_blame == {"include/probe.h": False}
+    # the records the write left arm the flip's decline
+    sides = {"current": "int other_used(void) { return 1; }\n",
+             "replayed": buf}
+    compiling = {"current": True, "replayed": True}
+    assert _churn_evidence_flip(
+        orch, "include/probe.h", "replayed", buf, sides,
+        compiling) is None
+    assert any(n == "churn_fallback_evidence_flip_declined"
+               for n, _ in events)
+    assert not any(n == "churn_fallback_evidence_flip"
+                   for n, _ in events)

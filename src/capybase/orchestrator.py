@@ -1122,6 +1122,15 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # high-signal counterexample for the CEGIS loop). None = no baseline
         # captured (continuity inert; the existing test gate runs unchanged).
         self._test_continuity_baseline: set[str] | None = None
+        # R75-IC1: the bytes that failed a REAL tree build this session,
+        # and per path whether that failure positively named the file —
+        # the churn-fallback evidence flip consults both records. Both
+        # live here: the blame write's only guard was its seat's silent
+        # except, so with no declaration its first store raised
+        # AttributeError, was swallowed, and the flip's decline guard
+        # read a missing record for the whole session.
+        self._failed_tree_buffers: dict[str, str] = {}
+        self._failed_tree_blame: dict[str, bool] = {}
         # History-awareness substrate (#history): the rebase plan + query service,
         # set by rebase() at start. Empty service when not rebase()-driven (the
         # run()/inspect paths), so all history queries degrade to no-op.
@@ -11426,6 +11435,45 @@ attach_brief_advisory(prompt, _brief, _budget)
             pass
         return outcome
 
+    def _record_failed_tree_build(self, path, buffer, build_ok,
+                                  build_output) -> None:
+        """R75-IC1: remember the exact bytes that failed a REAL tree
+        build this session (a timeout or a missing build system is not
+        a compile verdict on the bytes) — the churn-fallback evidence
+        flip consults this record."""
+        from capybase.verification import (
+            _is_missing_build_system as _imbs_p2,
+        )
+        if (build_ok or not buffer or not (build_output or "")
+                or "timed out after" in (build_output or "")
+                or _imbs_p2(build_output)):
+            return
+        try:
+            self._failed_tree_buffers[path] = buffer
+        except AttributeError:
+            # the __init__ declaration covers real sessions; this
+            # fallback serves bare __new__ constructions (the
+            # repair-loop tests) that never ran __init__
+            self._failed_tree_buffers = {path: buffer}
+        # TRIAL-R102-b (php-0224): record whether the failure
+        # POSITIVELY names this file. The record above is written
+        # before any attribution, and the flip read it as "these bytes
+        # are convicted" — but a tree build fails on the whole tree.
+        # On 0224 the resolver had the right side on disk; the build
+        # died in a SIBLING header (zend_vm_opcodes.h), that was
+        # recorded as a failed buffer, and the flip swapped in the
+        # other side (all 40 of upstream's lines gone). Read from the
+        # RAW output: the downstream classifier only sees lines
+        # carrying a ".c" and never admitted this .h sibling at all.
+        # The swallow covers the classification call only; the store
+        # sits outside it, so a failure to record is never silent.
+        _blamed = True  # unclassifiable: keep the flip's pre-record law
+        try:
+            _blamed = _tree_failure_blames_file(build_output, path)
+        except Exception:  # noqa: BLE001
+            pass
+        self._failed_tree_blame[path] = _blamed
+
     def _resolve_step(self) -> StepResult:
         # M10-1: reset the per-step observability stashes (the
         # unit loop re-initializes them at the first file; the
@@ -12895,45 +12943,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     # the timeout is ALSO an S30-240
                                     # straggler — removed at _run_raw_test.)
                                 # R75-IC1: remember the exact bytes that
-                                # failed a REAL tree build this session
-                                # (a timeout or a missing build system is
-                                # not a compile verdict on the bytes) —
-                                # the churn-fallback evidence flip
-                                # consults this record.
-                                if (not _build_ok and buffer
-                                        and (_build_output or "")
-                                        and "timed out after"
-                                        not in (_build_output or "")
-                                        and not _imbs_p2(_build_output)):
-                                    try:
-                                        self._failed_tree_buffers[path] = buffer
-                                    except AttributeError:
-                                        self._failed_tree_buffers = {
-                                            path: buffer}
-                                    # TRIAL-R102-b (php-0224): record
-                                    # whether the failure POSITIVELY
-                                    # names this file. The record above
-                                    # is written before any attribution,
-                                    # and the flip read it as "these
-                                    # bytes are convicted" — but a tree
-                                    # build fails on the whole tree. On
-                                    # 0224 the resolver had the right
-                                    # side on disk; the build died in a
-                                    # SIBLING header
-                                    # (zend_vm_opcodes.h), that was
-                                    # recorded as a failed buffer, and
-                                    # the flip swapped in the other side
-                                    # (all 40 of upstream's lines gone).
-                                    # Read from the RAW output: the
-                                    # downstream classifier only sees
-                                    # lines carrying a ".c" and never
-                                    # admitted this .h sibling at all.
-                                    try:
-                                        self._failed_tree_blame[path] = (
-                                            _tree_failure_blames_file(
-                                                _build_output, path))
-                                    except Exception:  # noqa: BLE001
-                                        pass
+                                # failed a REAL tree build this session,
+                                # with the failure's blame — the
+                                # churn-fallback evidence flip consults
+                                # both records.
+                                self._record_failed_tree_build(
+                                    path, buffer, _build_ok, _build_output)
                                 _error_probe = [
                                     ln for ln in (_build_output or "").splitlines()
                                     if "error" in ln.lower()
