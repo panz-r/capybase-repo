@@ -28961,10 +28961,15 @@ attach_brief_advisory(prompt, _brief, _window)
         for side, text, val in verified:
             if side != choice:
                 continue
-            # R38-F1: the twin's pre-commit — same law, same decline.
+            # R38-F1: the twin's pre-commit — same law, same decline —
+            # and the landing RECORDS the path for the end-of-rebase
+            # scan, as the rescue twin's does (a takeover this rung
+            # landed then stopped the rebase where its siblings warn).
             _res = _takeover_resurrection_blocks(
                 self, base_text, sides.get("current", ""), text)
-            if _res:
+            if _res or not _takeover_land(
+                    self, path, side, text, sides, base_text,
+                    "whole_side_repair"):
                 _decline_restored(
                     _restore_spliced, self.journal,
                     "whole_side_repair_declined",
