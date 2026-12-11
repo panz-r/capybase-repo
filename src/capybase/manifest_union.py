@@ -32,7 +32,7 @@ import re
 
 from capybase.import_union import ImportUnionResult, RISK_TIER_A
 from capybase.brace_utils import brackets_balanced
-from capybase.union_text import file_eol
+from capybase.union_text import file_eol, file_lines
 
 
 
@@ -258,7 +258,7 @@ def _manifest_codec():
                 # line anchor already refuses).
                 stripped = item.strip()
                 if any(ln.strip() == stripped
-                       for ln in text.splitlines()):
+                       for ln in file_lines(text)):
                     return True
                 key = self._item_key(stripped)
                 return bool(key) and bool(_re.search(
