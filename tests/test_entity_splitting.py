@@ -537,6 +537,43 @@ def test_split_skips_points_inside_conditional_keeps_safe_ones():
     assert "#endif" in subs[1].current.text
 
 
+def test_no_split_boundary_on_or_inside_a_wrapped_row_section():
+    """A >200-line C table side whose rows wrap one section in #if/#endif:
+    no sub-unit boundary falls on the #if line, on the #endif line, or
+    between them. The seams (and the statement fallback) bypass the depth
+    filter that guards the entity points, so a seam at the #endif line or
+    at a row inside the block divides the conditional across two sub-units
+    and the splice carries an #if in one fragment and its #endif in
+    another. Sized so a packing boundary lands exactly at the wrapped row
+    when the seams are unfiltered."""
+    lines = ["static const unsigned char eTable[] = {"]
+    for k in range(1, 35):
+        lines.append("/* eR%02d: */ %d," % (k, k))
+    lines.append("#if defined(X)")        # 35
+    lines.append("/* eR35: */ 135,")      # 36  the wrapped row
+    lines.append("#endif")                # 37
+    for k in range(38, 216):
+        lines.append("/* eR%02d: */ %d," % (k, k))
+    lines.append("};")                    # 216 — 217 lines total
+    cur = "\n".join(lines)
+    rep = cur
+    worktree = "\n".join(["<<<<<<<", cur, "=======", rep, ">>>>>>>"])
+    wt = worktree.split("\n")
+    parent = _make_unit(worktree, (0, len(wt) - 1), cur, rep)
+    subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=4)
+    assert len(subs) >= 2, "expected the oversized table to split"
+
+    index = {ln: i for i, ln in enumerate(cur.split("\n"))}
+    for s in subs:
+        first = (s.current.text or "").split("\n")[0]
+        assert index.get(first) not in (35, 36, 37), (
+            "a sub-unit boundary falls on or inside the #if/#endif row "
+            "section: %r" % first)
+        # the mechanism: the conditional is never divided
+        if "#if defined(X)" in s.current.text:
+            assert "#endif" in s.current.text
+
+
 
 
 def test_extractor_splits_above_threshold():

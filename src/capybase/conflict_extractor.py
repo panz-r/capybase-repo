@@ -870,7 +870,10 @@ def _drop_points_inside_preprocessor_conditional(
     Tracks ``#if`` / ``#ifdef`` / ``#ifndef`` (depth +1) against ``#endif``
     (depth -1); ``#else`` / ``#elif`` do not change depth. A split point at a
     line where depth > 0 would divide an ``#if`` from its matching ``#endif``,
-    so it is removed. ``points`` are 0-based content-line offsets into
+    so it is removed. The ``#endif`` line itself records the block's depth
+    (before the decrement), so a point on a closer is dropped like one inside
+    the block — a point there starts the next fragment WITH the closer while
+    its opener stays behind. ``points`` are 0-based content-line offsets into
     ``side_text``. Best-effort: an unbalanced ``#if``/``#endif`` count in the
     fragment text leaves the tail at non-zero depth, which conservatively drops
     later points (safe — the splitter then declines rather than mis-splitting).
@@ -888,7 +891,9 @@ def _drop_points_inside_preprocessor_conditional(
                 depth += 1
                 continue
             if directive == "endif":
+                depth_at_line[i] = depth  # the closer sits inside its block
                 depth = max(0, depth - 1)
+                continue
         depth_at_line[i] = depth
     return [p for p in points if p < n and depth_at_line[p] == 0]
 
@@ -1250,6 +1255,22 @@ def _split_unit_at_entities(
             cur_pts = _scur
         elif _srep and not _scur:
             rep_pts = _srep
+
+    # All three point sources have met: the entity points were depth-
+    # filtered inside _side_entity_split_points, but the seams and the
+    # statement fallback were unioned in after that filter ran. Re-run the
+    # filter on the FINAL lists so a seam on a #endif line (or a row inside
+    # an #if block) cannot divide a conditional across two sub-units — the
+    # unbalanced-tree stranding the filter exists for. A list that loses
+    # every point here leaves the split to decline (resolve as one block),
+    # the safe direction.
+    if is_c_family(lang):
+        if cur_pts:
+            cur_pts = _drop_points_inside_preprocessor_conditional(
+                cur_text, cur_pts)
+        if rep_pts:
+            rep_pts = _drop_points_inside_preprocessor_conditional(
+                rep_text, rep_pts)
 
     # A side "carries structure" when it has interior entity boundaries we can
     # split on. The side WITH structure drives the fragment count; the other is
