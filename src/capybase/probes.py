@@ -45,7 +45,7 @@ from capybase.adapters.llm_openai import (
     coerce_candidate_dict,
 )
 from capybase.calibration_profile import ModelProfile
-from capybase.config import ModelConfig
+from capybase.config import ModelConfig, embeddings_client_config
 
 # Candidate max_tokens ladder, ascending. We probe small→large so the result is
 # the smallest budget that yields a complete, parseable answer (no over-provision).
@@ -554,7 +554,12 @@ def probe_logprobs(client: Any, model_cfg: ModelConfig) -> ProbeResult:
     return ProbeResult("logprobs", ok=False, detail="server returned no logprobs")
 
 
-def probe_embeddings(model_cfg: ModelConfig, *, embeddings_model: str = "") -> ProbeResult:
+def probe_embeddings(
+    model_cfg: ModelConfig,
+    *,
+    embeddings_model: str = "",
+    embeddings_base_url: str = "",
+) -> ProbeResult:
     """Detect whether the server serves the ``/v1/embeddings`` endpoint.
 
     Uses a fresh ``OpenAIEmbeddingsClient`` (distinct from the completion client)
@@ -570,14 +575,20 @@ def probe_embeddings(model_cfg: ModelConfig, *, embeddings_model: str = "") -> P
     not found". When ``embeddings_model`` is set, the probe uses it; otherwise it
     falls back to the completion model name (correct for a single-model server
     that also embeds).
+
+    ``embeddings_base_url`` is the embeddings endpoint's host, when it differs
+    from the completion model's (``memory.embeddings_base_url``). Both
+    overrides go through ``config.embeddings_client_config`` — the same
+    derivation the run-time retriever uses — so the capability verdict
+    describes the endpoint the run embeds against, not the completion host.
     """
     from capybase.memory.embeddings import OpenAIEmbeddingsClient, probe_embeddings_support
 
-    # The embedding model: explicit override, else the completion model name
-    # (single-model server that also embeds).
-    emb_cfg = model_cfg
-    if embeddings_model:
-        emb_cfg = model_cfg.model_copy(update={"model": embeddings_model})
+    emb_cfg = embeddings_client_config(
+        model_cfg,
+        embeddings_model=embeddings_model,
+        embeddings_base_url=embeddings_base_url,
+    )
     try:
         client = OpenAIEmbeddingsClient(emb_cfg)
         supported = probe_embeddings_support(client)
@@ -1711,6 +1722,7 @@ def run_calibration(
     force_factors: tuple[str, ...] = (),
     task: str | None = None,
     embeddings_model: str = "",
+    embeddings_base_url: str = "",
     existing_profile: "ModelProfile | None" = None,
 ) -> CalibrationReport:
     """Run every probe and assemble a :class:`ModelProfile`.
@@ -1746,6 +1758,11 @@ def run_calibration(
     from the completion model); passing the completion model name there yields a
     400 "model not found" and a spurious unsupported verdict. Empty = reuse the
     completion model name (single-model server that also embeds).
+
+    ``embeddings_base_url`` is the embeddings endpoint's host, when it differs
+    from the completion model's (``memory.embeddings_base_url``) — threaded to
+    the probe for the same reason: the capability verdict must describe the
+    endpoint the run embeds against.
     """
     results: list[ProbeResult] = []
 
@@ -1801,7 +1818,11 @@ def run_calibration(
     # Embeddings capability: a quick one-call check, parallel to
     # the logprobs probe. When supported, the profile enables semantic RAG; the
     # BM25 retriever is the fallback otherwise. Cheap, so always run it.
-    emb_result = probe_embeddings(tuned_cfg, embeddings_model=embeddings_model)
+    emb_result = probe_embeddings(
+        tuned_cfg,
+        embeddings_model=embeddings_model,
+        embeddings_base_url=embeddings_base_url,
+    )
     results.append(emb_result)
     # End-to-end uses the DETECTED json_mode (not the config default): if the
     # server rejects response_format, exercising it here would only re-prove

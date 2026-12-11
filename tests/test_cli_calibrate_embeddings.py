@@ -508,7 +508,7 @@ def test_calibrate_embeddings_subcommand_writes_default_path(tmp_path: Path, mon
     repo.mkdir()
     monkeypatch.chdir(repo)
     monkeypatch.setattr(
-        "capybase.cli._real_embeddings_client", lambda _cfg, _emb: _DomainFakeClient()
+        "capybase.cli._real_embeddings_client", lambda _cfg: _DomainFakeClient()
     )
     rc = main(["--config", str(cdir), "--repo", str(repo), "calibrate-embeddings"])
     assert rc == 0
@@ -522,7 +522,7 @@ def test_calibrate_embeddings_global_profile_flag_directs_write(tmp_path: Path, 
     custom = tmp_path / "elsewhere" / "emb-profile.json"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        "capybase.cli._real_embeddings_client", lambda _cfg, _emb: _DomainFakeClient()
+        "capybase.cli._real_embeddings_client", lambda _cfg: _DomainFakeClient()
     )
     rc = main(["--repo", str(tmp_path), "--profile", str(custom), "calibrate-embeddings"])
     assert rc == 0
@@ -535,7 +535,48 @@ def test_calibrate_embeddings_json_flag_emits_json_on_stdout(tmp_path: Path, mon
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        "capybase.cli._real_embeddings_client", lambda _cfg, _emb: _DomainFakeClient()
+        "capybase.cli._real_embeddings_client", lambda _cfg: _DomainFakeClient()
     )
     rc = main(["--repo", str(tmp_path), "calibrate-embeddings", "--json"])
     assert rc == 0
+
+
+# ---------------------------------------------------------------------------
+# the embeddings host — the calibration must measure the endpoint the
+# run-time retriever is pointed at
+# ---------------------------------------------------------------------------
+
+
+def test_calibrate_embeddings_builds_client_on_embeddings_host(tmp_path, monkeypatch):
+    """A provider file may put embeddings on a second host: its base_url is
+    written to ``memory.embeddings_base_url`` and the run-time retriever honors
+    it. The similarity floor must be measured on that same host, so the client
+    the calibration builds carries ``memory.embeddings_base_url``, not the
+    completion model's base_url (red before the fix: the completion base_url)."""
+    seen_cfgs: list = []
+    fake = _DomainFakeClient()
+
+    def fake_init(self, config, **kw):
+        seen_cfgs.append(config)
+
+    monkeypatch.setattr(
+        "capybase.memory.embeddings.OpenAIEmbeddingsClient.__init__", fake_init
+    )
+    monkeypatch.setattr(
+        "capybase.memory.embeddings.OpenAIEmbeddingsClient.embed",
+        lambda self, t: fake.embed(t),
+    )
+    cfg = _config_with_model()
+    cfg.model.base_url = "http://127.0.0.1:8000/v1"
+    cfg.memory.embeddings_base_url = "http://127.0.0.1:9997/v1"
+    rc = _run_calibrate_embeddings(
+        cfg,
+        repo=str(tmp_path),
+        profile_path=str(tmp_path / "model_profile.json"),
+        out=io.StringIO(),
+    )
+    assert rc == 0
+    assert len(seen_cfgs) == 1, seen_cfgs
+    assert seen_cfgs[0].base_url == "http://127.0.0.1:9997/v1", seen_cfgs[0]
+    # the embeddings model name override still applies alongside the host
+    assert seen_cfgs[0].model == "qwen-embed"

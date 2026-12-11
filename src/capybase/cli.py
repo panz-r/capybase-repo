@@ -33,7 +33,12 @@ from pathlib import Path
 from typing import Callable
 
 from capybase import __version__
-from capybase.config import DEFAULT_EMBEDDING_MIN_SIMILARITY, Config, ModelConfig
+from capybase.config import (
+    DEFAULT_EMBEDDING_MIN_SIMILARITY,
+    Config,
+    ModelConfig,
+    embeddings_client_config,
+)
 from capybase.orchestrator import Orchestrator
 from pydantic import ValidationError
 
@@ -795,6 +800,7 @@ def _run_calibrate(
         force_factors=tuple(enable_factors),
         task=task,
         embeddings_model=config.memory.embeddings_model,
+        embeddings_base_url=config.memory.embeddings_base_url,
         existing_profile=_prior,
     )
 
@@ -885,8 +891,10 @@ def _real_client(model_cfg: ModelConfig):
     return OpenAICompatibleClient(model_cfg)
 
 
-def _real_embeddings_client(model_cfg: ModelConfig, embeddings_model: str):
-    """Build the live embeddings client, using the embedding model name when set.
+def _real_embeddings_client(emb_cfg: ModelConfig):
+    """Build the live embeddings client from the embeddings client's config
+    (``config.embeddings_client_config`` — the completion config with the two
+    memory overrides applied).
 
     On a multi-model llama-server the embedding slot has a distinct id; on a
     single-model server the completion model name is reused. Mirrors the
@@ -894,9 +902,6 @@ def _real_embeddings_client(model_cfg: ModelConfig, embeddings_model: str):
     """
     from capybase.memory.embeddings import OpenAIEmbeddingsClient
 
-    emb_cfg = model_cfg
-    if embeddings_model:
-        emb_cfg = emb_cfg.model_copy(update={"model": embeddings_model})
     return OpenAIEmbeddingsClient(emb_cfg)
 
 
@@ -994,10 +999,19 @@ def _run_calibrate_embeddings(
     )
 
     embeddings_model = config.memory.embeddings_model
+    # The embeddings client's config — model name AND host overrides: the
+    # floor must be measured on the endpoint the run-time retriever embeds
+    # against, or the gate is fitted on one host's score distribution and
+    # applied to the other's.
+    emb_cfg = embeddings_client_config(
+        config.model,
+        embeddings_model=embeddings_model,
+        embeddings_base_url=config.memory.embeddings_base_url,
+    )
     client = (
-        client_factory(config.model, embeddings_model)
+        client_factory(emb_cfg, embeddings_model)
         if client_factory is not None
-        else _real_embeddings_client(config.model, embeddings_model)
+        else _real_embeddings_client(emb_cfg)
     )
     cal = calibrate_thresholds(client, embeddings_model=embeddings_model)
 

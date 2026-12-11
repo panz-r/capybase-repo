@@ -286,6 +286,39 @@ def test_probe_embeddings_falls_back_to_completion_model_when_no_alias(monkeypat
     assert seen_models == ["singlemodel"], seen_models
 
 
+def test_probe_embeddings_builds_client_on_embeddings_base_url(monkeypatch):
+    """A second-host embeddings setup: the probe is one of the calibration's
+    client builders, so it must accept the embeddings base_url and build its
+    client on it — the run-time retriever honors ``memory.embeddings_base_url``
+    and the capability verdict has to describe that same endpoint (red before
+    the fix: the builder had no way to receive the host at all)."""
+    from capybase.config import ModelConfig
+    from capybase.probes import probe_embeddings
+
+    seen_cfgs: list = []
+
+    def fake_init(self, config, **kw):
+        seen_cfgs.append(config)
+
+    monkeypatch.setattr(
+        "capybase.memory.embeddings.OpenAIEmbeddingsClient.__init__", fake_init
+    )
+    monkeypatch.setattr(
+        "capybase.memory.embeddings.OpenAIEmbeddingsClient.embed",
+        lambda self, t: [[0.1, 0.2, 0.3]],
+    )
+    cfg = ModelConfig(base_url="http://127.0.0.1:8000/v1", model="chat")
+    result = probe_embeddings(
+        cfg,
+        embeddings_model="embed",
+        embeddings_base_url="http://127.0.0.1:9997/v1",
+    )
+    assert result.ok is True
+    assert len(seen_cfgs) == 1, seen_cfgs
+    assert seen_cfgs[0].base_url == "http://127.0.0.1:9997/v1", seen_cfgs[0]
+    assert seen_cfgs[0].model == "embed", seen_cfgs[0]
+
+
 def test_rr19_18_empty_batch_is_not_a_request():
     """RR19-18 (fails pre-fix): embed([]) dispatched {"input": []} to the
     server — the OpenAI schema rejects it (HTTP 400, 'array cannot be

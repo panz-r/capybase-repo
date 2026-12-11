@@ -1847,3 +1847,30 @@ def jury_eligible(future: "FutureConfig", language: str | None) -> bool:
     # stage 1: this gate previously re-spelled its own alias dict).
     allowed_norm = {canonical_language(a) for a in allowed}
     return lang in allowed_norm
+
+
+def embeddings_client_config(
+    model_cfg: "ModelConfig",
+    *,
+    embeddings_model: str = "",
+    embeddings_base_url: str = "",
+) -> "ModelConfig":
+    """The embeddings client's config: ``model_cfg`` with the two memory
+    overrides applied. A provider file may put embeddings on a second host
+    (``embeddings.base_url`` lands in ``memory.embeddings_base_url``), and the
+    run-time retriever honors BOTH overrides — so every builder of an
+    embeddings client (the retriever's two seats, the embeddings-capability
+    probe, the similarity-floor calibration) derives its client's config
+    through this one place. A builder that swaps the model name only fits its
+    floor on the completion host's score distribution and the retriever
+    applies it to the embeddings host's. Empty overrides reuse the completion
+    model's name and base_url (the single-server case).
+    """
+    updates: dict = {}
+    if embeddings_model:
+        updates["model"] = embeddings_model
+    if embeddings_base_url:
+        updates["base_url"] = embeddings_base_url
+    if not updates:
+        return model_cfg
+    return model_cfg.model_copy(update=updates)

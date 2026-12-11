@@ -80,7 +80,7 @@ from capybase.adapters.tests import TestRunner
 from capybase.test_output import parse_passing_node_ids
 from capybase.test_output import _tool_of as _tool_of_test_cmd
 from capybase import __version__
-from capybase.config import Config
+from capybase.config import Config, embeddings_client_config
 from capybase.consensus import rank_by_consensus
 from capybase.preflight import run_rebase_preflight
 from capybase.langs import is_c_family
@@ -1299,14 +1299,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             from capybase.adapters import structural
             from capybase.memory.embeddings import OpenAIEmbeddingsClient
 
-            emb_cfg = config.model
-            updates: dict = {}
-            if config.memory.embeddings_model:
-                updates["model"] = config.memory.embeddings_model
-            if config.memory.embeddings_base_url:
-                updates["base_url"] = config.memory.embeddings_base_url
-            if updates:
-                emb_cfg = emb_cfg.model_copy(update=updates)
+            emb_cfg = embeddings_client_config(
+                config.model,
+                embeddings_model=config.memory.embeddings_model,
+                embeddings_base_url=config.memory.embeddings_base_url,
+            )
             self._shared_embedder = OpenAIEmbeddingsClient(emb_cfg)
             structural.set_entity_embedder(self._shared_embedder)
         except Exception:  # noqa: BLE001 - semantic matching is best-effort
@@ -4384,14 +4381,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
 
             # The embeddings model/base_url: explicit config, else reuse the
             # completion model's (a single-model llama-server serving both).
-            emb_cfg = config.model
-            updates: dict = {}
-            if config.memory.embeddings_model:
-                updates["model"] = config.memory.embeddings_model
-            if config.memory.embeddings_base_url:
-                updates["base_url"] = config.memory.embeddings_base_url
-            if updates:
-                emb_cfg = emb_cfg.model_copy(update=updates)
+            emb_cfg = embeddings_client_config(
+                config.model,
+                embeddings_model=config.memory.embeddings_model,
+                embeddings_base_url=config.memory.embeddings_base_url,
+            )
             client = OpenAIEmbeddingsClient(emb_cfg)
             # Persisted vector cache : best-effort; any
             # failure degrades to None (re-embed each run, the prior behavior).
