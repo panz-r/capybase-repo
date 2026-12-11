@@ -4690,22 +4690,34 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 if outcome.escalated:
                     # stop policy: a clean rebase already finished (git is no
                     # longer in-progress), so abort-on-escalation can't roll it
-                    # back. We reset to the backup ref ourselves to restore the
-                    # repo to start_oid and leave the review bundle for review.
-                    outcome.continued = False
-                    self.git._run(  # noqa: SLF001
-                        ["reset", "--hard", backup_ref]
-                    )
-                    self.journal.emit(
-                        "rebase_aborted",
-                        {"reason": outcome.reason, "start_oid": start_oid,
-                         "backup_ref": backup_ref, "resurrection": True},
-                        git_head_after=self.git.head_oid(),
-                    )
-                    self.out(
-                        f"  rolled back to pre-rebase HEAD {start_oid[:8]} "
-                        f"(backup branch {backup_ref})."
-                    )
+                    # back with --abort. With the flag (the default, since
+                    # rebase() owns the process) we reset to the backup ref
+                    # ourselves — the same rollback the run-loop escalation
+                    # performs for this completed shape. Without the flag the
+                    # completed state stands for inspection, matching the
+                    # run-loop contract; the escalation is journaled on its
+                    # own event.
+                    if abort_on_escalation:
+                        outcome.continued = False
+                        self.git._run(  # noqa: SLF001
+                            ["reset", "--hard", backup_ref]
+                        )
+                        self.journal.emit(
+                            "rebase_aborted",
+                            {"reason": outcome.reason, "start_oid": start_oid,
+                             "backup_ref": backup_ref, "resurrection": True},
+                            git_head_after=self.git.head_oid(),
+                        )
+                        self.out(
+                            f"  rolled back to pre-rebase HEAD {start_oid[:8]} "
+                            f"(backup branch {backup_ref})."
+                        )
+                    else:
+                        self.journal.emit(
+                            "escalated",
+                            {"reason": outcome.reason, "resurrection": True,
+                             "head_after": self.git.head_oid()},
+                        )
                     return outcome
                 # warn policy: fall through to declare success.
             self.journal.emit(

@@ -438,3 +438,39 @@ def test_rr_f41_completed_escalation_rolls_the_branch_back(
     assert git(repo, "rev-parse", "HEAD").stdout.strip() == start_head
     types = [e["event_type"] for e in _journal_events(orch)]
     assert "rebase_aborted" in types
+
+
+def test_clean_rebase_escalation_respects_abort_flag(
+        py_repo_clean_rebase, monkeypatch):
+    """The clean-rebase fast path's escalation rollback answers to
+    ``abort_on_escalation`` the same escalation at its twin does: the
+    flag's documented contract for False is that the rebase is left
+    standing so the user can inspect the review bundle — the conflict
+    path's completed state stands, and this path must not reset it
+    behind the user's back. With the flag False the completed rebase
+    keeps the rebased tip and the escalation is journaled on its own
+    event; with the default the rollback fires as before."""
+    from capybase.orchestrator import StepResult
+    repo = py_repo_clean_rebase
+    start_head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    engine = ResolutionEngine(
+        _config(repo).model, client=CyclingClient([_payload("x\n")]))
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        out=lambda *_a, **_k: None,
+    )
+    # a clean rebase whose resurrection scan escalates (the stop policy)
+    monkeypatch.setattr(orch, "_resurrection_scan", lambda **kw: [object()])
+    monkeypatch.setattr(
+        orch, "_handle_resurrections",
+        lambda findings, *, start_oid, backup_ref: StepResult(
+            step_index=1, escalated=True,
+            reason="suspected silent resurrection"))
+    result = orch.rebase("main", abort_on_escalation=False)
+    assert result.escalated
+    # the completed rebase STANDS: the branch keeps the rebased tip
+    assert git(repo, "rev-parse", "HEAD").stdout.strip() != start_head
+    assert not _rebase_in_progress(repo)
+    types = [e["event_type"] for e in _journal_events(orch)]
+    assert "escalated" in types
+    assert "rebase_aborted" not in types
