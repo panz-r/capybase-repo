@@ -1783,10 +1783,14 @@ class CentralInvestigator:
     def _decline(self, unit, unit_id, reason, step):
         if self.journal is not None:
             try:
+                # the path rides as a journal FIELD (the event's own
+                # slot), like every other emission of this event — a
+                # reader selecting by the event's path must see the
+                # decline too
                 self.journal.emit("semantic_investigation", {
-                    "declined": reason,
-                    "path": getattr(unit, "path", None)},
-                    step_index=step)
+                    "declined": reason},
+                    step_index=step,
+                    path=getattr(unit, "path", None))
             except Exception:  # noqa: BLE001
                 pass
 
