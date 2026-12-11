@@ -437,3 +437,29 @@ def test_the_def_scan_reads_the_shared_visibility_prefix():
     # a genuine use still derives the obligation (control)
     assert _references_in_added(
         "let cfg = parse_config();\n", defined) == {"parse_config"}
+
+
+def test_patch_is_config_reads_the_quoted_header():
+    """git QUOTES any path holding a space/tab/quote/backslash/
+    non-ASCII (branch_intent's header law, whose parser carries both
+    forms); _patch_is_config's two bare-path regexes matched no
+    quoted header, so a config edit at 'docs/my conf.toml' took no
+    key-edit obligations — the model-facing "must preserve" block
+    and the expected-keys feature quietly missed a real edit (the
+    edits are advisory, nothing blocks)."""
+    from capybase.future_obligations import _patch_is_config
+    quoted = (b'diff --git "a/docs/my conf.toml" "b/docs/my conf.toml"\n'
+              b'index 0000000..1111111 100644\n'
+              b'--- "a/docs/my conf.toml"\n'
+              b'+++ "b/docs/my conf.toml"\n'
+              b'@@ -1 +1 @@\n'
+              b'-port = 1\n'
+              b'+port = 2\n')
+    assert _patch_is_config(quoted) is True
+    # the +++ fallback quotes too
+    assert _patch_is_config(
+        b'+++ "b/docs/my conf.toml"\n@@ -1 +1 @@\n+port = 2\n') is True
+    # the unquoted forms keep answering (controls)
+    assert _patch_is_config(quoted.replace(b'"', b'')) is True
+    assert _patch_is_config(
+        b'diff --git a/src/main.rs b/src/main.rs\n') is False

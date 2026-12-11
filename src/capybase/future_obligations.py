@@ -298,6 +298,21 @@ def _patch_added_text(patch: bytes) -> str:
 #: keys, not local variables.
 _CONFIG_SUFFIXES = (".toml", ".yaml", ".yml", ".json", ".ini", ".cfg")
 
+#: git QUOTES any path holding a space/tab/quote/backslash/non-ASCII
+#: (branch_intent's header law, whose segmenter carries both forms):
+#: the old bare-path regexes matched no quoted header, and a config
+#: edit at 'docs/my conf.toml' contributed no key-edit obligation.
+#: Quoted and unquoted are DISTINCT alternatives (the sibling's
+#: RR20-51 law: the identical-unquoted leg is greedy to the LAST
+#: ' b/'); the b-side path is whichever leg matched.
+_HEADER_RE = re.compile(
+    r'^diff --git (?:"a/(?P<qa>.+?)" "b/(?P<qb>.+?)"'
+    r'|a/(?P<ua>.+) b/(?P=ua)'
+    r'|a/(?P<ra>.+) b/(?P<rb>.+))$',
+    re.MULTILINE)
+_PLUS_HEADER_RE = re.compile(
+    r'^\+\+\+ (?:"b/(?P<qa>.+?)"|b/(?P<ua>.+))$', re.MULTILINE)
+
 
 def _patch_is_config(patch: bytes) -> bool:
     """The patch's destination file is a config file (by its diff
@@ -305,11 +320,17 @@ def _patch_is_config(patch: bytes) -> bool:
     if not patch:
         return False
     text = patch.decode("utf-8", errors="replace")
-    m = re.search(r"^diff --git a/.+ b/(.+)$", text, re.M) or \
-        re.search(r"^\+\+\+ b/(.+)$", text, re.M)
-    if not m:
+    path = None
+    m = _HEADER_RE.search(text)
+    if m:
+        path = m.group("qb") or m.group("ua") or m.group("rb")
+    else:
+        m = _PLUS_HEADER_RE.search(text)
+        if m:
+            path = m.group("qa") or m.group("ua")
+    if not path:
         return False
-    return m.group(1).strip().lower().endswith(_CONFIG_SUFFIXES)
+    return path.strip().lower().endswith(_CONFIG_SUFFIXES)
 
 
 def _references_in_added(added: str, defined: set[str]) -> set[str]:
