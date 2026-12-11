@@ -57,6 +57,10 @@ class _FakeOrch:
         _sp.run(["git", "-C", str(self.repo), "config",
                  "user.name", "t"], check=True)
         self.generator_results = {}     # cmd-tuple -> (rc, writes)
+        # the rung stages through the SHARED helper; bind the real one
+        # so the fake drives it against this fake's git
+        self._stage_shipped_paths = (
+            lambda paths: Orchestrator._stage_shipped_paths(self, paths))
 
     def _run_generator(self, cmd, cwd):
         rc, writes = self.generator_results.get(
@@ -358,3 +362,45 @@ def test_generator_unchanged_and_left_markers_decline_without_staging():
     _mk(fake2, {"ext/bar/bar_arginfo.h": "// conflicted\n"})
     assert _rung_php(fake2, "ext/bar/bar_arginfo.h") is False
     assert _events(fake2)[-1]["reason"] == "no_stub_sibling"
+
+
+def test_refused_collateral_stage_declines_the_rung():
+    """A refused ``git add`` is not a success: a collateral file the
+    generator touched but that could not be staged sits in the index
+    with its PRE-generator text while the worktree holds the product —
+    and ``git rebase --continue`` commits the INDEX. The rung stages
+    through the shared helper and declines on a non-empty answer, the
+    way every seat that ships paths does."""
+    fake = _FakeOrch()
+    PATH = "single_include/nlohmann/json.hpp"
+    COLL = "include/nlohmann/json_fwd.hpp"
+    _mk(fake, {
+        "Makefile": (f"# the single headers (amalgamated)\n"
+                     f"AMALGAMATED_FILE={PATH}\n\n"
+                     f"amalgamate:\n\tpython3 tools/amalgamate.py\n"),
+        PATH: "// conflicted amalgam\n",
+        "include/nlohmann/json.hpp": "// source\n",
+    })
+    # the amalgamate writes the full output set: the target AND a
+    # collateral header — both enter the stage delta
+    fake.generator_results[("make", "amalgamate")] = (0, [PATH, COLL])
+    # tracked fixtures (the r2 discipline): an untracked directory
+    # collapses in porcelain, and a collapsed entry is in the BEFORE
+    # set as readily as in the after one — the collateral write would
+    # starve out of the dirty-delta staging entirely
+    import subprocess as _sp
+    _sp.run(["git", "-C", str(fake.repo), "add", "-A"], check=True)
+    _sp.run(["git", "-C", str(fake.repo), "commit", "-qm", "init"],
+            check=True)
+
+    def _stage(paths):
+        for p in paths:
+            if p == COLL:
+                raise RuntimeError("git add refused")
+            fake.git.staged.append(p)
+    fake.git.stage_paths = _stage
+    assert _rung(fake, PATH) is False
+    evs = _events(fake)
+    assert evs[-1]["outcome"] == "declined"
+    assert evs[-1]["reason"] == "staging_failed"
+    assert any(u["path"] == COLL for u in evs[-1]["unstaged"])

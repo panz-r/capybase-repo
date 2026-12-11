@@ -25988,10 +25988,16 @@ attach_brief_advisory(prompt, _brief, _window)
         if contains_markers(_after_bytes.decode("utf-8", "surrogateescape")):
             return _decline("generator_left_markers")
         _staged = sorted((_dirty() - _before) | {path})
-        try:
-            self.git.stage_paths(_staged)
-        except Exception:  # noqa: BLE001 — staging is best-effort
-            pass
+        # the continue commits the INDEX: a path whose add is refused
+        # sits there with its pre-generator text while the worktree
+        # holds the product — the rung declines, the shared staging
+        # helper names the refusals
+        _staged_failed = self._stage_shipped_paths(_staged)
+        if _staged_failed:
+            return _decline(
+                "staging_failed",
+                unstaged=[{"path": p, "error": e}
+                          for p, e in _staged_failed])
         self.journal.emit(
             "artifact_regeneration",
             {"path": path, "outcome": "regenerated",
