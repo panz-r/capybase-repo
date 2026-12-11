@@ -399,9 +399,10 @@ class EmbeddingRetriever:
         self.min_similarity = float(min_similarity)
         # RR58-19 (RF-975 leg d): the abstain-vs-empty telemetry —
         # "" (never called), "ok: k=K", or "abstained: corpus=N /
-        # unreadable=1 / floor_dropped=D / build_failed=1". A corpus
-        # build failure is carried in the status so a dead embedding
-        # endpoint over a non-empty store does not read as ``corpus=0``.
+        # unreadable=1 / floor_dropped=D / build_failed=1 /
+        # language_filtered=N". A corpus build failure is carried in the
+        # status so a dead embedding endpoint over a non-empty store does
+        # not read as ``corpus=0``.
         self.last_retrieval_status: str = ""
         # True when the last _build could not embed the corpus (nothing
         # could be embedded at all — the direct embed raised, or the
@@ -559,6 +560,12 @@ class EmbeddingRetriever:
         if not kept and scored:
             self.last_retrieval_status = (
                 f"abstained: floor_dropped={len(scored)}")
+        elif not scored and self._accepted:
+            # The language filter emptied the candidate list over a
+            # non-empty store — the query embed already ran, so the
+            # status must not stand at the never-called default.
+            self.last_retrieval_status = (
+                f"abstained: language_filtered={len(self._accepted or [])}")
         elif kept:
             self.last_retrieval_status = f"ok: k={len(kept)}"
         return kept
