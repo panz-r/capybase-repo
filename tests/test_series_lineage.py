@@ -348,8 +348,43 @@ def test_rr27_06_evidence_strings_wrap_and_bracket_operators_verify():
         ("void operator()=(int);", "operator()", False),
         ("void operator+=(int);", "operator+", False),
         ("void operator+(int);", "operator+", True),
-        ("void operator[][](int);", "operator[]", False),
+        # ']' cannot extend the operator ('operator[]=' is the one
+        # compound and '=' is refused) — the one-home law accepts it,
+        # the deleted hand-rolled set refused it (see the
+        # symbol-tail pin below)
+        ("void operator[][](int);", "operator[]", True),
     ]
     for text, ent, want in cases:
         got = _brackets_entity([text], (1, 1), ent)
         assert got is want, (text, ent, got)
+
+
+def test_bracket_check_reads_the_shared_symbol_pattern():
+    """The lineage bracket check builds its pattern through
+    replay_plan.symbol_pattern — the whole-symbol operator-tail
+    boundary's one home, the same helper plan_adapt's rewrite tail
+    and the other readers import — instead of a hand-rolled
+    operator-character set that judged the same text differently:
+    for 'operator[]' followed by ']' the hand-rolled refusal set
+    (brackets joined it) refused the match where the helper's
+    operator-continuation set correctly allows it (']' cannot
+    extend the operator; the compound 'operator[]=' is refused via
+    '='), so an entity-bearing lineage verified stale on a span its
+    own law calls intact."""
+    from capybase.series_lineage import _brackets_entity
+    # the divergence corner: the entity inside an expression that
+    # takes the operator's address — ']' follows the entity
+    assert _brackets_entity(
+        ["auto cb = table[&Config::operator[]];"],
+        (1, 1), "Config::operator[]") is True
+    # the helper's compound refusal is untouched
+    assert _brackets_entity(
+        ["auto cb = table[&Config::operator[]=];"],
+        (1, 1), "Config::operator[]") is False
+    # and a word-tailed entity keeps the helper's plain boundary —
+    # 'cfg.it' in 'cfg.it+1' is the assignment shape, not a longer
+    # symbol (passes under the old spelling too: a control)
+    assert _brackets_entity(
+        ["auto s = cfg.it.next;"], (1, 1), "cfg.it") is True
+    assert _brackets_entity(
+        ["auto s = cfg.it+1;"], (1, 1), "cfg.it") is True

@@ -36,7 +36,6 @@ the verification, nothing else.
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -244,35 +243,17 @@ def _brackets_entity(lines: list[str], span: tuple[int, int],
     matches 'sender_note')."""
     if span[0] < 1 or span[1] > len(lines):
         return False
-    # RR14-33: lookaround boundaries — a trailing \b after a
-    # punctuation-terminated entity (operator+, operator[]) demands a
-    # WORD character where the grammar has whitespace/parens, and no
-    # operator declaration ever matched. (?<!\w)...(?!\w) keeps the
-    # word-boundary discipline without that demand.
-    # RR21-17: an OPERATOR-tailed entity needs more — (?!\w) rejects
-    # only word characters, so 'operator+' verified against the
-    # COMPOUNDS 'operator+=' / 'operator++' ('=' and '+' are not
-    # \w) and a deleted operator's span passed as intact. The tail
-    # now also refuses the operator-continuation characters (the
-    # same law plan_adapt's rewrite tail applies).
-    # RR27-06: RAW string (the \- escape is invalid in a non-raw
-    # literal) and the BRACKET/CALL tails join the operator set —
-    # 'operator[]' verified against the compound 'operator[]='
-    # ('=' is not \w and not in the old set) and a deleted
-    # operator's span passed as intact. The MEMBERSHIP set carries
-    # "[]" and "()" (an operator-tailed entity ends in ] or )); the
-    # REFUSAL tail excludes "(" — a parameter list legitimately
-    # follows every real operator declaration (operator[](int i)),
-    # and refusing it broke every positive match (caught by probing
-    # real declarations against my first cut before commit).
-    _op_chars = r"=+\-*/%&|^!<>~[]()"
-    _tail_refuse = _op_chars.replace("(", "")
-    if entity and entity[-1] in _op_chars:
-        pat = re.compile(
-            rf"(?<!\w){re.escape(entity)}"
-            rf"(?![{re.escape(_tail_refuse)}\w])")
-    else:
-        pat = re.compile(rf"(?<!\w){re.escape(entity)}(?!\w)")
+    # the whole-symbol boundary rides replay_plan.symbol_pattern —
+    # the operator-tail law's one home (lookaround boundaries after
+    # a punctuation tail, the operator-continuation refusal), the
+    # same helper plan_adapt's rewrite tail and the other readers
+    # import. The hand-rolled copy here added brackets to the
+    # refusal set and triggered on set membership instead of any
+    # punctuation tail, so the two spellings judged one text
+    # differently ('operator[]' followed by ']': ']' cannot extend
+    # the operator, the compound 'operator[]=' is refused via '=').
+    from capybase.replay_plan import symbol_pattern
+    pat = symbol_pattern(entity)
     return any(pat.search(ln)
                for ln in lines[span[0] - 1:span[1]])
 
