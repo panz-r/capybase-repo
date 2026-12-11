@@ -42,8 +42,8 @@ class LedgerEntry:
     line: int = 0          # the 1-based line number (for display)
     # Whether the code attached to this comment's anchor changed across versions.
     # Populated by build_comment_ledger when entities are available; stays False
-    # (the conservative default) when no structural info is present. Used by the
-    # §6 frontier fast paths and the §13 audit report.
+    # (the conservative default) when no structural info is present. Read only
+    # by the CEGIS loop's ledger trace dump.
     changed_with_code: bool = False
     # §3 enrichment: comment placement relative to its anchor entity.
     # "leading" (before the entity body), "trailing" (after), or "inline"
