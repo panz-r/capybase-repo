@@ -210,10 +210,18 @@ def inject_declaration(
         lines.pop()
     if lines and not buffer.endswith("\n"):
         lines[-1] = lines[-1][:-1]
+    from capybase.adapters.string_lexer import (
+        blank_strings_and_comments as _blank)
     target: int | None = None
     if reported_line is not None and 1 <= reported_line <= len(lines):
         idx = reported_line - 1
-        if re.search(r"\b" + re.escape(identifier) + r"\b", lines[idx]):
+        # RR33-34 (with the fallback below): the search runs on the
+        # MASKED line — the raw form counted trailing-comment and
+        # string-literal mentions as code, so a mis-aimed injection
+        # memoized a false gate-decline for the (identifier, decl) pair
+        # even at the correct site.
+        if re.search(r"\b" + re.escape(identifier) + r"\b",
+                     _blank(lines[idx], "c")):
             target = idx
     if target is None:
         # Fallback: first line that names the identifier in a
@@ -221,13 +229,7 @@ def inject_declaration(
         # (inserting before the declaration would be nonsense).
         # Keeps the arm usable when the diagnostic's path prefix
         # shifts line numbers (coherence repairs rewrote the
-        # buffer). RR33-34: the search runs on MASKED lines — the
-        # raw form counted trailing-comment and string-literal
-        # mentions as code, so a mis-aimed injection memoized a
-        # false gate-decline for the (identifier, decl) pair even
-        # at the correct site.
-        from capybase.adapters.string_lexer import (
-            blank_strings_and_comments as _blank)
+        # buffer).
         for i, line in enumerate(lines):
             s = line.strip()
             if s.startswith("//") or s.startswith("*"):
