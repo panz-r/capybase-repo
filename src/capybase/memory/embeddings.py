@@ -187,7 +187,6 @@ def _looks_unsupported(payload: Any) -> bool:
         # keys on the CONSTRUCTION ("not supported" within a few
         # words after embedding(s)) — the typo's "not found" never
         # matches; a genuine 501 still arrives via the status code.
-        import re as _re
         text = str(msg.get("message", "")).lower()
         return bool(_UNSUPPORTED_RE.search(text))
     return False

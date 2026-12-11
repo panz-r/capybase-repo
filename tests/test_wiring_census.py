@@ -197,8 +197,8 @@ def _scoped_statements(tree: ast.Module):
 def _double_bound_names() -> tuple[list[str], list[str]]:
     """Names with two binding times in one package module.
 
-    A function-level import of a name the module already binds at module
-    level is either a redundant statement or a late-binding seam the
+    A function-level import of a name the module binds at module level
+    is either a redundant statement or a late-binding seam the
     module-level import defeats; either way the name has two binding
     times. The same holds for a module that imports one target twice at
     module level (two spellings of one name)."""
@@ -208,30 +208,41 @@ def _double_bound_names() -> tuple[list[str], list[str]]:
         if not path.is_relative_to(_PKG):
             continue
         rel = path.relative_to(_PKG)
+        stmts = list(_scoped_statements(tree))
+        # Module-level bindings first, over the WHOLE file in file
+        # order: a one-pass walk only caught a function-level import of
+        # a name the module bound EARLIER — one bound later in the file
+        # read as clean where it stood.
         module_level: dict[str, str] = {}
-        for stmt, in_function, in_class in _scoped_statements(tree):
+        for stmt, in_function, in_class in stmts:
+            if in_function or in_class:
+                continue
             if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
                 continue
             for name, target in _imported_pairs(stmt):
-                if in_function:
-                    if name in module_level:
-                        reimports.append(
-                            f"{rel}:{stmt.lineno} re-imports {name} "
-                            f"(module level binds it from "
-                            f"{module_level[name]})")
-                elif not in_class:
-                    if module_level.get(name) == target:
-                        dups.append(
-                            f"{rel}:{stmt.lineno} binds {name} from "
-                            f"{target} again (first bound at module "
-                            f"level earlier in the module)")
-                    module_level.setdefault(name, target)
+                if module_level.get(name) == target:
+                    dups.append(
+                        f"{rel}:{stmt.lineno} binds {name} from "
+                        f"{target} again (first bound at module "
+                        f"level earlier in the module)")
+                module_level.setdefault(name, target)
+        for stmt, in_function, in_class in stmts:
+            if not in_function:
+                continue
+            if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                continue
+            for name, target in _imported_pairs(stmt):
+                if name in module_level:
+                    reimports.append(
+                        f"{rel}:{stmt.lineno} re-imports {name} "
+                        f"(module level binds it from "
+                        f"{module_level[name]})")
     return dups, reimports
 
 
 def test_no_name_has_two_binding_times():
     """A name is imported once per module. A function-level statement
-    never imports a name its module already binds at module level, and
+    never imports a name its module binds at module level, and
     no module binds one name from one target twice — the tree cannot
     drift back to a second spelling of either shape."""
     dups, reimports = _double_bound_names()
