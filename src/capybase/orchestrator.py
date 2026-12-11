@@ -6394,13 +6394,21 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 process_launches=4 * len(report.records)),
                 step=self.step)
             witnesses = list(report.candidates)
+            # the stop reasons ride ladder's constants — the closed
+            # vocabulary shadow_verdict refuses anything outside; bare
+            # literals here would arm that refusal mid-run if the
+            # value ever changed at its home
+            from capybase.ladder import (
+                STOP_COUNTEREXAMPLE_FOUND,
+                STOP_SUFFICIENTLY_EVIDENCED,
+            )
             verdict = shadow_verdict(
                 subject=f"step-{self.step}",
                 normal_accepted=True,
                 counterexamples=witnesses,
                 levels_run=(0, 2) if l0_specs else (2,),
-                stop_reason="counterexample_found" if witnesses
-                else "sufficiently_evidenced")
+                stop_reason=STOP_COUNTEREXAMPLE_FOUND if witnesses
+                else STOP_SUFFICIENTLY_EVIDENCED)
             self.journal.emit(
                 SA_SHADOW_EVENT,
                 {**verdict.event(),
