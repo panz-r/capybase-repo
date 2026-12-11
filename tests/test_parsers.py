@@ -742,6 +742,32 @@ def test_rr4_16_single_span_context_law():
     assert splice_resolution("l1\nMARK\nl3\n", (1, 1), "a\n\n") == "l1\na\n\nl3\n"
 
 
+def test_walk_stack_quote_skip_ends_at_the_quoted_span():
+    """The docstring's law is "same-line single-quoted spans skipped":
+    from an apostrophe the walk skips to the closer or the line end.
+    The skip's stop set held one backslash too many — the literal was
+    apostrophe + BACKSLASH + letter n, not apostrophe + newline — so the
+    skip ended at any n or backslash inside the span AND never at a line
+    end, moving the split-tail counts in both directions. Direction (a):
+    a bracket inside a same-line quoted span must not read as a use
+    (the n in the span is the discriminator — without it both spellings
+    agree)."""
+    from capybase.adapters.parsers import _walk_stack
+    n, over, inner = _walk_stack("a 'x[ny' b")
+    assert over is None and inner is None
+
+
+def test_walk_stack_quote_skip_never_crosses_a_line_end():
+    """The skip's second wrong direction (same one-backslash typo): from
+    an apostrophe the skip walked on across newlines to the next
+    apostrophe, swallowing a bracket on a following line that the
+    split-tail pairing needed. The `]` on line 2 must be walked — the
+    skip from "it's" ends at the line end."""
+    from capybase.adapters.parsers import _walk_stack
+    n, over, inner = _walk_stack("it's ok\n]\nso 'x'")
+    assert over == (8, "]")
+
+
 def test_rr15_27_valid_json_never_touched_by_the_escaper():
     """RR15-27 (CRITICAL-flagged — the reported corruption NOT
     REPRODUCIBLE: on VALID JSON every inner quote is already escaped,

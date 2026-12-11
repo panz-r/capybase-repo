@@ -883,7 +883,7 @@ def _walk_stack(value: str, k: int = 0):
             continue
         if ch == "'":
             j = k + 1
-            while j < size and value[j] not in "'\\n":
+            while j < size and value[j] not in "'\n":
                 j += 1
             if j < size and value[j] == "'":
                 k = j + 1
