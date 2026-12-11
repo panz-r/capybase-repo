@@ -73,10 +73,10 @@ def _anchor_for(
     source_lines: list[str] | None = None,
 ) -> AnchorEvidence | None:
     if src_line is None or src_line < 1:
-        if side == "boundary":
-            return AnchorEvidence(side=side, source_line=0,
-                                  source_text="", target_line=None,
-                                  match_kind="boundary")
+        # no "boundary" arm here: both callers pass "before"/"after",
+        # and the one boundary anchor the module mints (the empty-
+        # source-file INSERT below) builds its evidence inline — the
+        # arm could never run
         return None
     t = pair_map.get(src_line - 1)  # pairs are 0-based
     text = ""
