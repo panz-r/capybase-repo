@@ -18818,6 +18818,7 @@ attach_brief_advisory(
             # (redis-0013's wf trace: two rounds burned reaching the state C1
             # could fix). Whole-file-unit contract; compiler re-gates it.
             if f"storclass:{_sig}" not in _tried:
+                _tried.add(f"storclass:{_sig}")
                 _sc_msgs = "\n".join(
                     getattr(f, "message", "") for f in failures)
                 if "invalid storage class for function" in _sc_msgs:
@@ -18902,7 +18903,6 @@ attach_brief_advisory(
                                     self._stash_inject_outcome(path, unit.unit_id, _sm and _sm.group(1))
                                     self._journal_tree_absent_starvation(
                                         failures, _decl[:40], path)
-                                    _tried.add(f"storclass:{_sig}")
                                     return [(_sc_unit, _sc_cand)]
                     except Exception as _rung_exc:  # noqa: BLE001 — relocation is best-effort
                         try:
@@ -19038,20 +19038,26 @@ attach_brief_advisory(
             # multi-line use block, function header, or closing-brace run). Safe by
             # construction: removes only exact boundary echoes, brace-checked, and
             # the caller's whole-file loop re-validates (same contract as prefix_dedup).
-            det = _try_boundary_echo_strip(
-                failures, original, accepted, fault_idx
-            )
-            if det is not None:
-                det_list, diag = det
-                got = self._accept_wf_deterministic_repair(
-                    path, det_list, "det_echo", "boundary_echo_strip",
-                    extra={
-                        "variant": diag.get("variant"),
-                        "left_overlap": diag.get("left_overlap"),
-                        "right_overlap": diag.get("right_overlap"),
-                    })
-                if got is not None:
-                    return got
+            if f"det_echo:{_sig}" not in _tried:
+                det = _try_boundary_echo_strip(
+                    failures, original, accepted, fault_idx
+                )
+                if det is not None:
+                    det_list, diag = det
+                    got = self._accept_wf_deterministic_repair(
+                        path, det_list, "det_echo", "boundary_echo_strip",
+                        extra={
+                            "variant": diag.get("variant"),
+                            "left_overlap": diag.get("left_overlap"),
+                            "right_overlap": diag.get("right_overlap"),
+                        })
+                    if got is not None:
+                        return got
+                    # RR57-62: the rung FIRED and the revalidation declined
+                    # the candidate — mark it tried like its siblings, or
+                    # the unchanged buffer re-strips the same boundary echo
+                    # every round.
+                    _tried.add(f"det_echo:{_sig}")
             # Deterministic import dedup repair (Phase 9): before spending an LLM
             # call, try the file_linker's deduplicate_imports on the spliced
             # buffer. This catches duplicate imports that survived the pre-validation
@@ -19059,54 +19065,60 @@ attach_brief_advisory(
             # file_linker didn't catch on the first pass because the error
             # messages guide a more targeted second dedup attempt). Mirrors how
             # _try_deterministic_brace_repair works for braces above.
-            try:
-                from capybase.file_linker import deduplicate_imports
-                spliced = _resolved_buffer(original, accepted)
-                # Check if any failure message mentions duplicate/import
-                has_import_error = any(
-                    "import" in (getattr(f, "message", "") or "").lower()
-                    or "defined more than once" in (getattr(f, "message", "") or "").lower()
-                    or "module_stmt" in (getattr(f, "detail", {}) or {}).get("message", "").lower()
-                    for f in failures
-                )
-                if has_import_error:
-                    _lang = accepted[fault_idx][0].language if 0 <= fault_idx < len(accepted) else None
-                    deduped, dedup_count = deduplicate_imports(spliced, _lang)
-                    if dedup_count > 0:
-                        # The dedup produced a complete, correct file. Represent
-                        # it as a whole-file unit carrying the deduped buffer —
-                        # the same pattern as _try_deterministic_brace_repair.
-                        # Back-projection onto individual units' resolved_text is
-                        # fragile (the duplicate import often lives in the
-                        # original text adjacent to the span, not inside it), and
-                        # a whole-file unit is the honest representation:
-                        # _resolved_buffer returns its resolved_text verbatim and
-                        # verify_file's _has_whole_file_span guard handles the
-                        # None span. Pre-fix this branch only fired for whole-file
-                        # units (marker_span is None) and silently discarded the
-                        # dedup for the common marker-block case.
-                        unit_f, cand_f = accepted[fault_idx]
-                        wf_unit = unit_f.model_copy(
-                            update={"marker_span": None, "unit_kind": "whole_file"})
-                        new_cand = cand_f.model_copy(
-                            update={"resolved_text": deduped,
-                                    "provenance": (cand_f.provenance or "plain_llm") + "+file_linker"})
-                        result = [(wf_unit, new_cand)]
-                        self.journal.emit(
-                            "file_linker_repair",
-                            {"duplicates_removed": dedup_count,
-                             "candidate_id": new_cand.candidate_id},
-                            step_index=self.step, path=path,
-                            unit_id=unit_f.unit_id,
-                        )
-                        got = self._accept_wf_deterministic_repair(
-                            path, result, "det_linker",
-                            "file_linker_repair",
-                            extra={"duplicates_removed": dedup_count})
-                        if got is not None:
-                            return got
-            except Exception:  # noqa: BLE001
-                pass
+            if f"det_linker:{_sig}" not in _tried:
+                try:
+                    from capybase.file_linker import deduplicate_imports
+                    spliced = _resolved_buffer(original, accepted)
+                    # Check if any failure message mentions duplicate/import
+                    has_import_error = any(
+                        "import" in (getattr(f, "message", "") or "").lower()
+                        or "defined more than once" in (getattr(f, "message", "") or "").lower()
+                        or "module_stmt" in (getattr(f, "detail", {}) or {}).get("message", "").lower()
+                        for f in failures
+                    )
+                    if has_import_error:
+                        _lang = accepted[fault_idx][0].language if 0 <= fault_idx < len(accepted) else None
+                        deduped, dedup_count = deduplicate_imports(spliced, _lang)
+                        if dedup_count > 0:
+                            # The dedup produced a complete, correct file. Represent
+                            # it as a whole-file unit carrying the deduped buffer —
+                            # the same pattern as _try_deterministic_brace_repair.
+                            # Back-projection onto individual units' resolved_text is
+                            # fragile (the duplicate import often lives in the
+                            # original text adjacent to the span, not inside it), and
+                            # a whole-file unit is the honest representation:
+                            # _resolved_buffer returns its resolved_text verbatim and
+                            # verify_file's _has_whole_file_span guard handles the
+                            # None span. Pre-fix this branch only fired for whole-file
+                            # units (marker_span is None) and silently discarded the
+                            # dedup for the common marker-block case.
+                            unit_f, cand_f = accepted[fault_idx]
+                            wf_unit = unit_f.model_copy(
+                                update={"marker_span": None, "unit_kind": "whole_file"})
+                            new_cand = cand_f.model_copy(
+                                update={"resolved_text": deduped,
+                                        "provenance": (cand_f.provenance or "plain_llm") + "+file_linker"})
+                            result = [(wf_unit, new_cand)]
+                            self.journal.emit(
+                                "file_linker_repair",
+                                {"duplicates_removed": dedup_count,
+                                 "candidate_id": new_cand.candidate_id},
+                                step_index=self.step, path=path,
+                                unit_id=unit_f.unit_id,
+                            )
+                            got = self._accept_wf_deterministic_repair(
+                                path, result, "det_linker",
+                                "file_linker_repair",
+                                extra={"duplicates_removed": dedup_count})
+                            if got is not None:
+                                return got
+                            # RR57-62: the rung FIRED and the revalidation
+                            # declined the candidate — mark it tried like its
+                            # siblings, or the unchanged buffer re-runs the
+                            # dedup to the same decline every round.
+                            _tried.add(f"det_linker:{_sig}")
+                except Exception:  # noqa: BLE001
+                    pass
             # gcc fix-it hints: apply the compiler's own structured repair
             # suggestions (-fdiagnostics-parseable-fixits). Subsumes the regex-
             # based cc repair below — gcc covers more error types with surgical

@@ -142,6 +142,60 @@ def test_indblock_takes_the_indented_side_occurrence(monkeypatch):
     assert "        return 99" not in out[0][1].resolved_text
 
 
+def test_declined_rungs_mark_tried_for_the_unchanged_buffer(monkeypatch):
+    # The C4 law: a rung that FIRED and was declined by the revalidation
+    # is TRIED for this (failure-signature, buffer) and never re-runs on
+    # the unchanged buffer. Three rungs skipped the marking their siblings
+    # carry: det_echo and det_linker carried no tried key at all, and
+    # storclass marked only on its success path — every internal decline
+    # left it unmarked, so each round re-pays the rung's full work to the
+    # same decline.
+    orch = _orch(None)
+    orch.verification.verify = lambda u, c: SimpleNamespace(
+        passed=False,
+        hard_failures=[SimpleNamespace(message="still broken")])
+    _bench_ladder(monkeypatch, orch, {})
+    calls = {"storclass": 0, "echo": 0, "linker": 0}
+
+    def _find_misplaced(*a, **k):
+        calls["storclass"] += 1
+        return None
+
+    def _echo(*a, **k):
+        calls["echo"] += 1
+        return ([(_unit(), _cand("def fit(self):\n    if self.ready:\n"
+                                 "        return 1\n", "c1"))],
+                {"variant": "left"})
+
+    def _dedup(text, lang):
+        calls["linker"] += 1
+        return (text, 1)
+
+    monkeypatch.setattr(
+        "capybase.verification.find_misplaced_declaration", _find_misplaced)
+    monkeypatch.setattr(
+        "capybase.file_linker.deduplicate_imports", _dedup)
+    monkeypatch.setattr(
+        "capybase.orchestrator._try_boundary_echo_strip", _echo)
+    buf = "def fit(self):\n    if self.ready:\n"
+    accepted = [(_unit("src/m.py", (0, 1)), _cand(buf, "c0"))]
+    fails = [
+        SimpleNamespace(
+            message="error: invalid storage class for function 'fit'",
+            validator="build_test"),
+        SimpleNamespace(
+            message="src/m.py:1:1: error: duplicate import 'os'",
+            validator="build_test"),
+    ]
+    out1 = orch._whole_file_repair(
+        "src/m.py", accepted, buf, fails, deterministic_only=True)
+    assert out1 is None
+    out2 = orch._whole_file_repair(
+        "src/m.py", accepted, buf, fails, deterministic_only=True)
+    assert out2 is None
+    assert calls == {"storclass": 1, "echo": 1, "linker": 1}
+
+
 def test_paren_closer_deletes_the_stray_closer(monkeypatch):
     orch = _orch("return sum(xs)\n")
     _bench_ladder(monkeypatch, orch, {})
