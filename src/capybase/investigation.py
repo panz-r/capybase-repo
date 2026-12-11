@@ -752,7 +752,7 @@ class InvestigationLoop:
             statement=(f"definition takes {def_arity} argument(s) where "
                        f"old call sites pass {old_arities}"))
         return [ClaimVerdict(
-            claim=claim, verdict="SUPPORTED",
+            claim=claim, verdict=VERDICT_SUPPORTED,
             source=f"{DETERMINISTIC}:{OBS_CHECK_SIGNATURE_ARITY}",
             evidence={"definition_arity": def_arity,
                       "old_call_arities": old_arities,
