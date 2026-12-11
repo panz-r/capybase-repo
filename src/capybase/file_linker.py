@@ -80,8 +80,10 @@ def deduplicate_imports(
     if is_c_family(language):
         return _deduplicate_cpp_includes(text)
 
-    # Rust use-statement dedup (tree-aware).
-    if language and language not in ("rust", "toml", None):
+    # Rust use-statement dedup (tree-aware). Only rust enters; a None
+    # language (unknown) still falls through to the best-effort pass,
+    # which no-ops on non-rust text.
+    if language and language != "rust":
         return text, 0
 
     try:
