@@ -823,16 +823,13 @@ class HybridRetriever:
         scored = self.retrieve_scored(query, k=k, language=language, path=path)
         # Reuse the lexical retriever to build explanations from metadata.
         try:
-            # RR17-15: key by the example's FULL identity — summaries
-            # collide routinely ("Update dependencies", ""), and a
-            # summary-keyed dict let one example's explanation
-            # (same_path, prior_outcome) be attributed to a DIFFERENT
-            # example sharing the string. (The blueprint's 3-field
-            # tuple still collides; all five identifying fields are
-            # exact.)
+            # RR17-15: key by the example's FULL identity (_identity_key,
+            # the one spelling every attribution seat shares) — summaries
+            # collide routinely, and a summary-keyed dict let one
+            # example's explanation be attributed to a DIFFERENT example
+            # sharing the string.
             lex_explained = dict(
-                ((ex.summary, ex.base, ex.current,
-                  ex.replayed, ex.resolved), expl)
+                (_identity_key(ex), expl)
                 for expl, ex in self.lexical.retrieve_explained(
                     query, k=k * 2, language=language, path=path,
                     region_kind=region_kind, conflict_shape=conflict_shape,
@@ -842,9 +839,7 @@ class HybridRetriever:
             lex_explained = {}
         out: list[tuple[RetrievalExplanation, HistoricalExample]] = []
         for score, ex in scored:
-            expl = lex_explained.get(
-                (ex.summary, ex.base, ex.current,
-                 ex.replayed, ex.resolved))
+            expl = lex_explained.get(_identity_key(ex))
             if expl is None:
                 expl = RetrievalExplanation(score=score, prior_outcome="")
             else:
