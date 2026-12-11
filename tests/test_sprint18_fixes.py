@@ -640,3 +640,40 @@ def test_the_repair_that_restored_nothing_is_journaled():
     unit, cand = _unit_and_cand(_SIDES)
     kept, _ = orch._try_intent_coverage_repair(unit, cand, validation)
     assert kept is cand and orch.journal.events == []
+
+
+def test_dup_def_redeclared_enriches_the_retry():
+    """gcc's `'x' redeclared as different kind of entity` is a
+    duplicate-definition failure the enricher must seed — the retry needs
+    the existing definition's source. The vocabulary is the union: the
+    eradicator's phrases AND the enricher's own bare substrings
+    ("redeclared", "redefinition"), so a message the enricher carried
+    context for before keeps that context after."""
+    from capybase.orchestrator import _enrich_duplicate_definition_failures
+    from capybase.verification import VerificationResult, VerificationFailure
+    from types import SimpleNamespace
+
+    cur_side = (
+        "  static inline GridScale pixel_scale_for(short /*unused*/)\n"
+        "  {\n      return GridScale::quarter;\n  }\n"
+    )
+    unit = SimpleNamespace(
+        original_worktree_text=_SCALE_FAMILY_FILE,
+        marker_span=(2, 6), language="cpp",
+        current=SimpleNamespace(text=cur_side),
+        replayed=SimpleNamespace(text=""),
+    )
+    cand = SimpleNamespace(resolved_text=cur_side)
+    validation = VerificationResult(
+        candidate_id="t", unit_id="t", passed=False,
+        hard_failures=[VerificationFailure(
+            validator="ccs_syntax", severity="error",
+            message=("test.hpp:4:1: error: 'pixel_scale_for' redeclared"
+                     " as different kind of entity"),
+        )], warnings=[],
+    )
+
+    _enrich_duplicate_definition_failures(unit, cand, validation)
+    msg = validation.hard_failures[0].message
+    assert "NOTE" in msg and "pixel_scale_for" in msg
+    assert "already exist elsewhere in this file" in msg
