@@ -412,7 +412,7 @@ def test_rr21_16_anchor_scope_ends_at_the_next_table_header():
 def test_rr22_09_quoted_feature_keys_read_as_present():
     """RR22-09 (fails pre-fix): TOML dependency keys may be quoted
     ("tokio-util" = { features = [...] }) — the array branch of
-    _text_array_vals took quotes but the features branch never did,
+    _scoped_array_match took quotes but the features branch never did,
     so an all-features-present dependency read as absent and the
     idempotent update re-edited the file (formatting churn, duplicate
     risk). The RR14-09 line-anchor law is untouched."""

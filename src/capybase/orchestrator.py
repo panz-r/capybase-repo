@@ -13169,9 +13169,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 break
                         else:
                             break
-                    # S28-358: the session gate-pass cache rescue — before
-                    # any repair spend, re-validate the session's stash of
-                    # gate-passing buffers (the session's stash is the
+                    # S28-358: the step's gate-pass cache rescue — before
+                    # any repair spend, re-validate this step's stash of
+                    # gate-passing buffers (this step's stash is the
                     # when; the gate is the authority; the t44 duckdb-0001
                     # cascade is the fixture). A decline leaves the repair
                     # path untouched.
@@ -16268,9 +16268,10 @@ attach_brief_advisory(
         return changed
 
     def _stash_inject_outcome(self, path, unit_id, symbol) -> None:
-        """RR29-65: stash at EVERY symbol_inject_applied exit — S28-260's
-        per-inject measurement covered the decllocal rung alone; the
-        four sibling exits (hoist, derived_prototype,
+        """RR29-65: stash at every ``symbol_inject_applied`` exit but the
+        line_replace rung (it emits the event and stashes nothing) —
+        S28-260's per-inject measurement covered the decllocal rung
+        alone; the sibling exits (hoist, derived_prototype,
         synthesized_declaration, legacy inject) shipped unmeasured,
         and the census read a clean record for the misfire class it
         could not see (RR29-57's hoist among them)."""
