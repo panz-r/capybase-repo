@@ -56,7 +56,8 @@ def test_the_s30217_law_contracts_stay_apart():
 
 def test_the_shared_core_is_shared():
     """Both builders carry the SAME core class; its arithmetic is the
-    common one (window − reserve, clamped at zero; chars/4 fit)."""
+    common one (window − reserve, clamped at zero; the shared chars//3
+    estimator)."""
     assert isinstance(MergeContextBuilder.core, SharedBuilderCore)
     # the resolve-builder reaches the core through the module (its budget
     # internals predate S31-1 and are untouched — byte-identical law);
