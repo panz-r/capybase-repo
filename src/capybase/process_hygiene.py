@@ -234,6 +234,10 @@ def kill_stale_build_processes() -> int:
 
 #: R34-F1: per-stream capture ceiling for the capped reader (bytes).
 _CAPTURE_CAP_BYTES = 64 * 1024 * 1024
+#: the head the capped reader appends when it discarded overflow — ONE
+#: spelling, shared by the text and bytes renders and by any caller
+#: that must refuse a cut stream instead of parsing it as whole.
+_TRUNCATION_MARKER = "[... capture truncated, "
 
 
 def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
@@ -319,11 +323,11 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
         if text:
             out_s = out_b.decode("utf-8", errors="replace")
             if t:
-                out_s += (f"\n[... capture truncated, "
+                out_s += (f"\n{_TRUNCATION_MARKER}"
                           f"{t} bytes discarded ...]\n")
             return out_s
         if t:
-            out_b += (f"\n[... capture truncated, "
+            out_b += (f"\n{_TRUNCATION_MARKER}"
                       f"{t} bytes discarded ...]\n").encode()
         return out_b
 

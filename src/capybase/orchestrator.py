@@ -46,7 +46,8 @@ from capybase.context_builder import (
 )
 from capybase.carrier import carrier_bytes, carrier_key
 from capybase.escalation import write_review_bundle
-from capybase.git_backend import GitBackend, GitError, session_git_env
+from capybase.git_backend import (
+    GitBackend, GitError, run_git_bytes, session_git_env)
 # TRIAL-R88 size re-triage: relocated verbatim to git_backend; the
 # re-export keeps every import site (and pin) alive.
 from capybase.git_backend import _rebase_continue_empty  # noqa: F401
@@ -29701,13 +29702,10 @@ attach_brief_advisory(prompt, _brief, _window)
         cached = getattr(self, "_tracked_files", None)
         if cached is not None:
             return cached
-        import subprocess
 
         try:
-            proc = subprocess.run(
-                ["git", "-C", str(self.git.repo), "ls-files", "-z"],
-                capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
-                env=session_git_env())
+            proc = run_git_bytes(self.git.repo, "ls-files", "-z",
+                                 timeout=30)
             if proc.returncode == 0:
                 files = {
                     ln.replace("\\", "/")
@@ -29829,20 +29827,17 @@ attach_brief_advisory(prompt, _brief, _window)
         materialized."""
         import os
         import shutil
-        import subprocess
         import tempfile
 
         from capybase.causal_validation import (
             ValidationEvidence, baseline_cache_key)
 
         tree_commit = self.git.head_oid() or ""
-        proc = subprocess.run(
-            ["git", "-C", str(self.git.repo), "rev-parse", "HEAD^{tree}"],
-            capture_output=True, text=True, timeout=30,
-            stdin=subprocess.DEVNULL, env=session_git_env())
+        proc = run_git_bytes(self.git.repo, "rev-parse", "HEAD^{tree}",
+                             timeout=30)
         if proc.returncode != 0 or not proc.stdout.strip():
             return None, False
-        tree_oid = proc.stdout.strip()
+        tree_oid = proc.stdout.decode("utf-8", "surrogateescape").strip()
         # The cwd is part of the relevant environment (the draft's cache
         # identity): a multi-crate repo's side-picker probe can compute a
         # different test_cwd than the step gate for the SAME tree — without
@@ -29866,11 +29861,8 @@ attach_brief_advisory(prompt, _brief, _window)
         )
         wt = tempfile.mkdtemp(
             prefix="capybase-causal-", dir=scratch_dir(_causal_root))
-        added = subprocess.run(
-            ["git", "-C", str(self.git.repo), "worktree", "add", "--detach",
-             wt, tree_commit], capture_output=True, text=True,
-            stdin=subprocess.DEVNULL, timeout=120,
-            env=session_git_env())
+        added = run_git_bytes(self.git.repo, "worktree", "add", "--detach",
+                              wt, tree_commit, timeout=120)
         if added.returncode != 0:
             shutil.rmtree(wt, ignore_errors=True)
             return None, False
@@ -29898,12 +29890,9 @@ attach_brief_advisory(prompt, _brief, _window)
             return ev, False
         finally:
             try:
-                subprocess.run(
-                    ["git", "-C", str(self.git.repo), "worktree", "remove",
-                     "--force", wt], capture_output=True,
-                    stdin=subprocess.DEVNULL, timeout=60,
-                    env=session_git_env())
-            except (subprocess.TimeoutExpired, OSError):
+                run_git_bytes(self.git.repo, "worktree", "remove",
+                              "--force", wt, timeout=60)
+            except OSError:
                 pass
             finally:
                 shutil.rmtree(wt, ignore_errors=True)
@@ -30033,15 +30022,10 @@ attach_brief_advisory(prompt, _brief, _window)
         """P54: the pre-attempt candidate state — the INDEX tree OID
         (write-tree; the resolution is staged by now) plus the touched
         files' worktree bytes. The unit of transactional repair."""
-        import subprocess
-
         tree = None
-        proc = subprocess.run(
-            ["git", "-C", str(self.git.repo), "write-tree"],
-            capture_output=True, text=True, timeout=30,
-            stdin=subprocess.DEVNULL, env=session_git_env())
+        proc = run_git_bytes(self.git.repo, "write-tree", timeout=30)
         if proc.returncode == 0:
-            tree = proc.stdout.strip()
+            tree = proc.stdout.decode("utf-8", "surrogateescape").strip()
         files: dict[str, bytes] = {}
         for f in touched:
             try:
@@ -30056,22 +30040,14 @@ attach_brief_advisory(prompt, _brief, _window)
         snapshot tree, touched worktree files to their snapshot bytes,
         touched files CREATED by the attempt deleted. byte/OID
         identical is the contract (P58 property-tests it)."""
-        import subprocess
-
         tree = snapshot.get("tree")
         if tree:
-            subprocess.run(
-                ["git", "-C", str(self.git.repo), "read-tree", tree],
-                capture_output=True, text=True, timeout=30,
-                stdin=subprocess.DEVNULL, env=session_git_env())
+            run_git_bytes(self.git.repo, "read-tree", tree, timeout=30)
             tracked = [f for f in touched if snapshot["files"].get(f)
                        is not None]
             if tracked:
-                subprocess.run(
-                    ["git", "-C", str(self.git.repo), "checkout-index",
-                     "-f", "--"] + tracked,
-                    capture_output=True, text=True, timeout=60,
-                    stdin=subprocess.DEVNULL, env=session_git_env())
+                run_git_bytes(self.git.repo, "checkout-index", "-f",
+                              "--", *tracked, timeout=60)
         for f in touched:
             data = snapshot["files"].get(f)
             try:
@@ -30209,15 +30185,12 @@ attach_brief_advisory(prompt, _brief, _window)
                 diag_paths = sorted({d.path for d in roots if d.path})
                 paths = sorted(set(merged) | set(diag_paths))
                 import os
-                import subprocess
 
-                proc = subprocess.run(
-                    ["git", "-C", str(self.git.repo), "rev-parse",
-                     "HEAD^{tree}"], capture_output=True, text=True,
-                    stdin=subprocess.DEVNULL, timeout=30,
-                    env=session_git_env())
-                tree_oid = proc.stdout.strip() if proc.returncode == 0 \
-                    else None
+                proc = run_git_bytes(self.git.repo, "rev-parse",
+                                     "HEAD^{tree}", timeout=30)
+                tree_oid = (proc.stdout.decode(
+                    "utf-8", "surrogateescape").strip()
+                    if proc.returncode == 0 else None)
                 cand_texts = {}
                 target_texts = {}
                 for pth in paths:

@@ -760,32 +760,21 @@ class GitBackend:
     def read_blob(self, tree_oid: str, path: str) -> bytes | None:
         """A file's content at a tree as RAW BYTES, or None when absent
         (the patch-map layer's tree read; pure, mutates nothing).
-        Direct subprocess on purpose: _run decodes to str, which would
-        corrupt binary blobs — tree contents are read verbatim. A wall
-        timeout reads as this reader's own failure vocabulary — None,
-        the "absent or unreadable" answer whose absent/failed
-        distinction blob_in_tree owns — the raw TimeoutExpired used to
-        escape into callers with no blanket while every sibling reader
-        converts (_run_raw raises GitError, check_apply returns the
+        Rides _run_raw — the bounded bytes runner (wall kills the whole
+        group, capture cap holds) — because _run decodes to str, which
+        would corrupt binary blobs; tree contents are read verbatim.
+        Every GitError (the wall's expiry, git's failure, a stream the
+        capped reader cut) reads as this reader's own failure
+        vocabulary — None, the "absent or unreadable" answer whose
+        absent/failed distinction blob_in_tree owns — the raw
+        TimeoutExpired used to escape into callers with no blanket
+        while every sibling reader converts (check_apply returns the
         tri-state None)."""
         try:
-            proc = subprocess.run(
-                ["git", "-C", str(self.repo), "cat-file", "blob",
-                 f"{tree_oid}:{path}"],
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                timeout=self.timeout_seconds or None,
-                # RR38-13's sibling (the re-review's D3): the raw
-                # inherited environment let a planted GIT_DIR re-home the
-                # patch-map layer's tree read — wrong blob content or a
-                # silent None into the correspondence evidence
-                env=session_git_env(),
-            )
-        except subprocess.TimeoutExpired:
+            return self._run_raw(
+                ["cat-file", "blob", f"{tree_oid}:{path}"])
+        except GitError:
             return None
-        if proc.returncode != 0:
-            return None
-        return proc.stdout
 
     def commit_patch(self, oid: str) -> bytes:
         """The raw patch for commit ``oid`` (``git diff-tree -p --root``), or b''.
@@ -1149,19 +1138,40 @@ class GitBackend:
         ran unbounded). The history layer calls this for ``commit_patch``,
         ``read_stage_blob``, and the region-diff fetch — all bounded now so a
         pathological commit/repo can't hang a rebase.
+
+        The wall arm rides _run_bounded (_run's spelling of the
+        group-kill law): the child leads its own session and the wall
+        kills the whole group, and the capped reader bounds what is
+        buffered. Expiry raises the existing GitError. A returned stream
+        that carries the capped reader's truncation marker raises
+        GitError too: a cut patch must not parse as whole.
         """
         cmd = ["git", "-C", str(self.repo), *args]
         # RR15-22: the same sanitization _run applies — stable locale,
         # no pager, stdin closed — or a pager/credential helper in the
         # environment could block on inherited stdin mid-blob-read.
         # RF-752: and the same context scrub (session_git_env).
+        from capybase.process_hygiene import (
+            _TRUNCATION_MARKER, _run_bounded)
         full_env = session_git_env()
+        _wall = self.timeout_seconds or None
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, env=full_env,
-                stdin=subprocess.DEVNULL,
-                timeout=self.timeout_seconds or None,
-            )
+            if _wall is not None and subprocess.run is _REAL_SUBPROCESS_RUN:
+                # _run's wall arm: the bounded runner is the ONE
+                # spelling of the group-kill and capture-cap law
+                bounded, expired = _run_bounded(
+                    cmd, timeout=_wall, cwd=None, env=full_env, text=False)
+                if expired:
+                    raise GitError(
+                        f"git {args[0]} timed out "
+                        f"(>{self.timeout_seconds}s)")
+                proc = bounded
+            else:
+                proc = subprocess.run(
+                    cmd, capture_output=True, env=full_env,
+                    stdin=subprocess.DEVNULL,
+                    timeout=_wall,
+                )
         except subprocess.TimeoutExpired:
             raise GitError(f"git {args[0]} timed out (>{self.timeout_seconds}s)")
         if proc.returncode != 0:
@@ -1169,7 +1179,13 @@ class GitBackend:
                 f"git {args[0]} failed (rc={proc.returncode}): "
                 f"{proc.stderr.decode('utf-8', errors='replace').strip()}"
             )
-        return proc.stdout
+        raw = proc.stdout or b""
+        if _TRUNCATION_MARKER.encode() in raw:
+            # the capped reader discarded overflow: the head is not the
+            # whole output and must not parse as one
+            raise GitError(
+                f"git {args[0]} output exceeded the capture cap")
+        return raw
 
     def read_worktree_file(self, path: str) -> bytes:
         full = self.repo / path
@@ -1559,15 +1575,16 @@ class GitBackend:
             )
             if not res.ok:
                 return ""
-            # Bound the patch-id subprocess too (it reads the full diff output);
-            # a pathological commit produces a huge diff that could otherwise stall.
-            pid = subprocess.run(
-                ["git", "patch-id", "--stable"],
-                input=res.stdout, capture_output=True, text=True,
-                cwd=str(self.repo), env=session_git_env(),
-                timeout=self.timeout_seconds or None,
+            # the patch-id spawn rides the house runner too (_run): the
+            # wall kills the whole group and the capture cap holds — a
+            # bare subprocess.run killed git alone on expiry and
+            # buffered without limit. The hash output is hex ASCII, so
+            # _run's replace-decode cannot corrupt it.
+            pid = self._run(
+                ["patch-id", "--stable"], what="patch-id",
+                input_bytes=res.stdout.encode("utf-8"),
             )
-            if pid.returncode == 0 and pid.stdout.strip():
+            if pid.ok and pid.stdout.strip():
                 return pid.stdout.strip().split()[0]
         except Exception:  # noqa: BLE001 - patch-id is advisory
             pass
