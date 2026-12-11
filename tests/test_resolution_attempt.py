@@ -225,14 +225,15 @@ def test_sbcr_decline_records_attempt_with_reason(repo: Path):
     assert reason, "combination_declined reason must be populated"
     # On a modification conflict the reason names the non-empty base.
     assert "base" in reason.lower()
-    # And the uniform resolution_attempt shape is emitted too.
+    # And the uniform resolution_attempt shape is emitted too. The row
+    # names the mechanism by its bracket spelling (combination_search).
     attempts = _attempt_events(orch)
     sbcr_skips = [
         a for a in attempts
-        if a.payload.get("mechanism") == "sbcr"
+        if a.payload.get("mechanism") == "combination_search"
         and a.payload.get("decision") == "skip"
     ]
     assert sbcr_skips, (
-        "expected an sbcr skip attempt; got "
+        "expected a combination_search skip attempt; got "
         f"{[(a.payload['mechanism'], a.payload['decision']) for a in attempts]}"
     )

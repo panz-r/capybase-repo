@@ -3628,7 +3628,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # discriminate.
             unit.structural_metadata["_sbcr_fitness"] = result.fitness
             reason = result.skip_reason or "no candidate found"
-            self._record_decline(unit, mechanism="sbcr", reason=reason)
+            self._record_decline(unit, mechanism="combination_search", reason=reason)
             self.journal.emit(
                 "combination_declined",
                 {"fitness": round(result.fitness, 4), "reason": reason},
@@ -3645,7 +3645,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         if self.config.routing.enabled and bal < threshold:
             unit.structural_metadata["_sbcr_fitness"] = result.fitness
             self._record_decline(
-                unit, mechanism="sbcr",
+                unit, mechanism="combination_search",
                 reason=f"balance {bal:.2f} < threshold {threshold:.2f}")
             self.journal.emit(
                 "combination_resolved",
@@ -3696,7 +3696,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 and not _has_bad_consecutive_terminator(_rep_text)
             ):
                 self._record_decline(
-                    unit, mechanism="sbcr",
+                    unit, mechanism="combination_search",
                     reason="consecutive terminator in interleaved text (side consensus)")
                 return None
         # Identifier-provenance guard: detect an identifier used in the sbcr
@@ -3710,7 +3710,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         )
         if _undeclared:
             self._record_decline(
-                unit, mechanism="sbcr",
+                unit, mechanism="combination_search",
                 reason=f"undeclared identifier in sbcr output: {_undeclared}")
             self.journal.emit(
                 "combination_declined",
@@ -3746,18 +3746,18 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # heuristic fitness function).
             self._stash_near_miss(unit, "sbcr", cand, validation)
             self._record_decline(
-                unit, mechanism="sbcr", candidate=cand, validation=validation,
+                unit, mechanism="combination_search", candidate=cand, validation=validation,
                 reason="failed validation")
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "sbcr"):
             self._record_decline(
-                unit, mechanism="sbcr", candidate=cand, validation=validation,
+                unit, mechanism="combination_search", candidate=cand, validation=validation,
                 reason="strictness declined")
             return None  # strict mode declines to auto-accept; fall through to LLM
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
         self._record_resolution_attempt(  # RF-957: the accept record
-            outcome, mechanism="sbcr",
+            outcome, mechanism="combination_search",
             candidate=cand, validation=validation,
             decision="accept",
             reason=f"combination search resolved ({result.mode} mode)")
