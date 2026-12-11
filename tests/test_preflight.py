@@ -266,14 +266,18 @@ def test_rr18_44_unparseable_git_version_warns_not_blocks():
     _check_git_version hardcode blocking=True, so (0,0) >= (2,30)
     was False, the BLOCKING check failed, and run_rebase_preflight
     aborted the whole rebase ('git 0.0 is older than the supported
-    2.30 baseline') in every wrapper/nonstandard-git environment."""
+    2.30 baseline') in every wrapper/nonstandard-git environment.
+    The UNKNOWN verdict is also never recorded as a pass: a check
+    that could not run is not ok, and both renderers then show their
+    warn form, not the pass flag."""
     from types import SimpleNamespace
 
     from capybase.preflight import PreflightReport, _check_git_version
 
     unkn = _check_git_version(SimpleNamespace(git_version=lambda: (0, 0)))
-    assert unkn.ok and not unkn.blocking
+    assert not unkn.ok and not unkn.blocking
     assert "unreadable" in unkn.detail
+    assert str(unkn).startswith("[warn]")
     assert PreflightReport(checks=[unkn]).passed
     old = _check_git_version(SimpleNamespace(git_version=lambda: (2, 20)))
     assert not old.ok and old.blocking  # a KNOWN-old git still blocks

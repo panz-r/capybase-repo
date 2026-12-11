@@ -98,8 +98,11 @@ def _check_git_version(git: "GitBackend") -> PreflightCheck:
     # forbid a blocking failure on unparseable output (wrapper
     # prefixes, nonstandard builds, git missing from PATH).
     if ver == (0, 0):
+        # a check that could not run is UNKNOWN, never a pass: ok=False
+        # makes both renderers print their warn form (the pass flag
+        # printed here recorded a git nobody could read as checked)
         return PreflightCheck(
-            name="git-version", ok=True, blocking=False,
+            name="git-version", ok=False, blocking=False,
             detail="git version unreadable (wrapper or nonstandard "
                    "output) — continuing with a warning; the parse "
                    "treats this as unknown, not old")
@@ -259,7 +262,7 @@ def _check_ff_report(git: "GitBackend", target: str) -> PreflightCheck:
     target_oid = git.resolve_ref(target)
     if head_oid is None or target_oid is None:
         return PreflightCheck(
-            name="rebase-shape", ok=True, blocking=False,
+            name="rebase-shape", ok=False, blocking=False,
             detail="cannot determine (refs unresolvable)",
         )
     if target_oid == head_oid:
