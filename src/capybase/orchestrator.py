@@ -5794,7 +5794,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         try:
             from capybase.conflict_chain import detect_conflict_chains as detect
 
-            return detect(list(self._conflict_observations))
+            report = detect(list(self._conflict_observations))
         except Exception as exc:  # noqa: BLE001 - advisory, but NAMED
             # RR46-83: the swallow is journal-visible — the detector
             # could regress to always-empty (this except) with zero
@@ -5806,6 +5806,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             from capybase.conflict_chain import ConflictChainReport
 
             return ConflictChainReport()
+        if report.detector_error:
+            # the detector's own blanket keeps its never-raises contract
+            # and carries the failure on the report — journal it here,
+            # where the contract previously left this seat unable to
+            # fire for an inner failure
+            self.journal.emit(
+                "conflict_chain_detector_error",
+                {"error": report.detector_error},
+                step_index=self.step)
+        return report
 
     def _patch_map_enabled(self) -> bool:
         """P21: the layer's master switch, DEFAULT-ON — the M3 draft's

@@ -455,6 +455,14 @@ def rehearse_rebase(
             chain_report = orch.detect_conflict_chains()
             report.conflict_chains = [c.characterization() for c in chain_report.chains]
             report.conflict_chain_objects = list(chain_report.chains)
+            if getattr(chain_report, "detector_error", ""):
+                # an empty chains list is the success shape — a detector
+                # that could not run is surfaced as the degraded
+                # subsystem it is (UNKNOWN, never a pass), through the
+                # advisory channel summary_history() renders
+                report.advisory_counts["conflict_chain_detector_error"] = (
+                    report.advisory_counts.get(
+                        "conflict_chain_detector_error", 0) + 1)
             report.history_active = orch._history_plan is not None
         except Exception:  # noqa: BLE001 - advisory
             pass

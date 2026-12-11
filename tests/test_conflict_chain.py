@@ -303,3 +303,55 @@ def test_rr24_29_recommendation_denominator_is_conflicts_not_commits():
         commit_indices=(2, 5), escalated_count=1, conflict_count=0)
     assert "(1 of 2 conflict(s) across commit(s) 3, 6 escalated)" \
         in fb.recommendation()
+
+
+# ---------------------------------------------------------------------------
+# a detector that could not run is UNKNOWN, never a pass
+# ---------------------------------------------------------------------------
+
+
+class _ExplodingCommitIndex:
+    """An observation whose history lookup explodes mid-walk."""
+
+    kind = "function"
+    name = "parse"
+    path = "cfg.py"
+    escalated = False
+
+    @property
+    def commit_index(self):
+        raise RuntimeError("history walk exploded")
+
+
+def test_a_raising_detector_is_carried_not_read_as_no_chains():
+    """(fails pre-fix): the detector's blanket returned a bare empty
+    report — the SUCCESS shape — so a detector regressed to
+    always-empty read as 'no chains' everywhere, and the wrapper's
+    conflict_chain_detector_error journaling (built for a raise) could
+    never fire. The error rides the report; the wrapper journals it."""
+    from types import SimpleNamespace
+
+    from capybase.orchestrator import Orchestrator
+
+    report = detect_conflict_chains([_ExplodingCommitIndex()])
+    assert report.empty
+    # the carry: the failure is ON the report for the readers to surface
+    assert getattr(report, "detector_error", ""), (
+        "a detector that raised returned the success shape "
+        "(an empty report, no error)")
+
+    class _Rec:
+        def __init__(self):
+            self.events = []
+
+        def emit(self, name, payload=None, **kw):
+            self.events.append((name, payload or {}))
+
+    orch = SimpleNamespace(
+        journal=_Rec(), step=3,
+        _conflict_observations=[_ExplodingCommitIndex()])
+    out = Orchestrator.detect_conflict_chains(orch)
+    assert getattr(out, "detector_error", "")
+    marks = [p for n, p in orch.journal.events
+             if n == "conflict_chain_detector_error"]
+    assert marks and "RuntimeError" in marks[0]["error"]

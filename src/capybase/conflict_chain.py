@@ -150,6 +150,11 @@ class ConflictChainReport:
     """The chains detected across a rebase."""
 
     chains: list[ConflictChain] = field(default_factory=list)
+    # An empty report is the SUCCESS shape (no chains), so a detector
+    # that could not run must not answer one: when the detection body
+    # fails, the error rides here and the readers surface it — a check
+    # that could not run is UNKNOWN, never a pass.
+    detector_error: str = ""
 
     @property
     def empty(self) -> bool:
@@ -206,5 +211,9 @@ def detect_conflict_chains(
         # Largest chains first (by commit count, then coordinate for stability).
         chains.sort(key=lambda c: (-len(c.commit_indices), c.coordinate))
         return ConflictChainReport(chains=chains)
-    except Exception:  # noqa: BLE001 - advisory
-        return ConflictChainReport()
+    except Exception as exc:  # noqa: BLE001 - advisory, but NAMED
+        # the blanket keeps the docstring's never-raises contract; the
+        # failure is carried on the report (the success shape must not
+        # mask a detector that cannot run)
+        return ConflictChainReport(
+            detector_error=f"{type(exc).__name__}: {exc}"[:200])
