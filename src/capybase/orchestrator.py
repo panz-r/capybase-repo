@@ -30205,6 +30205,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 merged = self._step_merged_paths(result)  # RR4-18 union
                 diag_paths = sorted({d.path for d in roots if d.path})
                 paths = sorted(set(merged) | set(diag_paths))
+                import os
                 import subprocess
 
                 proc = subprocess.run(
@@ -30228,7 +30229,15 @@ attach_brief_advisory(prompt, _brief, _window)
                         cand_texts[pth] = (self.git.repo / pth).read_bytes(
                         ).decode("utf-8", "surrogateescape")
                     except OSError:
-                        cand_texts[pth] = ""
+                        # "" means DELETED — the graph derives a
+                        # whole-file deletion from it, and a plan can
+                        # overwrite the path with a stub. A read
+                        # failure is not a deletion: omit the key
+                        # (absent means unreadable; verify_plan and
+                        # the repair arms decline an absent path) and
+                        # keep "" for a path that is really gone.
+                        if not os.path.lexists(self.git.repo / pth):
+                            cand_texts[pth] = ""
                     if tree_oid:
                         blob = self.git.read_blob(tree_oid, pth)
                         target_texts[pth] = (blob or b"").decode(

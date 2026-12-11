@@ -218,6 +218,13 @@ def edits_from_diffs(target_texts: dict[str, str],
     """
     out: list[CandidateEdit] = []
     for path in sorted(set(target_texts) | set(candidate_texts)):
+        if path not in candidate_texts:
+            # absent means unreadable (the causal round's reader omits
+            # a path it could not read): no candidate text, no edit.
+            # "" keeps meaning deleted — an empty ENTRY still derives
+            # the whole-file deletion the modify/delete resolution's
+            # diff honestly states.
+            continue
         # RR39-51: the physical axis — the span consumers
         # (modified_by's overlap leg, the snippet windows) speak
         # split("\n") per RR37-34's contract, and splitlines also
@@ -225,7 +232,7 @@ def edits_from_diffs(target_texts: dict[str, str],
         # separator shifted and the strongest attribution component
         # could attach to the wrong edit.
         _t_raw = target_texts.get(path) or ""
-        _c_raw = candidate_texts.get(path) or ""
+        _c_raw = candidate_texts.get(path)
         t = _t_raw.split("\n")
         c = _c_raw.split("\n")
         # RR39-51 carry: the phantom cell AFTER a final terminator is

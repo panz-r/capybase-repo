@@ -228,3 +228,48 @@ def test_every_cluster_lookup_key_goes_through_the_one_spelling():
            / "src" / "capybase" / "orchestrator.py").read_text()
     assert 'f"D{' not in src
     assert src.count("diagnostic_node_key(") == 3
+
+
+def test_edits_from_diffs_skips_a_path_with_no_candidate_entry():
+    """Absent means unreadable: a path with no candidate entry derives
+    no edit. The causal round's reader used to turn a FAILED read into
+    the empty string, and the diff folded "no entry" and "empty entry"
+    together — an unreadable file reached the graph as "a file that is
+    present and empty" and derived a whole-file DELETION edit (the
+    entire target in before, nothing in after). "" keeps meaning
+    deleted (the modify/delete resolution's honest diff); absent keeps
+    meaning unreadable."""
+    from capybase.repair_graph import edits_from_diffs
+
+    # unreadable: no candidate entry — no edit derived
+    assert edits_from_diffs({"f.py": "a\nb\n"}, {}) == []
+    # deleted: the empty entry keeps its whole-file deletion edit
+    edits = edits_from_diffs({"f.py": "a\nb\n"}, {"f.py": ""})
+    assert len(edits) == 1, edits
+    assert edits[0].file == "f.py"
+    assert edits[0].after == ""
+    assert "a" in edits[0].before and "b" in edits[0].before
+
+
+def test_verify_plan_declines_a_plan_over_an_absent_candidate_path():
+    """A declaration-only application for a path absent from the
+    candidate texts is declined — the guard that keeps an unreadable
+    file from being overwritten by a stub once the reader omits
+    unreadable paths instead of spelling them as empty."""
+    from capybase.cluster_repair import (
+        RepairApplication,
+        build_repair_plan,
+        verify_plan,
+    )
+
+    app = RepairApplication(
+        file="g.py", new_text="int helper(void);\n",
+        mechanism="injection",
+        evidence=("undeclared identifier 'helper'",),
+        changed_lines=(1,))
+    plan = build_repair_plan(
+        [app], origin="deterministic", scope=("g.py",),
+        expected_effect="declares helper")
+    assert plan is not None
+    reasons = verify_plan(plan, {"f.py": "a\nb\n"}, [])
+    assert any("absent from the candidate texts" in r for r in reasons), reasons
