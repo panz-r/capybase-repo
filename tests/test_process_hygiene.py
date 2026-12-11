@@ -269,3 +269,27 @@ def test_the_capped_reader_closes_its_selector_when_the_wall_fires(monkeypatch, 
     assert expired is True
     assert len(made) >= 2
     assert closed == made
+
+
+def test_fed_child_that_exits_at_startup_returns_its_exit_code(tmp_path):
+    """(fails pre-fix): the stdin feed had no arm for a closed pipe. A
+    child that exits at startup (git refusing a non-repository cwd)
+    reads none of its input; once the feed passes the pipe buffer's
+    capacity the next write raises BrokenPipeError out of the runner —
+    past the kill leg, no drain, and the seat never sees git's own
+    exit code or answers with its designed decline. The standard
+    library's communicate, which this feed replaced, swallows the
+    same raise while feeding (a child may exit before it has read its
+    input). A feed within the pipe buffer does not raise — the
+    control leg below rides the old code too."""
+    from capybase.process_hygiene import _run_bounded
+    big = b"x" * 300000 + b"\n"
+    proc, expired = _run_bounded(
+        ["git", "update-index", "-z", "--index-info"],
+        timeout=30, cwd=str(tmp_path), input=big, text=False)
+    assert not expired
+    assert proc.returncode != 0, (proc.returncode, proc.stderr)
+    small, expired2 = _run_bounded(
+        ["git", "update-index", "-z", "--index-info"],
+        timeout=30, cwd=str(tmp_path), input=b"x\n", text=False)
+    assert not expired2 and small.returncode != 0

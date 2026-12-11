@@ -267,7 +267,11 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
     pass through undecoded. ``input`` rides the read the way the
     stdlib's own communicate feeds stdin — writable-selected,
     chunked os.write — so a large stdin can never deadlock a
-    child that fills its pipes without reading."""
+    child that fills its pipes without reading. A child that
+    exits before reading its input ends the feed the way
+    communicate ends it: the broken pipe closes the writer and
+    the read runs on to the child's end of output, so the caller
+    sees the child's own exit code."""
     try:
         proc.stdout.fileno()
         proc.stderr.fileno()
@@ -364,7 +368,26 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
                     # pipe takes them (select-writable), then EOF
                     chunk = feed[feed_pos:feed_pos + 32768]
                     if chunk:
-                        feed_pos += os.write(stream.fileno(), chunk)
+                        try:
+                            feed_pos += os.write(stream.fileno(), chunk)
+                        except BrokenPipeError:
+                            # the reader is gone: a child may exit
+                            # before it has read its input (git refuses
+                            # at startup — a stale index.lock, a
+                            # non-repository cwd — and reads nothing).
+                            # The stdlib's communicate, which this feed
+                            # replaced, swallows the same raise while
+                            # feeding; without that arm the exception
+                            # left the runner past the kill leg, with
+                            # no drain, and the seat never saw the
+                            # child's exit code. Close the input and
+                            # keep reading to the child's end of
+                            # output: the seat sees the exit code and
+                            # answers with its designed decline.
+                            sel.unregister(stream)
+                            _close_stdin()
+                            stdin_key = None
+                            continue
                     if feed_pos >= len(feed):
                         sel.unregister(stream)
                         _close_stdin()
