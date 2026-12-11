@@ -292,8 +292,9 @@ def _classify(s: "str | None", r: "str | None",
     if s == r == t:
         return TestProvenance.SHARED
     if r == s:
-        return (TestProvenance.SHARED if t == s
-                else TestProvenance.TARGET_CHANGED)
+        # all-equal was answered above, so t differs here: the target
+        # changed while the replay held the source's content
+        return TestProvenance.TARGET_CHANGED
     if t == s:
         return TestProvenance.REPLAY_CHANGED
     return TestProvenance.TEST_INTERACTION
