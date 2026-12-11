@@ -248,7 +248,22 @@ def _manifest_codec():
             # edit try_edit would have made.
             item_vals, kind = self._item_vals(item)
             if kind is None:
-                return item.strip() in text
+                # A bare line is present when a text line EQUALS it,
+                # or when its key opens a line, under the quoting
+                # rules _item_key reads. The old whole-text substring
+                # test read `json = "1.0"` present inside
+                # `serde_json = "1.0"` — a dropped dependency
+                # certified idempotent behind a longer key that ends
+                # with its name (the superstring tail the edit leg's
+                # line anchor already refuses).
+                stripped = item.strip()
+                if any(ln.strip() == stripped
+                       for ln in text.splitlines()):
+                    return True
+                key = self._item_key(stripped)
+                return bool(key) and bool(_re.search(
+                    rf"(?m)^\s*[\"']?{_re.escape(key)}[\"']?\s*=",
+                    text))
             if kind == "features":
                 m = self._scoped_features_match(
                     text, self._item_key(item), item_vals, context)

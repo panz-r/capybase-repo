@@ -463,3 +463,32 @@ def test_rr24_25_inline_comments_survive_the_array_codec():
     assert codec.try_edit('members = ["core"]\n',
                           'members = ["extra"]\n', "") == \
         (10, 18, '["core", "extra"]')
+
+
+def test_rr37_16_version_only_presence_is_key_anchored_not_a_substring():
+    """The no-array fallback of already_present was ONE substring test
+    over the whole candidate (fails pre-fix): `json = "1.0"` read as
+    present inside `serde_json = "1.0"` — a dropped version-only
+    dependency certified "already present" behind a longer key that
+    ends with its name (the superstring-tail shape the edit leg
+    fixed, left at the gate). The engine then found nothing to edit
+    and returned the idempotent result. Presence for a bare line is
+    the KEY at a line start, under the quoting rules _item_key
+    already reads — or the whole line verbatim."""
+    from capybase.manifest_union import _manifest_codec
+    c = _manifest_codec()
+    cand = '[dependencies]\nserde_json = "1.0"\n'
+    # THE discriminator: the longer key is not the item's presence
+    assert c.already_present(cand, 'json = "1.0"') is False
+    # honest positives ride unchanged: the line verbatim ...
+    assert c.already_present(
+        cand + 'json = "1.0"\n', 'json = "1.0"') is True
+    # ... the same key at a different value (the key is present) ...
+    assert c.already_present(
+        '[dependencies]\njson = "2.0"\n', 'json = "1.0"') is True
+    # and the longer key alone is STILL not presence at another value
+    assert c.already_present(cand, 'json = "2.0"') is False
+    # and a quoted key shape (the RR20-22 quoting rules)
+    assert c.already_present(
+        '[dependencies]\n"my-crate" = "1.0"\n',
+        '"my-crate" = "1.0"') is True
