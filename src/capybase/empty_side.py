@@ -534,6 +534,22 @@ class EmptySideMixin:
             _u = self._dr_union(unit, region_base, other_block,
                                 region_survivor)
             if _u is False:
+                # the union declined, but the ask was spent: every
+                # sibling exit journals the fork's outcome, so record
+                # the decline (never "honor") and stamp the stash the
+                # arm's skip line reads
+                unit.structural_metadata["_empty_side_fork_reason"] = (
+                    "declined_union")
+                self.journal.emit(
+                    "empty_side_decision",
+                    {"outcome": "declined_union",
+                     "survivor_lines": ev["survivor_lines"],
+                     "base_lines": ev["base_lines"],
+                     "changed_lines": ev["changed"],
+                     "best_j": round(best_j or 0.0, 3),
+                     "deleting_side": deleting_side},
+                    step_index=self.step, path=unit.path,
+                    unit_id=unit.unit_id)
                 return None
             # the union is the acceptance authority (the sibling
             # deleted-kind arm's order): journal the honor decision only

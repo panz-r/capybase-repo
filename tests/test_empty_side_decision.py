@@ -380,20 +380,46 @@ def test_numbers_only_payload_fits_any_window():
 def test_honor_journals_only_after_the_union_holds():
     """(fails pre-fix): the honor arm journaled `outcome: honor` BEFORE
     the deletion-respecting union could decline — the journal then held
-    an honor decision for a unit the caller declined (the union's False
-    arm returns None and the caller's decline reads "ambiguous"), and
-    any honored-deletion census overcounted. The sibling deleted-kind
-    arm runs the union first; the fork arm now does too."""
+    an honor decision for a unit the caller declined, and any
+    honored-deletion census overcounted. The sibling deleted-kind arm
+    runs the union first; the fork arm now does too. The decline exit
+    journals the union's outcome (declined_union), never an honor."""
     fake = _FakeOrch()
     client = _Client(_outcome(HONOR))
     # the union's documented decline contract: False — the keeper's
     # addition lives in a non-grouping body (a modify/delete the model
-    # judges); the arm must return None with no decision journaled
+    # judges); the arm must return None and journal the decline,
+    # never an honor
     fake._dr_union = lambda *a, **k: False
     out, unit = _drive_full(fake, client)
     assert out is None
     assert fake._accepts == []
-    assert fake.journal.events == []   # never an honor for a declined unit
+    assert all(e[1]["outcome"] != "honor"
+               for e in fake.journal.events)
+
+
+def test_union_decline_journals_and_stamps_the_fork_reason():
+    """(fails pre-fix): the union-decline exit was the one fork exit
+    that wrote no decision row and no fork reason — the model answered
+    honor, the deterministic union refused, the ask was spent, and the
+    journal held nothing while the arm's skip read as the plain
+    ambiguous-kind skip (the stash never set, so the decline read as
+    if the fork had never run). Every sibling exit emits; the decline
+    exit now does too, with the union's outcome, and the stash carries
+    the sub-reason the module's skip line promises."""
+    fake = _FakeOrch()
+    client = _Client(_outcome(HONOR))
+    fake._dr_union = lambda *a, **k: False
+    out, unit = _drive_full(fake, client)
+    assert out is None
+    assert fake._accepts == []
+    ((name, payload),) = fake.journal.events
+    assert name == "empty_side_decision"
+    assert payload["outcome"] == "declined_union"
+    assert payload["deleting_side"] == "replayed"
+    assert payload["base_lines"] > 400
+    assert (unit.structural_metadata.get("_empty_side_fork_reason")
+            == "declined_union")
 
 
 def test_declined_rewrite_payload_carries_the_survivor_lines():
