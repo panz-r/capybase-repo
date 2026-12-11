@@ -375,10 +375,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="FAMILY",
         help="calibrate a specific task family (config_merge, test_port, "
-             "merge_conflict_resolution). The winning profile is stored as a "
-             "calibrate on a task-filtered corpus subset; the winning profile is\n"
-             "writes a NEW unique model_profile.<id>.json; the stored\n"
-             "profile is replaced, not consulted (s27-90/92 doctrine)",
+             "merge_conflict_resolution). The stored profile is consulted "
+             "(its embeddings calibration carries over when the model "
+             "matches); the winning profile is written to a NEW, unique "
+             "model_profile.<id>.json — nothing is replaced; activation is "
+             "an explicit act (point the provider config's profile field "
+             "at the written file)",
     )
     cal_p.add_argument(
         "--list-tasks",
