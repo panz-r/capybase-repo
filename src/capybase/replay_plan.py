@@ -229,7 +229,11 @@ class ReplayPlan:
             for oid, proof in sorted(self.obsolete_proofs.items())]
         blob = "\x00".join(
             [self.source_commit, self.target_tree]
-            + [f"{oid}:{state.value}"
+            # the state pairs ride the framed join too — the bare ':'
+            # join survived on the accident that the seven-value state
+            # vocabulary holds no colon; the framing statute claims
+            # every identity field
+            + [_framed(oid, state.value)
                for oid, state in sorted(
                    self.obligation_states.items())]
             + op_signatures
