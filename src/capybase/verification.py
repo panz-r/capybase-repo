@@ -6969,19 +6969,24 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess | None:
     """Write ``source`` to a temp file and run ``python3 -m py_compile`` on it.
 
     The ONE subprocess shape behind both Python compile views (EXTEND-94
-    merged the duplicated temp-file twins): the temp file is always removed.
+    merged the duplicated temp-file twins): the temp file is always removed,
+    with the directory that holds it. A source that compiles makes
+    py_compile write its bytecode into a cache directory beside the file it
+    read — neither ``-B`` nor ``PYTHONDONTWRITEBYTECODE`` stops that write —
+    so the file alone leaves one cached file in the scratch root per probe.
     Uses ``_CARGO_HARD_CEILING_S`` as the never-infinite ceiling; returns None
     on expiry (undecidable, never a failure).
     """
     from capybase.adapters.lsp import _CARGO_HARD_CEILING_S
     from capybase.process_hygiene import scratch_dir
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".py", delete=False, encoding="utf-8",
-        errors="surrogateescape", dir=scratch_dir(),
-    ) as tf:
-        tf.write(source)
-        tmp_path = tf.name
+    tmp_dir = tempfile.mkdtemp(dir=scratch_dir())
     try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".py", delete=False, encoding="utf-8",
+            errors="surrogateescape", dir=tmp_dir,
+        ) as tf:
+            tf.write(source)
+            tmp_path = tf.name
         try:
             return subprocess.run(
                 ["python3", "-m", "py_compile", tmp_path],
@@ -6997,7 +7002,7 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess | None:
         except subprocess.TimeoutExpired:
             return None
     finally:
-        Path(tmp_path).unlink(missing_ok=True)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 #: The timed-out oracle's message — the one signal that the run never

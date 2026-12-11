@@ -364,6 +364,27 @@ def test_a_timed_out_py_compile_is_unknown_never_a_pass(monkeypatch):
     assert fres.features.get("syntax_passed") is not True
 
 
+def test_the_compile_probe_leaves_nothing_in_the_scratch_root(
+        tmp_path, monkeypatch):
+    """A source that compiles makes py_compile write its bytecode into a
+    cache directory beside the file it read. The probe removed its temp
+    file and stopped there, so every compiling probe left one cached file
+    in the scratch root for good."""
+    import capybase.verification as _V
+
+    root = tmp_path / "scratch"
+    root.mkdir()
+    monkeypatch.setenv("CAPYBASE_WORKTREE_DIR", str(root))
+    proc = _V._py_compile_run("def f():\n    return 1\n")
+    assert proc is not None and proc.returncode == 0
+    assert list(root.iterdir()) == []
+    # a source that does not compile: the same, and the diagnostic stands
+    proc = _V._py_compile_run("def f(:\n")
+    assert proc is not None and proc.returncode != 0
+    assert "SyntaxError" in proc.stderr
+    assert list(root.iterdir()) == []
+
+
 def test_verify_file_clean_multi_unit():
     """A two-hunk Python file, both resolved: whole file compiles, no markers."""
     # Two functions each with a one-line conflict, separated by a blank line.
