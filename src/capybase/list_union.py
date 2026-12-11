@@ -72,10 +72,9 @@ def _is_sorted(lines: list[str]) -> bool:
             cur = []
     if cur:
         runs.append(cur)
-    if runs:
-        return all(r == sorted(r) for r in runs)
-    keyed = [l.casefold() for l in lines if l.strip()]
-    return keyed == sorted(keyed)
+    # runs is empty only when every line is blank; all() over it is
+    # True, so no whole-file fallback is owed.
+    return all(r == sorted(r) for r in runs)
 
 
 @dataclass(frozen=True)

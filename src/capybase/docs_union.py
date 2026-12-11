@@ -229,7 +229,7 @@ def propose_docs_union(
     # silently stripped from the new section. Entry lines only;
     # structural lines ride regardless.
     cur_add_norms = {_norm(l) for l in cur_adds}
-    inserted = skipped_dup = 0
+    inserted = 0
     for run in widened:
         raw_block = [rep_lines[i] for i in run]
         entry_norms = [
@@ -245,7 +245,6 @@ def propose_docs_union(
         # separators (probe pre-fix: 2 real entries reported as 4).
         actual_entries = len(entry_norms)
         if all(n in out_norm for n in entry_norms):
-            skipped_dup += 1
             continue            # every entry already present
         # lines already present in the output ride OUT of the block
         # (both sides added the same section heading — one section,
@@ -342,15 +341,14 @@ def propose_docs_union(
             # is not RST-underlined (an MD heading or plain text) and
             # every RST heading stays a hard boundary (RR18-48's law).
             _anchor_rst = None
-            for _al in anchor.split("\n"):
-                m = _RST_UNDERLINE.match(_al)
-                if m:
-                    _anchor_rst = _RST_LEVELS.get(m.group(0)[0], 6)
-                    break
-            # RR23-30: the anchor IS ONE LINE — the loop above can
-            # only fire when the anchor string is itself an
-            # underline (an empty section anchored on its own
-            # adornment). For a TITLE anchor the adornment lives on
+            m = _RST_UNDERLINE.match(anchor)
+            if m:
+                _anchor_rst = _RST_LEVELS.get(m.group(0)[0], 6)
+            # RR23-30: the anchor IS ONE LINE (anchors are normalized
+            # lines, so the adornment match above can only hit when
+            # the anchor string is itself an underline — an empty
+            # section anchored on its own adornment). For a TITLE
+            # anchor the adornment lives on
             # the NEXT line: out[i2+1]. Without this check every
             # title anchor fell to the backwards scan, which binds
             # the PRECEDING section's underline — the wrong level,
