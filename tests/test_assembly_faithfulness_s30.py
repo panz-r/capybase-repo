@@ -808,17 +808,23 @@ def test_context_merge_prompt_letters_conflict_blocks(tmp_path):
     assert '"id" is the REGION number from the windowed buffer above (1)' in prompt
 
 
-def test_repair_seed_in_range_filters_by_exact_bounds():
-    """The seed-routing helper: only failures whose line falls INSIDE
-    the composed range (exact bounds — the 0002 shape had the drift at
-    line 94 with the range starting at 95; the old ±2 slop owned it)."""
-    from capybase.orchestrator import _repair_seed_in_range
+def test_repair_seed_subset_filters_by_exact_bounds():
+    """The seed-routing helper's exact-bounds convention (tolerance=0
+    is the pure form): only failures whose line falls INSIDE the
+    composed range ride (the 0002 shape had the drift at line 94 with
+    the range starting at 95; the old ±2 slop owned it). An
+    unparseable failure is not context-owned and rides — that law is
+    pinned on the subset in
+    test_seed_subset_rides_drops_and_keeps_unparseable."""
+    from capybase.orchestrator import _repair_seed_subset
     f94 = SimpleNamespace(message="f.c:94:52: error: drift")
     f95 = SimpleNamespace(message="f.c:95:52: error: inside")
-    f_none = SimpleNamespace(message="unparseable failure")
-    assert _repair_seed_in_range([f94, f_none], (95, 96)) == []
-    assert _repair_seed_in_range([f95, f94], (95, 96)) == [f95]
-    assert _repair_seed_in_range([], (95, 96)) == []
+    seed, stats = _repair_seed_subset([f95, f94], (95, 96), tolerance=0)
+    assert seed == [f95]
+    assert stats == {"split": 0, "dropped": 1, "proximal": 0}
+    seed2, stats2 = _repair_seed_subset([], (95, 96), tolerance=0)
+    assert seed2 == []
+    assert stats2 == {"split": 0, "dropped": 0, "proximal": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -888,7 +894,7 @@ def test_seed_subset_empty_when_all_out_and_exact_bounds_hold():
     EMPTY seed (the caller's context-owned decline fires as today).
     And the exact-bounds convention (a boundary line is not this
     unit's): a site AT hi+1 — one past the 0-based-inclusive end —
-    classifies OUT, matching the pinned _repair_seed_in_range."""
+    classifies OUT."""
     from capybase.orchestrator import _repair_seed_subset
 
     class _F:

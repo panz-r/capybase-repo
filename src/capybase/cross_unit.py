@@ -383,22 +383,6 @@ _ARITY_ERROR_RE = re.compile(
     r"takes\s+(\d+)\s+arguments?\s+but\s+(\d+)\s+"
     r"(?:arguments?\s+w(?:as|ere)\s+supplied|supplied)")
 
-def _repair_seed_in_range(failures, composed_range):
-    """S30-195 Fix 2: the failures whose parsed line falls inside the
-    chosen unit's composed range (EXACT bounds — a boundary line is not
-    this unit's to own, the S30-195 Fix 3 alignment). Empty when none
-    are in range — the caller then declines the model leg for
-    context-owned failures (the mis-seed that duckdb-0002's model
-    protested: 'the feedback references debug_heap_based_parser, which
-    is not present in the conflict')."""
-    out = []
-    for f in failures or []:
-        # the failure OBJECT — _parse_failure_line reads .message/.detail
-        ln = _parse_failure_line(f)
-        if ln is not None and composed_range[0] <= ln <= composed_range[1]:
-            out.append(f)
-    return out
-
 def _failure_site_lines(f):
     """FU-S30-SEATS-1: EVERY parseable error site in one failure — the
     object's own line plus each new_errors entry's line.
@@ -466,9 +450,8 @@ def _repair_seed_subset(failures, composed_range, other_ranges=None,
     DROPPED when every site is out-of-range (the context-owned latch
     owns it downstream); and is SPLIT into a synthesized in-region
     sub-failure when MIXED — the model sees the fixable error, the
-    out-of-region riders stay with the latch. Site classification
-    otherwise uses the SAME exact-bounds convention as
-    _repair_seed_in_range (a boundary line is not this unit's to own).
+    out-of-region riders stay with the latch. Site classification uses
+    EXACT bounds — a boundary line is not this unit's to own.
     Returns (seed_list, {"split": n, "dropped": n, "proximal": n})."""
     lo, hi = composed_range
     others = [r for r in (other_ranges or []) if r]

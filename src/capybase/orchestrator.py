@@ -118,7 +118,6 @@ from capybase.cross_unit import (  # noqa: F401 — compat surface
     _attribute_whole_file_failure,
     _cross_unit_arity_mismatches,
     _detect_cross_unit_coordination,
-    _repair_seed_in_range,
     _repair_seed_subset,
     _scan_fn_definitions,
     _scan_free_calls,
