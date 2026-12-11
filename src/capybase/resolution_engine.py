@@ -642,7 +642,7 @@ def _base_as_delta(base: str, survivor: str, side_name: str) -> str:
     # this text ships as the prompt's diff view of the side.
     diff = list(_dl.unified_diff(
         base.split("\n"), survivor.split("\n"),
-        fromfile="BASE", tofile=side_name, lineterm=""))
+        fromfile=SIDE_LABEL_BASE, tofile=side_name, lineterm=""))
     if not diff:
         return base                     # identical texts: nothing to save
     rendered_len = sum(len(l) + 1 for l in diff)
@@ -2356,8 +2356,10 @@ def _resolve_prompt_parts(
     # SideOrdering (feedback §3.1): the order the three sides appear.
     # CURRENT_FIRST = today (CURRENT → REPLAYED → BASE); BASE_FIRST = BASE first.
     from capybase.prompt_profile import SideOrdering as _SO
-    _cur_block = f"CURRENT_UPSTREAM_SIDE body (exact, including leading spaces):\n{cur_lines}\n\n"
-    _rep_block = f"REPLAYED_COMMIT_SIDE body (exact, including leading spaces):\n{rep_lines}\n\n"
+    _cur_block = (f"{SIDE_LABEL_CURRENT_UPSTREAM} body (exact, including "
+                  f"leading spaces):\n{cur_lines}\n\n")
+    _rep_block = (f"{SIDE_LABEL_REPLAYED} body (exact, including "
+                  f"leading spaces):\n{rep_lines}\n\n")
     _base_block = f"BASE (common ancestor) body, for context:\n{base_lines}\n\n"
     if profile.side_ordering is _SO.BASE_FIRST:
         _sides = _base_block + _cur_block + _rep_block
@@ -3560,8 +3562,8 @@ def build_recovery_prompt(
 {feedback}
 
 YOUR TASK — reason step by step:
-1. What did CURRENT_UPSTREAM_SIDE change vs BASE? (one sentence)
-2. What did REPLAYED_COMMIT_SIDE change vs BASE? (one sentence)
+1. What did {SIDE_LABEL_CURRENT_UPSTREAM} change vs BASE? (one sentence)
+2. What did {SIDE_LABEL_REPLAYED} change vs BASE? (one sentence)
 3. What is the smallest merge that keeps BOTH changes? (one sentence)
 4. Emit that merge.
 
@@ -4353,10 +4355,10 @@ that were correct; change only what the validator flagged.
 file: {unit.path}
 language: {unit.language or 'unknown'}
 {struct_ctx}{side_intent}
-{_proj_note}CURRENT_UPSTREAM_SIDE body:
+{_proj_note}{SIDE_LABEL_CURRENT_UPSTREAM} body:
 {cur_lines}
 
-REPLAYED_COMMIT_SIDE body:
+{SIDE_LABEL_REPLAYED} body:
 {rep_lines}
 
 YOUR PREVIOUS ATTEMPT (needs fixing):
@@ -4756,10 +4758,10 @@ Do NOT write code.
 file: {unit.path}
 language: {unit.language or 'unknown'}
 
-{_proj_note}CURRENT_UPSTREAM_SIDE (stage 2):
+{_proj_note}{SIDE_LABEL_CURRENT_UPSTREAM} (stage 2):
 {cur_lines}
 
-REPLAYED_COMMIT_SIDE (stage 3):
+{SIDE_LABEL_REPLAYED} (stage 3):
 {rep_lines}
 
 BASE (common ancestor):
@@ -4825,10 +4827,10 @@ Upstream/current side changed:
 Replayed/local side changed:
 {json.dumps(rep_intents, indent=2)}
 
-{structural_anchor}{_proj_note}CURRENT_UPSTREAM_SIDE body (exact, including leading spaces):
+{structural_anchor}{_proj_note}{SIDE_LABEL_CURRENT_UPSTREAM} body (exact, including leading spaces):
 {cur_lines}
 
-REPLAYED_COMMIT_SIDE body (exact, including leading spaces):
+{SIDE_LABEL_REPLAYED} body (exact, including leading spaces):
 {rep_lines}
 
 {contract}
@@ -4854,10 +4856,10 @@ def build_plan_search_prompt(unit: ConflictUnit, context: ContextBundle) -> str:
         structural_anchor = f"Merging inside: {enc_sig}\n\n"
     return f"""Analyze ONE git merge conflict and propose DISTINCT resolution plans.
 
-{structural_anchor}{_proj_note}CURRENT_UPSTREAM_SIDE body (exact, including leading spaces):
+{structural_anchor}{_proj_note}{SIDE_LABEL_CURRENT_UPSTREAM} body (exact, including leading spaces):
 {cur_lines}
 
-REPLAYED_COMMIT_SIDE body (exact, including leading spaces):
+{SIDE_LABEL_REPLAYED} body (exact, including leading spaces):
 {rep_lines}
 
 First, list 3-5 key constraints a correct merge must respect (edge cases,
@@ -4962,10 +4964,10 @@ conflict has three sides and a proposed resolution. Judge ONLY whether the
 resolution preserves the INTENT of BOTH sides — it must not silently drop a
 behavior, guard, or value that either side added.
 
-{assertion}{structural_anchor}{evidence}CURRENT_UPSTREAM_SIDE (one branch's change):
+{assertion}{structural_anchor}{evidence}{SIDE_LABEL_CURRENT_UPSTREAM} (one branch's change):
 {cur_lines}
 
-REPLAYED_COMMIT_SIDE (the other branch's change):
+{SIDE_LABEL_REPLAYED} (the other branch's change):
 {rep_lines}
 
 BASE (common ancestor):
@@ -5224,10 +5226,10 @@ def build_verifier_reassessment_prompt(
     return f"""You previously judged this merge as dropping the {sides_label}. Re-examine
 that verdict {disproof_clause}
 
-{ratios}CURRENT_UPSTREAM_SIDE:
+{ratios}{SIDE_LABEL_CURRENT_UPSTREAM}:
 {cur_lines}
 
-REPLAYED_COMMIT_SIDE:
+{SIDE_LABEL_REPLAYED}:
 {rep_lines}
 
 PROPOSED RESOLUTION:
@@ -5289,10 +5291,10 @@ two sides' changes cannot both hold, or the resolution picks a value/branch that
 contradicts what one side deliberately changed. (This is distinct from "did it
 DROP a side" — a different judge covers that. You cover CONTRADICTIONS.)
 
-{structural_anchor}CURRENT_UPSTREAM_SIDE (one branch's change):
+{structural_anchor}{SIDE_LABEL_CURRENT_UPSTREAM} (one branch's change):
 {cur_lines}
 
-REPLAYED_COMMIT_SIDE (the other branch's change):
+{SIDE_LABEL_REPLAYED} (the other branch's change):
 {rep_lines}
 
 BASE (common ancestor):

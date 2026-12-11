@@ -124,9 +124,10 @@ def _changed_regions(base_text: str, side_text: str, label: str,
                      max_chars: int = 2000) -> str:
     """Summarize what a side changed vs the base (compact diff hunks)."""
     import difflib
+    from capybase.conflict_model import SIDE_LABEL_BASE
     diff = list(difflib.unified_diff(
         base_text.splitlines(), side_text.splitlines(),
-        fromfile="BASE", tofile=label, lineterm=""))
+        fromfile=SIDE_LABEL_BASE, tofile=label, lineterm=""))
     # Filter out the header lines (---, +++) and empty diffs
     hunks = []
     current_hunk = []
