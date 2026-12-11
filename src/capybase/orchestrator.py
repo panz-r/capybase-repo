@@ -4783,6 +4783,21 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # the eligibility gate + attribution, the origin selection
         # (never blocking, every decline named).
         self._series_recovery_consider(result)
+        # S30-88: those stages can RESOLVE the escalation by adopting
+        # the counterfactual trajectory (the branch moved to the
+        # trajectory tip, the pause aborted, the event journaled).
+        # The adopted state is the completed result: the interactive
+        # fallback below has no rebase to drive, and the
+        # abort-on-escalation rollback would reset the adopted state
+        # to the backup ref — the adoption undone in the same run.
+        # Read-and-clear: the flag lives for exactly one recovery
+        # tail, so a stale True can never complete a later escalation.
+        adoption_resolved = getattr(
+            self, "_series_adoption_resolved", False)
+        self._series_adoption_resolved = False
+        if adoption_resolved:
+            result.escalated = False
+            result.continued = True
         # 5. On a successful finish (conflicts resolved and replayed), surface
         #    the backup branch so the user can reclaim it after confirming.
         if not result.escalated:

@@ -430,6 +430,13 @@ def maybe_adopt_counterfactual(orch, out, plan, position
             if adv is not None else RESERVE_NONE
         remaining_at_adoption = adv.remaining \
             if adv is not None else 0
+        # THE HANDOFF: the adoption resolved the escalation the
+        # caller's result still carries — rebase() reads this flag
+        # beside the event and returns the adopted state as the
+        # completed result it is (its abort-on-escalation rollback
+        # would otherwise reset the adopted branch to the backup ref
+        # in the same run the adoption landed).
+        orch._series_adoption_resolved = True
         orch.journal.emit(
             "series_adoption",
             {"outcome": result.outcome,

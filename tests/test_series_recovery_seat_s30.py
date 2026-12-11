@@ -539,6 +539,47 @@ def test_the_adoption_seat_adopts_atomically(tmp_path):
     assert (repo / "a.py").read_text() == "l1Y\nl2\nl3\nl4\n"
 
 
+def test_rebase_returns_the_adopted_state_as_completed(tmp_path):
+    """THE ADOPTION'S HANDOFF: the recovery stages run on the
+    escalated result INSIDE rebase(), and a landed adoption IS that
+    escalation's completion — the branch stands at the trajectory
+    tip and the pause is gone. rebase() must return the adopted
+    state as the completed result it is: the interactive fallback
+    has no rebase to drive, and the abort-on-escalation rollback
+    (the CLI default) must not reset the adopted state to the
+    backup ref — the adoption undone in the same run while the
+    journal's last series_adoption still says adopted, and the
+    next construction's reconcile flips the worktree forward
+    again (two consecutive runs disagreeing)."""
+    import capybase.orchestrator as _orch_mod
+    from capybase.preflight import PreflightCheck, PreflightReport
+
+    repo, orch, _t1 = _armed_for_adoption(tmp_path, "l1Y\nl2\nl3X\nl4\n")
+    # a stopped rebase fails the rebase path's own pre-flight (the
+    # dirty worktree) and a second `git rebase` refuses outright —
+    # the pin stubs the pre-flight and answers run() with the
+    # escalation itself: the seats under test are the recovery tail
+    # and the rollback, not the resolution loop.
+    _saved = _orch_mod.run_rebase_preflight
+    _orch_mod.run_rebase_preflight = lambda *a, **k: PreflightReport(
+        checks=[PreflightCheck(name="stub", ok=True, blocking=True,
+                               detail="stubbed")])
+    try:
+        orch.run = lambda: _result()
+        res = orch.rebase("upstream", autostash=True, interactive=False)
+    finally:
+        _orch_mod.run_rebase_preflight = _saved
+    ad = _events(orch, "series_adoption")
+    assert ad and ad[0]["outcome"] == "adopted"
+    tip = ad[0]["tip"]
+    # the adoption stands: the branch ref AND the worktree head at
+    # the tip (red on the old code: the rollback reset the head to
+    # the backup ref and rebase() answered escalated)
+    assert _git(repo, "rev-parse", "topic").stdout.strip() == tip
+    assert _git(repo, "rev-parse", "HEAD").stdout.strip() == tip
+    assert not res.escalated
+
+
 def test_the_adoption_seat_refuses_a_moved_world(tmp_path):
     """CAS_MISMATCH: the authoritative head moved since the
     freeze — the speculative history is stale; NOTHING merges, the
