@@ -381,15 +381,22 @@ from capybase.branch_intent import _DEF_KEYWORDS
 #: The keyword-only leg's alternation: the family MINUS its two Python
 #: heads (the Python leg below asks for the name the head defines — a bare
 #: ``class`` is not a head) plus this module's own Rust additions.
+#: ``macro_rules!`` rides outside the alternation: the closer is ``\b``,
+#: which needs a word character after the keyword, and the canonical
+#: spelling ends in ``!`` (``macro_rules! counters {`` — neither the
+#: ``!`` nor the space is a word character), so the member could never
+#: match there; the prefix is tested on its own line in
+#: :func:`_is_item_definition`.
 _ITEM_HEAD_KEYWORDS = "|".join(
-    k for k in (*_DEF_KEYWORDS, "impl", "mod", "macro_rules!")
+    k for k in (*_DEF_KEYWORDS, "impl", "mod")
     if k not in ("def", "class"))
 
 
 def _is_item_definition(line: str) -> bool:
     """True for a Rust/C/Python item DEFINITION head (fn/struct/enum/
-    trait/impl/const/type/class/def). Sibling definitions legitimately
-    share signatures (overload families, generated table fns)."""
+    trait/impl/const/type/class/def/macro_rules!). Sibling definitions
+    legitimately share signatures (overload families, generated table
+    fns)."""
     import re as _re
     s = (line or "").strip()
     if not s:
@@ -405,7 +412,10 @@ def _is_item_definition(line: str) -> bool:
         r"(?:async\s+|unsafe\s+|extern(?:\s+\"[^\"]+\")?\s+)*"
         r"(?:" + _ITEM_HEAD_KEYWORDS + r")\b",
         s)
-        or _re.match(r"^\s*(?:async\s+)?def\s+\w+|^\s*class\s+\w+", s))
+        or _re.match(r"^\s*(?:async\s+)?def\s+\w+|^\s*class\s+\w+", s)
+        # a macro head's keyword ends in ``!``, which cannot sit in
+        # the \b-closed alternation above — the prefix alone decides
+        or s.startswith("macro_rules!"))
 
 
 _CONTAINER_HEAD_RE = re.compile(
