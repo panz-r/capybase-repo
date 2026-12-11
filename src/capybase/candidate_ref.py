@@ -885,6 +885,24 @@ def _rollback_import(git: GitBackend, import_ref: str) -> None:
         _log.debug("import-ref rollback failed", exc_info=True)
 
 
+def _policy_tier_and_decision(state: dict) -> "tuple[str, str]":
+    """The acceptance-policy gate's inputs, ONE spelling for both
+    consumers (promotion and publish are the same gate): the state's
+    tier, defaulting to "B" (unknown is not pass), and its decision
+    text, falling back to the tier-B decision when the state carries
+    none."""
+    policy = state.get("policy") or {}
+    tier = policy.get("tier", "B")
+    from capybase.acceptance import TIER_DECISIONS
+    return tier, policy.get("decision", TIER_DECISIONS["B"])
+
+
+def _tier_refuses_without_approval(tier: str) -> bool:
+    """B and C are the human-review tiers: promotion and publish refuse
+    without the explicit --approve (the review act)."""
+    return tier in ("B", "C")
+
+
 def promote_candidate(
     repo: str | Path,
     *,
@@ -968,12 +986,11 @@ def promote_candidate(
     # candidate whose oracles could not run never silently lands.
     # ORDER: every refusal gate runs BEFORE the import — a refused
     # promotion must not leave the closure in the main ODB.
-    _policy = state.get("policy") or {}
-    _tier = _policy.get("tier", "B")
-    if _tier in ("B", "C") and not approve:
+    _tier, _decision = _policy_tier_and_decision(state)
+    if _tier_refuses_without_approval(_tier) and not approve:
+        _policy = state.get("policy") or {}
         result.refused_reason = (
-            f"acceptance policy is {_policy.get('decision', 'PROPOSE_FOR_REVIEW')} "
-            f"(tier {_tier})"
+            f"acceptance policy is {_decision} (tier {_tier})"
             + (f" — {_policy.get('reasons', [''])[0]}" if _policy.get("reasons") else "")
             + " — promote with --approve after review (unknown is not pass)"
         )
@@ -1169,13 +1186,11 @@ def publish_candidate(
     result.remote_ref = state["source_ref"]
     result.expected_remote_oid = state.get("expected_remote_oid")
 
-    _policy = state.get("policy") or {}
-    if _policy.get("tier", "B") in ("B", "C") and not approve:
+    _tier, _decision = _policy_tier_and_decision(state)
+    if _tier_refuses_without_approval(_tier) and not approve:
         result.refused_reason = (
-            f"acceptance policy is "
-            f"{_policy.get('decision', 'PROPOSE_FOR_REVIEW')} (tier "
-            f"{_policy.get('tier', 'B')}) — publish with --approve after "
-            f"review (unknown is not pass)")
+            f"acceptance policy is {_decision} (tier {_tier}) — publish "
+            "with --approve after review (unknown is not pass)")
         return result
 
     if not result.expected_remote_oid:
