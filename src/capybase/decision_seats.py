@@ -446,7 +446,7 @@ def build_boundary_select_question(
         descriptions[key] = (
             f"the resolution produced on attempt {rec.attempt + 1} "
             f"({len(rec.text.splitlines())} lines, via "
-            f"{rec.provenance}{flags[2:]})")
+            f"{rec.provenance}; {flags[2:]})")
     return DecisionQuestion(
         text=(
             "Judged purely as code — correctness, coherence, and how "

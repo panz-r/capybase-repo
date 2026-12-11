@@ -199,6 +199,32 @@ def test_boundary_question_offers_all_records_with_identity_descriptions():
     assert "attempt 2" in d and "both_sides_represented" in d
 
 
+def test_boundary_descriptions_keep_the_flags_separator():
+    """(fails pre-fix): the option description sliced the "; " off the
+    flags suffix and glued what remained onto the provenance — every
+    description read 'via plain_llmadvisory notes: ...' (or 'via
+    plain_llmno advisory notes'). The context line appends the flags
+    whole; the description must keep the same separator."""
+    recs = [
+        ValidatedCandidateRecord(
+            cand=_Cand(REPLAYED_FN, "plain_llm", "first"),
+            validation=_Validation(), warning_names=(),
+            attempt=0),
+        ValidatedCandidateRecord(
+            cand=_Cand(CURRENT_FN, "plain_llm", "second"),
+            validation=_Validation(),
+            warning_names=("both_sides_represented",),
+            attempt=1),
+    ]
+    q, _ = build_boundary_select_question(
+        path="f.rs", base_text=BASE_FN, current_text=CURRENT_FN,
+        replayed_text=REPLAYED_FN, offered=recs)
+    a = q.criteria_descriptions["CANDIDATE_A"]
+    b = q.criteria_descriptions["CANDIDATE_B"]
+    assert "via plain_llm; no advisory notes" in a
+    assert "via plain_llm; advisory notes: both_sides_represented" in b
+
+
 def test_digest_bounds_the_versions():
     big = "x" * 50 + "\n" * 200
     q = build_conflict_shape_question(
