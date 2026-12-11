@@ -1239,6 +1239,28 @@ def test_self_consistency_factor_forced():
     assert "enable_self_consistency" in names
 
 
+def test_self_consistency_factor_low_is_the_current_setting():
+    """The screening explores VARIATIONS of the known-good config: a
+    factor's 'low' level is the CURRENT setting, the 'high' level the
+    alternative — the law the docstring states and diverse_sampling and
+    prompt_variants follow. With the mechanism already on in the config,
+    the forced factor's low arm must measure it on: a hard-coded off
+    low makes every later-epoch point inherit 'off' for the axis it
+    does not vary, so the ranking runs with a tuned-on mechanism off
+    while the baseline it must beat runs with it on."""
+    from capybase.probes import _two_phase_factors
+    on = ModelConfig(model="m", enable_self_consistency=True)
+    factors = _two_phase_factors(on,
+                                 force_factors=("enable_self_consistency",))
+    f = next(f for f in factors if f.name == "enable_self_consistency")
+    assert f.low is True and f.high is False
+    off = ModelConfig(model="m", enable_self_consistency=False)
+    factors = _two_phase_factors(off,
+                                 force_factors=("enable_self_consistency",))
+    f = next(f for f in factors if f.name == "enable_self_consistency")
+    assert f.low is False and f.high is True
+
+
 def test_apply_design_point_threads_self_consistency():
     """A design point setting enable_self_consistency=True reaches the config."""
     from capybase.probes import _apply_design_point

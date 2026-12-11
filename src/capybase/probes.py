@@ -990,7 +990,13 @@ def _two_phase_factors(
                                 SideOrdering.CURRENT_FIRST, SideOrdering.BASE_FIRST),
         # self_consistency as a DOE factor (feedback §3.2): opt-in via
         # --enable-factor or when capabilities signal semantic disagreements.
-        "enable_self_consistency": Factor("enable_self_consistency", False, True),
+        # low is the CURRENT setting, like its two sibling mechanisms —
+        # a hard-coded off low measures a tuned-on mechanism off in the
+        # screening's low arm and in every later-epoch inherited point
+        "enable_self_consistency": Factor(
+            "enable_self_consistency",
+            bool(base_cfg.enable_self_consistency),
+            not bool(base_cfg.enable_self_consistency)),
         # Mechanism-factor parity (feedback §3.2):
         "parse_repair_mode": Factor("parse_repair_mode",
                                     ParseRepairMode.AUTO_REPAIR, ParseRepairMode.STRICT),
