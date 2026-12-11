@@ -10,40 +10,12 @@ jury_pipeline pattern, 25f3186e).
 
 from __future__ import annotations
 
-import os
-
+from capybase.atomic_io import atomic_write_text as _atomic_write_text
 from capybase.conflict_model import (
     ConflictUnit, SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
 from capybase.journal import exc_text
 from capybase.risk import CONFLICT_SEVERITY_WEIGHTS
 from capybase.unit_outcomes import StepResult
-
-
-def _atomic_write_text(path, text: str) -> None:
-    """atomic_write_json's text twin — the artifact law: a pid-tagged
-    tmp + os.replace with a finally-cleanup of the partial tmp. The
-    accept report is appended one section per step; a bare in-place
-    write torn by a crash or ENOSPC would destroy every EARLIER
-    step's section along with the new one."""
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-    try:
-        # The module's own bytes writer (_wb, the debug bundles) and
-        # the review bundle encode utf-8/surrogateescape: the body
-        # embeds unit paths and side lines the front door decoded
-        # surrogateescape, and a strict encode dropped the step's
-        # whole section on the first lone surrogate.
-        with open(tmp, "w", encoding="utf-8",
-                  errors="surrogateescape") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass   # a rival's replace already took it; nothing ours
 
 
 class ReportingMixin:

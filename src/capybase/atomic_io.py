@@ -1,4 +1,5 @@
-"""RF-721 (REPORT-23 §4): the atomic JSON write, ONE spelling.
+"""RF-721 (REPORT-23 §4): the atomic artifact write — the JSON and
+text twins — ONE spelling.
 
 RR25-07's law (stated at calibration_profile.py's seat; runlock.py,
 journal.py, and memory/vector_index.py already carry correct
@@ -47,6 +48,34 @@ def atomic_write_json(path: "Path | str", payload,
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(payload, **dumps_kw) +
                      ("\n" if newline else ""))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, p)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass   # a rival's replace already took it; nothing ours
+
+
+def atomic_write_text(path: "Path | str", text: str) -> None:
+    """atomic_write_json's text twin — the artifact law at a
+    plain-text seat: pid-tagged tmp + os.replace, the content fsync
+    before the replace, and a finally-cleanup of the partial tmp. The
+    accept report is appended one section per step; a bare in-place
+    write torn by a crash or ENOSPC would destroy every EARLIER
+    step's section along with the new one."""
+    p = Path(path)
+    tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}")
+    try:
+        # utf-8/surrogateescape, the bytes the artifact writers beside it
+        # lay down: a text artifact (the accept report) embeds paths and
+        # side lines the front door decoded surrogateescape, and a strict
+        # encode dropped the whole section on the first lone surrogate.
+        with open(tmp, "w", encoding="utf-8",
+                  errors="surrogateescape") as fh:
+            fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, p)

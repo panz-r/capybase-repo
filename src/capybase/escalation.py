@@ -250,6 +250,11 @@ def _write_review_bundle_impl(
     # write_text left a TRUNCATED bundle on ENOSPC mid-flush, and
     # the human_route's callers print the path unconditionally (a
     # half-written artifact indistinguishable from a complete one).
+    # The law lives in atomic_io (its head note names the
+    # adjudication each spelling must satisfy); this bytes form stays
+    # inline because its FIXED .partial name is lawful only under the
+    # writer-unique-by-construction leg — an adjudication a copier of
+    # the pid-tagged spelling may not satisfy.
     import os as _os_atomic
     _tmp = out.with_name(out.name + ".partial")
     try:
