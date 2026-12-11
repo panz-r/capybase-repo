@@ -409,8 +409,7 @@ def test_rr38_43_audit_fingerprints_with_the_paths_language():
     chain = SimpleNamespace(
         path="t.cs", kind=fn.kind, name=fn.name,
         steps=[EvolutionStep(
-            commit_oid="c1", change="body_changed",
-            body_fingerprint=chain_fp)])
+            commit_oid="c1", body_fingerprint=chain_fp)])
     final = {"t.cs": ents}
     # WITH the path's language: the unchanged body yields ZERO gaps
     assert audit_evolution([chain], final, {"t.cs": "csharp"}) == []

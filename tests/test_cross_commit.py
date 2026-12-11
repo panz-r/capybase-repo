@@ -219,8 +219,6 @@ def test_evolution_chain_built_for_multi_commit_entity():
     assert len(chain.steps) == 2
     assert chain.steps[0].commit_oid == "A"
     assert chain.steps[1].commit_oid == "B"
-    # Expected final body = last step's (commit B's) fingerprint.
-    assert chain.expected_body_fingerprint == chain.steps[-1].body_fingerprint
 
 
 def test_evolution_chain_excludes_single_commit_entities():
@@ -282,8 +280,7 @@ def test_audit_render_human_readable():
 
     g = EvolutionGap(
         name="foo", kind="function", commit_count=3,
-        expected_from_commit="abcdef12", actual_body_fingerprint="x",
-        expected_body_fingerprint="y",
+        expected_from_commit="abcdef12",
     )
     r = g.render()
     assert "foo" in r and "3 commit" in r and "abcdef12"[:8] in r

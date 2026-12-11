@@ -440,15 +440,13 @@ def audit_cross_commit_dependencies(
 class EvolutionStep:
     """One step in an entity's evolution across the rebase window.
 
-    ``commit_oid`` is the commit that touched the entity; ``change`` is the
-    entity-level change (body_changed/renamed/signature_changed) relative to the
-    PRIOR step; ``body_fingerprint`` is the entity's body content AFTER this
+    ``commit_oid`` is the commit that touched the entity;
+    ``body_fingerprint`` is the entity's body content AFTER this
     commit (the post-image), so the chain's last step's fingerprint is what the
     final merged version SHOULD match.
     """
 
     commit_oid: str
-    change: "EntityChange | None"
     body_fingerprint: str
 
 
@@ -471,12 +469,6 @@ class EvolutionChain:
     steps: list[EvolutionStep] = field(default_factory=list)
     path: str = ""
 
-    @property
-    def expected_body_fingerprint(self) -> str:
-        """The body fingerprint the final merge SHOULD have — the LAST step's
-        post-image (the most recent evolution of the entity in the source branch)."""
-        return self.steps[-1].body_fingerprint if self.steps else ""
-
 
 @dataclass(frozen=True)
 class EvolutionGap:
@@ -493,8 +485,6 @@ class EvolutionGap:
     kind: str
     commit_count: int
     expected_from_commit: str
-    actual_body_fingerprint: str
-    expected_body_fingerprint: str
     path: str = ""
 
     def render(self) -> str:
@@ -575,7 +565,7 @@ def build_evolution_chains(
         if len(hits) < 2:
             continue  # single-commit entity — no evolution to lose
         steps = [
-            EvolutionStep(commit_oid=oid, change=None, body_fingerprint=bf)
+            EvolutionStep(commit_oid=oid, body_fingerprint=bf)
             for oid, bf in hits
         ]
         chains.append(EvolutionChain(
@@ -645,8 +635,6 @@ def audit_evolution(
             name=chain.name, kind=chain.kind,
             commit_count=len(chain.steps),
             expected_from_commit=last.commit_oid,
-            actual_body_fingerprint=actual,
-            expected_body_fingerprint=last.body_fingerprint,
             path=chain.path,
         ))
     return gaps
