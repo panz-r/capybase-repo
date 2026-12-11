@@ -9386,13 +9386,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                         step_index=self.step, path=path,
                     )
                     return [(wf_unit, wf_cand)]
-            self.journal.emit(
-                "terminal_arms_declined",
-                {"path": path, "arm": "boundary_glue",
-                 "reason": "no_compiling_variant",
-                 "substrate_units": len(substrate)},
-                step_index=self.step, path=path,
-            )
+            else:
+                # the DERIVATION found no variant; a produced variant that
+                # the gate refused already journaled its own decline above
+                self.journal.emit(
+                    "terminal_arms_declined",
+                    {"path": path, "arm": "boundary_glue",
+                     "reason": "no_compiling_variant",
+                     "substrate_units": len(substrate)},
+                    step_index=self.step, path=path,
+                )
         return None
 
     def _journal_inject_outcome(self, path: str, hard_failures,
