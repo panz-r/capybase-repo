@@ -512,7 +512,10 @@ class SiblingRepairPlan:
             independent=int(r.get("independent") or 0))
             for r in fam]
         return cls(stopped_item=str(stash.get("commit") or ""),
-                   position=int(stash.get("position") or -1),
+                   # `or -1` would coerce a legal 0 (the series stopped
+                   # on its first commit) to the unset sentinel; the
+                   # default handles absence without touching zero
+                   position=int(stash.get("position", -1)),
                    sites=sites, families=families)
 
 
