@@ -13803,6 +13803,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                         _sides_f1 = None
                         _pipe = None
                         _pipe_ctx = None
+                        # s27-85 (completion): this file's Phase-B verdicts
+                        # are reset WITH the rest of the ladder's per-file
+                        # state — the local survived across files, so a file
+                        # whose Phase A or B raised kept the PREVIOUS file's
+                        # verdicts and Phase D read them as this file's.
+                        _compiling = None
                         if _f1_eligible:
                             try:
                                 _sides_f1, _base_f1 = self._micro_stage_sides(path)
@@ -14345,12 +14351,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # the ChurnFallbackTakeover mechanism completes
                             # the takeover without another LLM round-trip
                             # (_whole_side_heuristic's exact policy).
-                            try:
+                            if _compiling is None:
+                                # eligibility/exception paths skip P1b — and
+                                # a file whose Phase B did not run is never
+                                # fed by another file's probes
+                                _both_clean = False
+                            else:
                                 _both_clean = bool(
                                     _compiling.get("current")
                                     and _compiling.get("replayed"))
-                            except NameError:  # eligibility/exception paths skip P1b
-                                _both_clean = False
                             _hf_side_from_pipe = None
                             if (_f2_side is None and _both_clean and _sides_f1
                                     and _pipe is not None

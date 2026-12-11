@@ -2536,6 +2536,130 @@ def test_f1_churn_fallback_lands_when_adjudication_unavailable(tmp_path):
     assert final in (cur, rep), f"expected a pristine side, got {final!r}"
 
 
+def test_f1_churn_fallback_never_eats_a_later_files_unprobed_sides(tmp_path):
+    """A file whose Phase B never ran is never fed by another file's
+    probes. File 1 exhausts with both pristine sides probing clean;
+    file 2's Phase A tier-1 side probe then raises BEFORE Phase B can
+    bind file 2's verdicts — the churn fallback must not complete file
+    2's takeover on file 1's verdicts re-keyed to file 2's path (the
+    scope stamp would say file 2, the verdicts would say file 1)."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "t@t")
+    git(repo, "config", "user.name", "t")
+
+    # file 1: symmetric churn, both pristine sides VALID python —
+    # tier-1 declines, Phase B probes both and binds the verdicts.
+    base = "def greet():\n    return 'hello'\n"
+    cur = "def greet():\n    return 'hi'\n"
+    rep = "def greet():\n    return 'howdy'\n"
+    # file 2: one-sided churn (tier-1 picks current, whose probe then
+    # raises) and BOTH pristine sides INVALID python, so every lawful
+    # probe door (the drift rescue's side probes, compile-clean, the
+    # churn fallback's own probe premise) declines for this file.
+    b2 = "def calc():\n    return 1\n"
+    r2 = "def calc():\n    return [2,\n"
+    c2 = ("def calc():\n    ok = 0\n    ok = 1\n    ok = 2\n    ok = 3\n"
+          "    return 1\n    x = (3,\n")
+    shapes = {"a_one.py": (base, cur, rep), "z_two.py": (b2, c2, r2)}
+    for name, (b, c, r) in shapes.items():
+        (repo / name).write_text(b)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    git(repo, "branch", "feat")
+    git(repo, "checkout", "-q", "feat")
+    for name, (b, c, r) in shapes.items():
+        (repo / name).write_text(r)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "rep")
+    git(repo, "checkout", "-q", "main")
+    for name, (b, c, r) in shapes.items():
+        (repo / name).write_text(c)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "up")
+    git(repo, "checkout", "-q", "feat")
+    git(repo, "rebase", "main", check=False)
+
+    # A different broken-but-unit-valid candidate per resolve call, so
+    # each whole-file repair round carries a NEW failure signature (the
+    # same-signature stop window must not end the loop before the
+    # retry budget is exhausted); tier-2's raw_complete is unparseable
+    # so the ballot declines (the deadline-death shape).
+    _a_one_rounds = [
+        "    return 'hi'(\n    return 'howdy'\n",
+        "    return = 'hi'\n    return 'howdy'\n",
+        "    return 'hi'\n    return 'howdy'\n    break\n",
+    ]
+    _z_two_rounds = [
+        "    x = (3,\n    return [2,\n",
+        "    return {1\n    x = (3)\n    return [2]\n",
+        "    'x' = 1\n    x = (3)\n    return [2]\n",
+    ]
+
+    class RotatingEngine(FakeConsensusEngine):
+        def __init__(self):
+            super().__init__([_cand(_a_one_rounds[0], cid="first")])
+            self._rounds: dict = {}
+
+        def raw_complete(self, prompt, *, json_mode=False, temperature=None,
+                         max_tokens=None):
+            return type("R", (), {"text": "not json"})()
+
+        def propose_with_consensus(self, unit, context, *, failures=None,
+                                   prev_candidate=None, n_samples=None,
+                                   attempt=0):
+            rounds = _a_one_rounds if unit.path == "a_one.py" else _z_two_rounds
+            n = self._rounds.get(unit.path, 0)
+            self._rounds[unit.path] = n + 1
+            cands = [_cand(rounds[min(n, len(rounds) - 1)], cid=f"c{n}")]
+            self._candidates = list(cands)
+            return list(cands), self._report
+
+    _cfg = _self_consistency_config(repo)
+    orch = Orchestrator(
+        _cfg, repo=str(repo), resolution_engine=RotatingEngine(),
+        out=lambda *_a, **_k: None,
+    )
+    real_verify = orch.verification.verify_file
+
+    def raising_verify(path, language, *a, **kw):
+        if path == "z_two.py" and kw.get("whole_is_pristine_side"):
+            raise OSError("pristine-side probe infrastructure died")
+        return real_verify(path, language, *a, **kw)
+
+    orch.verification.verify_file = raising_verify
+    orch.run()
+
+    ladder_files: list = []
+    landed: list = []
+    for line in orch.paths.journal.read_text(
+            encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        et = rec.get("event_type")
+        if et == "f1_tier1_trigger_check" and rec.get(
+                "payload", {}).get("eligible"):
+            ladder_files.append(rec.get("path"))
+        if et == "f1_churn_fallback_takeover":
+            landed.append(rec.get("path"))
+    # fixture sanity: BOTH files' ladders ran to eligible (file 1's
+    # Phase B bound its own verdicts; file 2's Phase A raised first)
+    assert ladder_files == ["a_one.py", "z_two.py"], ladder_files
+    # file 1 landed through its own probe-clean verdicts (its drift
+    # rescue, not the churn fallback)
+    assert "a_one.py" not in landed, landed
+    # THE PIN: file 2's Phase B never ran — its churn fallback must not
+    # have been fed file 1's verdicts re-keyed to file 2
+    assert "z_two.py" not in landed, landed
+
+
+
 def test_converging_failure_trend_grants_one_extra_retry(conflicted_repo):
     """P8: a unit whose hard-failure count strictly decreases across
     attempts (the model is converging) earns ONE extra retry at the
