@@ -22,8 +22,9 @@ the consumer's side of the contract):
   needs no FUTURE preparation (nothing remains that could
   conflict — no reserve, no prefetch, whatever the forecast
   label); the FRONT-LOAD is PRESENT-TENSE (it concerns the
-  current repair's sibling material) and applies independently
-  of remaining; a missing forecast reads UNKNOWN (the honest
+  current repair's sibling material) and is set independently
+  of remaining — though no seat acts on it yet: it is journaled
+  only; a missing forecast reads UNKNOWN (the honest
   default, never a guess).
 - THE FRONT-LOAD READS THE TIER: the sibling tier's
   exact-shape/generalized rungs mark DENSE repair material (the
@@ -31,7 +32,9 @@ the consumer's side of the contract):
   is justified exactly there; the abstain/reuse rungs do not.
 - PURE: no budget is spent, no repository touched, no state
   mutated — the advisory is derived, journaled, and consumed at
-  the seats that actually act.
+  the seats that actually act: the reserve and the prefetch flag
+  have their consuming seats; the FRONT-LOAD does not yet (it is
+  journaled only — its acting seat has not landed).
 """
 
 from __future__ import annotations
