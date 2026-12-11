@@ -32,6 +32,7 @@ from capybase.patch_map.eligibility import (
     EligibilityKind,
     EligibilityReason,
     classify_eligibility,
+    group_unsupported,
     is_supported,
 )
 from capybase.patch_map.types import (
@@ -139,31 +140,22 @@ def plan_transport(
         # and the verdict would read TRANSPORTABLE with nothing done —
         # the effect-completeness hole. One unsupported group -> the
         # whole commit takes the normal replay path (the draft's rule).
-        group_blocking: Eligibility | None = None
-        if group.binary:
-            group_blocking = Eligibility(EligibilityKind.UNSUPPORTED,
-                                         EligibilityReason.BINARY)
-        elif group.created or group.deleted:
-            group_blocking = Eligibility(EligibilityKind.UNSUPPORTED,
-                                         EligibilityReason.CREATE_DELETE)
-        elif not group.changes:
-            group_blocking = Eligibility(EligibilityKind.UNSUPPORTED,
-                                         EligibilityReason.MODE_CHANGE)
+        group_blocking = group_unsupported(group)
         if group_blocking is not None and blocking is None:
             blocking = group_blocking
         planned: list[PlannedChange] = []
         applies = satisfied = 0
-        group_blocking: Eligibility | None = None
+        change_blocking: Eligibility | None = None
         for hc, mc in zip(group.changes, mapped):
             sup = is_supported(mc, group)
             if sup.kind is EligibilityKind.UNSUPPORTED:
-                if group_blocking is None:
-                    group_blocking = sup
+                if change_blocking is None:
+                    change_blocking = sup
             else:
                 elig = classify_eligibility(mc, hc, target_lines)
                 if elig.kind is EligibilityKind.BLOCKED and \
-                        group_blocking is None:
-                    group_blocking = elig
+                        change_blocking is None:
+                    change_blocking = elig
                 if elig.kind is EligibilityKind.APPLY:
                     applies += 1
                 elif elig.kind is EligibilityKind.SATISFIED:
@@ -190,8 +182,8 @@ def plan_transport(
         files.append(FilePlan(
             path=group.new_path or src_path,
             changes=tuple(planned), applies=applies, satisfied=satisfied))
-        if group_blocking is not None and blocking is None:
-            blocking = group_blocking
+        if change_blocking is not None and blocking is None:
+            blocking = change_blocking
     # RR15-08: collision checking is a PLANNING invariant, not a
     # materialization surprise — the collision test lived only inside
     # materialize(), so overlapping APPLY spans (or duplicated

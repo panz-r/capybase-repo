@@ -68,9 +68,12 @@ UNIQUELY_LOCATABLE = frozenset({MappingKind.EXACT,
                                 MappingKind.TWO_SIDED_ANCHOR})
 
 
-def is_supported(mc: MappedChange, group: ChangeGroup) -> Eligibility:
-    """The SUPPORT gate (scope): UNSUPPORTED with a reason code for
-    everything v1's transport does not attempt."""
+def group_unsupported(group: ChangeGroup) -> "Eligibility | None":
+    """The GROUP-level UNSUPPORTED classes, one spelling for both
+    readers: binary, created/deleted, no changes — the same classes,
+    reasons and order the support gate and the transport planner's
+    pre-loop block must carry. None when the group carries the line
+    changes the per-change gates judge."""
     if group.binary:
         return Eligibility(EligibilityKind.UNSUPPORTED,
                            EligibilityReason.BINARY)
@@ -80,6 +83,15 @@ def is_supported(mc: MappedChange, group: ChangeGroup) -> Eligibility:
     if not group.changes:
         return Eligibility(EligibilityKind.UNSUPPORTED,
                            EligibilityReason.MODE_CHANGE)
+    return None
+
+
+def is_supported(mc: MappedChange, group: ChangeGroup) -> Eligibility:
+    """The SUPPORT gate (scope): UNSUPPORTED with a reason code for
+    everything v1's transport does not attempt."""
+    group_block = group_unsupported(group)
+    if group_block is not None:
+        return group_block
     if mc.mapping_kind not in UNIQUELY_LOCATABLE:
         # the funnel's reason distribution distinguishes one-sided
         # (a neighbor survived) from not-uniquely-locatable (AMBIGUOUS/
