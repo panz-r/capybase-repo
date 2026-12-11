@@ -171,12 +171,14 @@ class CounterexampleFabric:
 
         RR16-35: re-recording the SAME (finalized) instance is the
         idempotency the class promises, not a spoof — record()
-        finalizes in place, so the second call arrives stamped. An
-        id the store knows returns the stored record; the untraced
-        refusal runs BEFORE finalize so a rejected record leaves the
-        caller's instance unstamped and a corrected retry legal."""
-        if counterexample.counterexample_id in self._by_id:
-            return self._by_id[counterexample.counterexample_id]
+        finalizes in place, so the second call arrives stamped,
+        re-derives its id from the content, and is answered by the
+        dedup below (same content, same id, stored record returned).
+        A presented id the content does not reproduce refuses (the
+        anti-collision law) — no id short-circuits that
+        re-derivation. The untraced refusal runs BEFORE finalize so
+        a rejected record leaves the caller's instance unstamped and
+        a corrected retry legal."""
         if counterexample.counterexample_id or counterexample.statement:
             # RR26-13: a PRE-FINALIZED or REHYDRATED instance (an
             # id stamped by finalize, a row restored from storage)
