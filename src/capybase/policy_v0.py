@@ -32,12 +32,13 @@ first matching evidence wins; every rule names its reason):
 
 THE SCOPE (honest): the first three rules' evidence (the
 counterexample, the causal regression, the evolution
-relation) does not exist at the cascade seam today — the
-features default absent there and the rules fire when the
-evidence arrives (M10-6's re-route-after-progress computes
-exactly these). The choice names for the repair classes name
-the CLASS; mapping a v0 choice to a concrete invocation in
-the repair universe is M10-6's wiring.
+relation) exists only where a mechanism discovered it —
+the callers read the unit's discovery metadata and pass
+what was found, the cascade seam included, so the rules
+fire when the evidence arrives (M10-6's re-route-after-
+progress computes exactly these). The choice names for the
+repair classes name the CLASS; mapping a v0 choice to a
+concrete invocation in the repair universe is M10-6's wiring.
 """
 
 from __future__ import annotations
@@ -85,8 +86,9 @@ def routing_features(unit, *, causal_regressions=(),
                      evolution_relations=()) -> dict:
     """The state's routing-relevant features (v0's inputs).
     The repair-universe evidence defaults absent — the
-    callers that have it pass it (today: none at the cascade
-    seam; M10-6's re-route points do)."""
+    callers that have it pass it (the cascade seam reads the
+    unit's discovery metadata and passes what was found;
+    M10-6's re-route points do the same)."""
     path = (getattr(unit, "path", "") or "").lower()
     # THE HUNK-LEVEL SIDES (the M10-5 debug loop's find): a
     # marker unit's base.text is the WHOLE FILE — the
