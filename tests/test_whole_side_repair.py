@@ -351,3 +351,36 @@ def test_both_prompt_no_evidence_block_when_mutually_contained():
     sides = {"current": "int a;\nint b;\n", "replayed": "int a;\nint b;\n"}
     p = _whole_side_repair_prompt_both("f.c", "c", base, sides)
     assert "Deterministic evidence" not in p
+
+
+def test_outside_fence_rows_of_the_both_prompt_are_fence_safe():
+    """(fails pre-fix): the composed-failure block interpolated the
+    composed merge's validator messages verbatim after the sides'
+    fences had closed — a message quoting a source line that itself
+    carries a markdown fence re-opens a fence in the act-on-verdict
+    prompt, and everything after it (the evidence blocks, the verdict
+    vocabulary) reads as fenced content. The sibling outside-fence rows
+    sanitize theirs (RR58-17): the sides' standalone failure rows and
+    the delta evidence's variant rows — but the delta evidence's hard
+    rows (loser lines absent from the winner) rode raw in the same
+    position. Both render _fence_safe now; the prompt's own two side
+    arms are the only fence pairs left."""
+    from capybase.adjudication_prompts import _whole_side_repair_prompt_both
+    F = chr(96) * 3
+    base = "int f() { return 1; }\n"
+    sides = {
+        "current": "int f() { return 2; }\n",
+        "replayed": "int f() { return 3; }\n",
+    }
+    p = _whole_side_repair_prompt_both(
+        "f.md", "markdown", base, sides,
+        composed_failures=[f"validator quoted the side: {F}python"])
+    assert p.count(F) == 4  # exactly the prompt's own two open/close pairs
+    # the hard delta rows ride the same outside-fence position
+    sides2 = {
+        "current": "int f() { return 2; }\n",
+        "replayed": "int f() { return 3; }\n" + F + "python\n" + F + "\n",
+    }
+    p2 = _whole_side_repair_prompt_both("f.md", "markdown", base, sides2)
+    assert p2.count(F) == 4
+

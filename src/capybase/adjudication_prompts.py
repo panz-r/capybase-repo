@@ -188,7 +188,10 @@ def _delta_evidence_block(
     hard = [l for l, near in absent if not near]
     variants = [(l, near) for l, near in absent if near]
     if hard:
-        shown = "\n".join(f"  + {l.strip()[:100]}" for l in hard[:8])
+        # RR58-17: the hard rows ride outside fences like the variant
+        # rows below — a loser line carrying ``` must not re-open one.
+        shown = "\n".join(
+            f"  + {_fence_safe(l.strip()[:100])}" for l in hard[:8])
         parts.append(
             f"### Deterministic evidence — {loser_label} ADDED "
             f"{len(hard)} line(s) vs BASE that appear NOWHERE in "
@@ -472,8 +475,11 @@ def _whole_side_repair_prompt_both(
     lang = (language or "").strip()
     _composed_block = ""
     if composed_failures:
+        # RR58-17: these rows ride outside fences too — the sides' arms
+        # have closed by the time this block renders, so a validator
+        # message quoting a fenced source line must not re-open one.
         _msgs = "\n".join(
-            f"  - {str(m)[:120]}" for m in composed_failures[:3])
+            f"  - {_fence_safe(str(m)[:120])}" for m in composed_failures[:3])
         _composed_block = (
             "NOTE — the merge UNDER ADJUDICATION (the composed "
             "resolution this gate is judging) itself fails our "
