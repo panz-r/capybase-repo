@@ -31750,10 +31750,12 @@ attach_brief_advisory(prompt, _brief, _window)
                                build_output=None):
         """FU-PH15-1b (extracted): the gate failure's ATTRIBUTED error
         lines — direct stem matches first, then localization through a
-        generated amalgamation. Returns ``(lines, paths, localized)``
-        with ``localized`` mapping the generated file's stem to the
-        merged path (journal-only; never a repair-seed coordinate —
-        amalgamation line numbers do not map 1:1 to the source).
+        generated amalgamation. Returns ``(lines, paths, localized,
+        declines)`` with ``localized`` mapping the generated file's stem
+        to the merged path (journal-only; never a repair-seed coordinate
+        — amalgamation line numbers do not map 1:1 to the source) and
+        ``declines`` the amalgamation localization's decline census (why
+        each unattributable line was left unattributed).
         """
         from capybase.verification import (
             _attribute_to_merged_header,
