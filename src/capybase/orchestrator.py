@@ -15838,6 +15838,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         _gate_stash_entry = gate_stash(self)
 
         def _rollback_unshipped() -> None:
+            _restage_failed: list[tuple[str, str]] = []
             for _p, _text in _entry_snapshots.items():
                 try:
                     _fp = Path(self.git.repo) / _p
@@ -15847,19 +15848,38 @@ attach_brief_advisory(prompt, _brief, _budget)
                     else:
                         # RR59-04's double defect, write half: the
                         # decline must hand the honest escalation the
-                        # PRE-SEAM tree, byte-identical — bytes of
-                        # the snapshot's own domain (the read above
+                        # PRE-SEAM tree, byte-identical — bytes of the
+                        # snapshot's own domain (the read above
                         # mints nothing to launder).
                         _fp.write_bytes(
                             _text.encode("utf-8", "surrogateescape"))
                 except OSError:
                     pass
+                if _text is None:
+                    continue  # absent at entry — nothing to re-stage
+                try:
+                    # The index half of the same law: a re-gate whose
+                    # staging succeeded for earlier paths before one was
+                    # refused left them staged with their repaired text
+                    # while the worktree now holds the pre-seam bytes —
+                    # the continue commits the INDEX, so the decline
+                    # would ship half its repair behind a restored
+                    # worktree. Re-stage the restored bytes, the causal
+                    # repair's own restore contract (index to the
+                    # snapshot tree, worktree to the snapshot bytes).
+                    self.git.stage_paths([_p])
+                except Exception as exc:  # noqa: BLE001 — named in the event
+                    # the index keeps what the stage left in it: the
+                    # rollback's own event says so, never silent
+                    _restage_failed.append((_p, exc_text(exc, 160)))
             self._micro_patched_paths = []
             gate_restore(self, _gate_stash_entry)
             self.journal.emit(
                 "micro_cegis_stage_rollback",
-                {"paths": list(_entry_snapshots)},
+                {"paths": list(_entry_snapshots),
+                 "restage_failed": _restage_failed},
                 step_index=self.step)
+
 
         # _dirty per stage: the stage wrote (or raised mid-mutation) and
         # its edits are un-shipped — the rollback restores and resets it.
