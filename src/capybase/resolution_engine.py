@@ -696,7 +696,7 @@ def _mask_sides_deferred(unit, cur: str, base: str, rep: str) -> tuple[str, str,
 def _side_intent_block(unit: ConflictUnit) -> str:
     """A short 'what each side DID' annotation + obligations contract for the prompt.
 
-    Two parts, both pure and folded into the budget-protected ``sides_text``:
+    Three parts, all pure and folded into the budget-protected ``sides_text``:
 
     1. The conflict-shape label ( "silent loss of intent"): without it, a
        side that's empty because it DELETED base content reads as merely
@@ -706,18 +706,15 @@ def _side_intent_block(unit: ConflictUnit) -> str:
        kept it').
     2. The side-obligation contract (#3): a compact "must preserve" block per
        side (the load-bearing added/changed content) so the model knows exactly
-       what each side's edit IS. Grounds the model in the diff-derived
-       obligations rather than just the raw side text.
+       what each side's edit IS. Derived through the shared
+       :func:`obligations.extract_obligations` — the diff3 refinement or the
+       raw base, the same derivation verification and the acceptance report
+       use; never a base localized for the prompt's sides.
+    3. The shared-introductions fact block: the tokens both sides' additions
+       introduce, stated as a fact (``_shared_introductions_block``); empty in
+       the common case where they introduce nothing in common.
 
-    **Base localization for obligations:** when no diff3 refinement is
-    available and the base is oversized, ``extract_obligations`` would diff
-    the whole-file base against the narrow hunk sides, producing garbage
-    obligations ("removed: everything except these 3 lines"). This function
-    computes obligations using the same localized base that ``_prompt_sides``
-    uses — the anchor-based localized base — so the obligation diff is
-    meaningful and bounded.
-
-    Returns "" when neither is available (un-enriched unit, no obligations), so
+    Returns "" when none is available (un-enriched unit, no obligations), so
     the prompt is unchanged. Pure; reads only metadata + the side texts.
     """
     parts: list[str] = []
