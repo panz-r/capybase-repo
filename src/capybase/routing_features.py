@@ -15,6 +15,6 @@ arrived.
 
 from __future__ import annotations
 
-#: the phase vocabulary (closed)
-PRE_CANDIDATE = "pre_candidate"
+#: the phase vocabulary (closed): only POST_CANDIDATE is ever a phase —
+#: the pre-candidate features never arrived
 POST_CANDIDATE = "post_candidate"

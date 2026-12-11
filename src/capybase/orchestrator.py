@@ -6290,7 +6290,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             probe_file, probe_argv, probe_input_class = probe
             from capybase.differ import differential_run
             from capybase.semantic_probes import (
-                KIND_DISCOVERED_TEST, ProbeSpec)
+                KIND_DISCOVERED_TEST, KIND_LIVE_SURFACE, ProbeSpec)
             from capybase.semantic_assurance import \
                 BehaviorVersion
             from capybase.semantic_shadow import shadow_verdict
@@ -6302,7 +6302,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 command=tuple(probe_argv),
                 cwd_rel="", focus=probe_file,
                 input_value=None, input_class=probe_input_class,
-                origin_kind="live_surface",
+                origin_kind=KIND_LIVE_SURFACE,
                 provenance="", region="", detail="")
             versions = {
                 BehaviorVersion.SOURCE: s_tree.stdout.strip(),

@@ -5492,7 +5492,7 @@ class ResolutionEngine:
             _seed_ok = _near_miss_stash(unit) is not None and not (
                 prev_candidate and getattr(prev_candidate, "resolved_text", ""))
             if pending_recovery:
-                pv = "cegis_recovery.v1"
+                pv = PROMPT_RECOVERY
                 if recovery_reduced_context:
                     pv = "cegis_recovery_rc.v1"
                 prompt = build_recovery_prompt(
