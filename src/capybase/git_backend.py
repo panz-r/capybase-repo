@@ -1091,7 +1091,10 @@ class GitBackend:
                 if wt is None:
                     Path(self.repo, path).unlink(missing_ok=True)
                     continue
-                Path(self.repo, path).write_bytes(wt)
+                # the restore rides the artifact-write law too
+                # (write_worktree_file): a truncated restore is the same
+                # harm a truncated landing is
+                self.write_worktree_file(path, wt)
             # --force-remove first: a stage-0 entry left in the index
             # coexists with the restored stages and makes every later
             # `git add` a silent no-op against the unmerged entries

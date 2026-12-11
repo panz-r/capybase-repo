@@ -6751,9 +6751,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # RR60-04's family completion: the landing writes carry
             # carriers (the transport's texts are carrier-faithful
             # now) — a strict write raised (the R66-IC1 posture) or,
-            # pre-fix, shipped the mint.
-            _p.write_bytes(
-                _body.encode("utf-8", "surrogateescape"))
+            # pre-fix, shipped the mint. The write is atomic
+            # (write_worktree_file), as the transport landing's is.
+            self.git.write_worktree_file(
+                path, _body.encode("utf-8", "surrogateescape"))
         _gate, _gnote = "unavailable", "empty construction"
         if new_texts:
             _gate, _gnote = self._transport_landing_gate(
@@ -7167,8 +7168,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                              what=f"rescue restore {path}")
 
         for path, text in results.items():
-            Path(self.git.repo, path).write_bytes(
-                text.encode("utf-8", "surrogateescape"))
+            # the resolved-file write is atomic (write_worktree_file's
+            # tmp+replace): a crash or ENOSPC mid-write must not leave a
+            # truncated resolved file in the stopped rebase's worktree
+            self.git.write_worktree_file(
+                path, text.encode("utf-8", "surrogateescape"))
         # S30-183: THE LANDING GATE — judge the landed tree BEFORE the
         # add/continue commits it. Introduced regressions (vs the HEAD
         # baseline, by diagnostic family) revert the landing to the
@@ -7376,8 +7380,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             for path, text in results.items():
                 self.git._run_ok(["checkout", "HEAD", "--", path],
                                  what=f"partial restore {path}")
-                Path(self.git.repo, path).write_bytes(
-                    text.encode("utf-8", "surrogateescape"))
+                self.git.write_worktree_file(
+                    path, text.encode("utf-8", "surrogateescape"))
                 self.git._run_ok(["add", path], what=f"partial stage {path}")
             # P19: the resolved residuals carry their mechanism's
             # provenance — the per-commit obligation breakdown the

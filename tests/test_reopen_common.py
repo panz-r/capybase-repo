@@ -27,17 +27,22 @@ def test_the_landing_protocol_is_written_once():
         assert "_record_resolution_attempt(" not in src, mod.__name__
         assert "_micro_patched_paths =" not in src, mod.__name__
     common = inspect.getsource(reopen_common.land)
-    for step in ("write_bytes(", "_record_resolution_attempt(",
+    for step in ("write_worktree_file(", "_record_resolution_attempt(",
                  "_micro_patched_paths =", "_micro_re_gate("):
         assert step in common, step
 
 
 class _Orch:
-    """The minimum the landing touches: a repo directory, a record of every
-    attempt, a patched list, and a scripted gate."""
+    """The minimum the landing touches: a repo directory, the git backend
+    the landing writes through (the real one, git calls off — the file the
+    fixtures land on exists, so the write never asks the index), a record
+    of every attempt, a patched list, and a scripted gate."""
 
     def __init__(self, tmp: Path, gate) -> None:
+        from capybase.git_backend import GitBackend
+
         self.repo = tmp
+        self.git = GitBackend(tmp, check_git=False)
         self.records: list = []
         self._micro_patched_paths: list = []
         self._gate = gate

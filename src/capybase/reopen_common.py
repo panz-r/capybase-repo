@@ -216,7 +216,11 @@ def land(orch, result, target: Path, path: str, buffer: str, val,
         orch._micro_patched_paths = prev_patched
 
     try:
-        target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
+        # the resolved-file write is atomic (write_worktree_file's
+        # tmp+replace): a crash or ENOSPC mid-write must not leave a
+        # truncated resolved file in the stopped rebase's worktree
+        orch.git.write_worktree_file(
+            path, write_buf.encode("utf-8", "surrogateescape"))
         if before is not None:
             before()
         for ou, new in landings:
