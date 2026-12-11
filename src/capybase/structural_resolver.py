@@ -4122,6 +4122,12 @@ def _try_dict_union(base: str, current: str, replayed: str) -> str | None:
     if "\n" in base_inner:
         return None
     base_entries = _split_dict_entries(base_inner)
+    if base_entries is None:
+        # the interior is not a `key: value` dict (a colon-less or
+        # non-string comma segment) — a decline, never "nothing to
+        # preserve": the sides' entries would splice over the base's
+        # braces with the removed/reordered guards blind.
+        return None
     cur = _find_single_dict(current)
     rep = _find_single_dict(replayed)
     if cur is None or rep is None:
@@ -4132,6 +4138,8 @@ def _try_dict_union(base: str, current: str, replayed: str) -> str | None:
         return None
     cur_entries = _split_dict_entries(cur[0])
     rep_entries = _split_dict_entries(rep[0])
+    if cur_entries is None or rep_entries is None:
+        return None
     # Each side must preserve base entries (same keys, same values, same order)
     # and differ only by appending new entries.
     cur_added = _appended_tail(base_entries, cur_entries)
@@ -4970,7 +4978,7 @@ def _find_single_dict(text: str):
     return (inner, m.start(), m.end())
 
 
-def _split_dict_entries(inner: str) -> list[str]:
+def _split_dict_entries(inner: str) -> list[str] | None:
     """Split a dict interior into entries (``key: value``), preserving text.
 
     STRING-AWARE and escape-aware (delegates to :func:`_split_list_items`, the
@@ -4982,7 +4990,10 @@ def _split_dict_entries(inner: str) -> list[str]:
     legitimate both-sides-add-keys merge whenever a value contained a comma.
 
     Remains conservative: a comma in a NON-string context whose segment lacks a
-    ``:`` (e.g. a function-call value ``f(a, b)``) still declines via the guard.
+    ``:`` (e.g. a function-call value ``f(a, b)``) is a decline — ``None``, NOT
+    the empty-dict ``[]`` the blank interior answers. The two answers must stay
+    distinct: a decline read as "no base entries" makes every side entry an
+    addition and the rebuild splices the sides' entries over the base's braces.
     """
     if not inner.strip():
         return []
@@ -4990,9 +5001,10 @@ def _split_dict_entries(inner: str) -> list[str]:
     # string literal is no longer a separator; a top-level comma still is.
     parts = _split_list_items(inner)
     # Conservative: keep only when every segment looks like `key: val`. A
-    # top-level comma whose segment lacks ':' (e.g. ``f(a, b)``) → decline.
+    # top-level comma whose segment lacks ':' (e.g. ``f(a, b)``) → decline
+    # (None — see the docstring: distinct from the empty-dict []).
     if not all(":" in p for p in parts):
-        return []
+        return None
     return parts
 
 

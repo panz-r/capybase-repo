@@ -674,6 +674,38 @@ def test_r38_dict_union_merges_with_comma_in_value():
     assert "hello, world" in r.text  # the comma-bearing value preserved verbatim
 
 
+def test_split_dict_entries_decline_is_none_not_empty():
+    """``_split_dict_entries`` answered ``[]`` BOTH for a blank interior
+    (an empty dict) and for a segment with no ``:`` — its decline. The
+    union read the decline as "nothing to preserve": with an empty base
+    entry set every side entry is an "addition", the removed/reordered
+    guards see nothing, and the rebuild splices the sides' entries over
+    the base's braces — a colon-less base interior (``{beta}``) is
+    silently dropped. The decline is ``None`` now; the blank interior
+    stays ``[]`` (the empty-dict union depends on it)."""
+    from capybase.structural_resolver import (
+        _split_dict_entries,
+        _try_dict_union,
+    )
+
+    # the blank interior keeps the empty-dict answer
+    assert _split_dict_entries("   ") == []
+    # the colon-less segment is a DECLINE, not an empty dict
+    assert _split_dict_entries("beta") is None
+
+    # a base whose interior is colon-less must not merge to the two
+    # sides' entries alone — the base's own entry would vanish with no
+    # decline and no journal
+    base = "MODES = {beta}"
+    current = "MODES = {canary: False}"
+    replayed = "MODES = {staging: True}"
+    assert _try_dict_union(base, current, replayed) is None
+    # control: the genuine empty-dict union still merges both sides
+    merged = _try_dict_union(
+        "MODES = {}", "MODES = {canary: False}", "MODES = {staging: True}")
+    assert merged == "MODES = {canary: False, staging: True}"
+
+
 def test_insertion_union_merges_distinct_inserted_lines():
     """Both sides insert distinct lines after base anchors → interleaved.
     (token_disjoint may also handle this; what matters is a correct resolve.)"""
