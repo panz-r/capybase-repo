@@ -43,6 +43,13 @@ from capybase.lookahead import plumbing_env
 SERIES_CONTEXT = "series_context"
 LEGACY_FLATTENED = "legacy_flattened"
 
+#: git's unmerged XY codes (status --porcelain's conflict class) —
+#: ONE tuple for both readers (the case path's conflicted filter and
+#: the sibling resolver's conflicted check): a future class lands in
+#: both or neither, or the two disagree about whether a stop is
+#: conflicted.
+UNMERGED_XY_CODES = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
+
 
 @dataclass
 class AnchorCheck:
@@ -424,7 +431,7 @@ def _resolve_sibling_conflicts(target_repo, merge_sha: str,
             # CONTINUATION of this record, never its own
             i += 1
             continue
-        if xy not in ("DD", "AU", "UD", "UA", "DU", "AA", "UU"):
+        if xy not in UNMERGED_XY_CODES:
             continue
         p = tok[3:].decode("utf-8", "surrogateescape")
         if not p or p == conflict_path:
@@ -650,9 +657,8 @@ def materialize_series_context(source_repo, merge_sha: str,
                                    env=plumbing_env())
                 conflicted = (
                     st.returncode == 0 and any(
-                        tok[0:2].decode("ascii", "replace") in (
-                            "DD", "AU", "UD", "UA", "DU", "AA",
-                            "UU")
+                        tok[0:2].decode("ascii", "replace")
+                        in UNMERGED_XY_CODES
                         and tok[3:].decode("utf-8", "surrogateescape")
                         == conflict_path
                         for tok in st.stdout.split(b"\0") if tok))
