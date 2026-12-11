@@ -758,6 +758,10 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
     fingerprint of each and confirm they match (a comment-only change preserves
     the executable tokens; a real code change would not — and the comment pass
     forbids that by construction via ApplyError).
+
+    A buffer that cannot be read is named and left out; a session left with
+    nothing to compare by such drops is not checked — the canary answers
+    False, never a pass.
     """
     # RR19-67: absent flights dir = nothing to verify, no violation —
     # the sibling counter (_count_verbatim_preserved) already globs to
@@ -813,19 +817,35 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
             _lang = (_detect_lang(_fc_text)
                      if _fc is not None else "python")
 
+            drops: list[str] = []  # buffers this canary drops, by name
+
             def _token_streams(d: Path):
                 streams = []
                 for f in d.glob("*.txt"):
                     try:
-                        text = f.read_text("utf-8")
+                        # the writer's decoder (surrogateescape), as at
+                        # the two seats above: a strict decode raised on
+                        # the non-UTF-8 content the writer preserved — a
+                        # ValueError this catch swallowed, and the buffer
+                        # left its multiset unnamed and uncompared
+                        text = f.read_text(
+                            "utf-8", errors="surrogateescape")
                         streams.append(
                             tuple(_executable_tokens(text, _lang)))
                     except Exception:  # noqa: BLE001 — advisory
+                        drops.append(f"{d.name}:{f.name}")
                         continue
                 return sorted(streams)
             before = _token_streams(before_dir)
             after = _token_streams(after_dir)
             if not before or not after:
+                if drops:
+                    # a side whose every buffer dropped unread has left
+                    # the canary nothing to compare: that is not checked,
+                    # and a check that could not run is never recorded as
+                    # a pass (this boolean rides all_invariants_hold into
+                    # the replay tool's exit code)
+                    return False
                 continue
             if before != after:
                 return False

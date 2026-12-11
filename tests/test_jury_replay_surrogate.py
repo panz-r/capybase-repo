@@ -83,3 +83,59 @@ def test_a_surrogate_bearing_artifact_never_crashes_the_corpus_replay(
 
     report = replay_corpus(root)
     assert report.sessions_replayed == 1
+
+
+def test_canary_compares_a_surrogate_bearing_candidate_buffer(tmp_path):
+    """(fails pre-fix): the candidate-buffer read of the verbatim
+    canary decoded strictly and its advisory catch silently dropped
+    the buffer, so an executable change smuggled inside a
+    surrogate-bearing buffer (return 2 -> return 3) was invisible:
+    both multisets compared on the clean buffer alone and the canary
+    passed. The buffer must be compared — the writer's decoder."""
+    import pytest
+
+    from capybase.jury_replay import _check_verbatim_byte_identical
+
+    ca = tmp_path / "case" / "s1" / "comment_artifacts"
+    before = ca / "candidate_before"
+    after = ca / "candidate_after"
+    before.mkdir(parents=True)
+    after.mkdir()
+    (before / "b_clean.txt").write_bytes(b"def f():\n    return 1\n")
+    (after / "a_clean.txt").write_bytes(b"def f():\n    return 1\n")
+    # the surrogate-bearing buffers really are undecodable strictly —
+    # the read the pre-fix seat ran, so both fell out of their multiset
+    dirty_before = b"def g():\n    return 2  # note \n" + b"\xff"
+    dirty_after = b"def g():\n    return 3  # note \n" + b"\xff"
+    (before / "b_dirty.txt").write_bytes(dirty_before)
+    (after / "a_dirty.txt").write_bytes(dirty_after)
+    with pytest.raises(UnicodeDecodeError):
+        (before / "b_dirty.txt").read_text("utf-8")
+    with pytest.raises(UnicodeDecodeError):
+        (after / "a_dirty.txt").read_text("utf-8")
+    # compared, the canary sees the executable change: False
+    assert _check_verbatim_byte_identical(tmp_path) is False
+
+
+def test_canary_unread_session_is_not_checked_never_identical(tmp_path):
+    """(fails pre-fix): a session whose candidate artifacts ALL fail
+    to read left both token multisets empty, the empties leg skipped
+    the session, and the canary's answer stayed True — a check that
+    could not run recorded as a pass, and the pass rides
+    all_invariants_hold into the replay tool's exit code. A session
+    with drops and nothing left to compare is not checked, never
+    identical."""
+    import os
+
+    from capybase.jury_replay import _check_verbatim_byte_identical
+
+    ca = tmp_path / "case" / "s1" / "comment_artifacts"
+    before = ca / "candidate_before"
+    after = ca / "candidate_after"
+    before.mkdir(parents=True)
+    after.mkdir()
+    # every buffer unreadable: a dangling symlink per side (the glob
+    # matches the name, the read raises OSError)
+    os.symlink(tmp_path / "missing.bin", before / "b1.txt")
+    os.symlink(tmp_path / "missing.bin", after / "a1.txt")
+    assert _check_verbatim_byte_identical(tmp_path) is False
