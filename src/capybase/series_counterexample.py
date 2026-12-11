@@ -103,7 +103,14 @@ class SeriesCounterexample:
                 "&".join(sorted(
                     [edge[2]] if isinstance(edge[2], str)
                     else [str(x) for x in edge[2]]))))
-        material = "|".join((
+        # RF-696's framing statute: the top-level fields ride the
+        # framed join — the bare '|' join let a boundary shift across
+        # a field that itself carries '|' (the witness is a truncated
+        # escalation reason, the family is caller vocabulary), two
+        # distinct counterexamples rendered the same material and the
+        # store kept the first.
+        from capybase.replay_plan import _framed
+        material = _framed(
             self.originating_commit, self.failure_family,
             self.witness,
             # RR15-49: canonical order — regions/symbols arrive from
@@ -131,7 +138,7 @@ class SeriesCounterexample:
             # counterexample" idempotency never fired for it.
             # json.dumps(sort_keys=True) sorts at EVERY level.
             json.dumps(self.fingerprints, sort_keys=True,
-                       default=repr)))
+                       default=repr))
         from capybase.carrier import carrier_key
         self.counterexample_id = hashlib.sha256(
             carrier_key(material)).hexdigest()[:16]
