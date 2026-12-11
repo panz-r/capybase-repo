@@ -39,6 +39,7 @@ from capybase.conflict_model import (
     VerificationWarning,
 )
 from capybase.brace_depth import agreed_arms_depth, depth_feedback, net_brace_depth
+from capybase.future_obligations import _KEY_RE as _EXTRACTOR_KEY_RE
 from capybase.provenance import provenance_mechanism
 from capybase.langs import DUPLICATE_CHECK_LANGUAGES, LITERAL_MASK_LANGUAGES, has_structural_tooling, is_c_family, is_cpp
 
@@ -1274,10 +1275,11 @@ class ObligationValidator:
         )
 
 
-#: RR17-12: the `key =` / `key:` presence shape (mirrors
-#: future_obligations._KEY_RE — the extractor's own law).
-_KEY_PRESENCE_RE = re.compile(
-    r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)\s*[:=]")
+#: RR17-12: the `key =` / `key:` presence shape — the extractor's own
+#: law (future_obligations._KEY_RE), re-flagged MULTILINE: the recount
+#: runs finditer over the whole buffer where the extractor matches
+#: line-wise, so a widening of the extractor's grammar flows through.
+_KEY_PRESENCE_RE = re.compile(_EXTRACTOR_KEY_RE.pattern, re.MULTILINE)
 
 
 class FutureObligationValidator:
