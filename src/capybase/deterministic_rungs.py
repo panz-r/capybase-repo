@@ -29,7 +29,7 @@ from capybase.diagnostic_text import _FIXIT_RE, _count_gcc_errors, _fixit_slice_
 from capybase.edit_patterns import _is_statement_line, _same_statement_head
 from capybase.langs import is_c_family
 from capybase.marker_sides import _resolved_buffer
-from capybase.verification import _braces_balanced
+from capybase.verification import _CC_HEADER_SUFFIXES, _braces_balanced
 from dataclasses import dataclass
 
 def _try_majority_side_rescue(
@@ -258,7 +258,12 @@ def _try_include_local_dedup(
         if not t.startswith("#include") or t in base_inc:
             continue
         m = re.match(r'#include\s+[<"]([^">]+)[">]', t)
-        if not m or not m.group(1).endswith((".h", ".hpp", ".hh", ".hxx")):
+        # the validator's header vocabulary, not this rung's own hand
+        # tuple: the copies disagreed on .H/.inl/.tcc and the rung
+        # skipped includes the vocabulary adjudicates (compared on the
+        # LOWERED suffix, as verification compares conflict paths)
+        if not m or _P157(m.group(1)).suffix.lower() \
+                not in _CC_HEADER_SUFFIXES:
             continue
         hdr = _P157(repo_root) / m.group(1)
         try:
