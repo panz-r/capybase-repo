@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 # the one "is this a definition" keyword family (see _DEF_RE below)
-from capybase.branch_intent import _DEF_KEYWORDS
+from capybase.branch_intent import _DEF_KEYWORDS, _PREFIX
 
 if TYPE_CHECKING:
     from capybase.history import ReplayCommit
@@ -128,9 +128,12 @@ _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 # addition — the private copy missed interface/type/function/func, and a
 # future commit's own `interface Repo {` then read as an external
 # dependency, over-deriving a survival obligation for a symbol the commit
-# itself provides.
+# itself provides. The visibility prefix rides the shared _PREFIX for the
+# same reason: the inline bare `(?:pub\s+|async\s+)*` matched no qualified
+# pub(crate) or export form, and a future commit's own `pub(crate) fn f()`
+# read as a USE of f.
 _DEF_RE = re.compile(
-    r"^\s*(?:pub\s+|async\s+)*(?:"
+    r"^\s*" + _PREFIX + "(?:"
     + "|".join(_DEF_KEYWORDS + ("let",))
     + r")\s+"
     r"([A-Za-z_][A-Za-z0-9_]*)"

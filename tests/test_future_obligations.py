@@ -411,3 +411,29 @@ def test_a_definition_head_in_the_future_commit_is_not_a_dependency():
     # and this site's own `let` addition still marks its binding
     assert _references_in_added(
         "let r = Repo::new();\n", {"Repo"}) == {"Repo"}
+
+
+def test_the_def_scan_reads_the_shared_visibility_prefix():
+    """The self-definition scan rides branch_intent._PREFIX — the
+    visibility prefix's one home, which carries Rust's QUALIFIED
+    pub (pub(crate)/pub(super)/pub(in path)) and TypeScript's
+    export/export default — while keeping this site's own `let`
+    addition. The inline bare prefix ('(?:pub\\s+|async\\s+)*') matched
+    neither, so a future commit's own 'pub(crate) fn parse_config()'
+    read as a USE of the symbol: the symbol stayed a survival
+    candidate and a required obligation was minted for a symbol the
+    commit itself provides (the import regex in this same file
+    already spells the qualified pub form)."""
+    from capybase.future_obligations import _references_in_added
+    defined = {"parse_config"}
+    # the commit's own definition is not a dependency on our
+    # resolution: no reference survives the scan
+    assert _references_in_added(
+        "pub(crate) fn parse_config() -> u32 { 0 }\n",
+        defined) == set()
+    assert _references_in_added(
+        "export function parse_config(): void {}\n",
+        defined) == set()
+    # a genuine use still derives the obligation (control)
+    assert _references_in_added(
+        "let cfg = parse_config();\n", defined) == {"parse_config"}
