@@ -534,12 +534,19 @@ def profile_from_env() -> PromptProfile:
     Unknown values are ignored (the axis keeps its default) so a typo never
     produces an unparseable profile.
     """
-    layout = _env_enum(OutputLayout, "CAPYBASE_PROMPT_LAYOUT", OutputLayout.JSON_V6)
-    history = _env_enum(HistoryFraming, "CAPYBASE_PROMPT_HISTORY", HistoryFraming.UNTRUSTED)
-    position = _env_enum(InstructionPosition, "CAPYBASE_PROMPT_POSITION", InstructionPosition.BOTTOM)
-    outline = _env_enum(OutlineMode, "CAPYBASE_PROMPT_OUTLINE", OutlineMode.NONE)
+    # PROMPT_ENV_AXES is the one spelling of the variable names; the
+    # unpack keeps the reader from growing its own copy of the list
+    # (the gate once carried six names against the reader's eleven).
+    (layout_var, history_var, position_var, outline_var, variant_var,
+     examples_var, rule_emphasis_var, conflict_summary_var,
+     side_ordering_var, parse_repair_var, retry_schedule_var,
+     ) = PROMPT_ENV_AXES
+    layout = _env_enum(OutputLayout, layout_var, OutputLayout.JSON_V6)
+    history = _env_enum(HistoryFraming, history_var, HistoryFraming.UNTRUSTED)
+    position = _env_enum(InstructionPosition, position_var, InstructionPosition.BOTTOM)
+    outline = _env_enum(OutlineMode, outline_var, OutlineMode.NONE)
     # Legacy alias: CAPYBASE_PROMPT_VARIANT=<1-5> selects the outline axis.
-    legacy = os.environ.get("CAPYBASE_PROMPT_VARIANT", "").strip()
+    legacy = os.environ.get(variant_var, "").strip()
     if legacy and outline is OutlineMode.NONE:
         try:
             mode = _INT_TO_OUTLINE.get(int(legacy))
@@ -548,7 +555,7 @@ def profile_from_env() -> PromptProfile:
         except ValueError:
             pass
     try:
-        example_limit = int(os.environ.get("CAPYBASE_PROMPT_EXAMPLES", "2"))
+        example_limit = int(os.environ.get(examples_var, "2"))
         if example_limit < 0:
             # RR19-14: align with from_dict's own non-negative
             # validation — the slicing claim was refuted by the
@@ -560,18 +567,18 @@ def profile_from_env() -> PromptProfile:
     # RR15-50: the five axes profile_from_env never read — live A/B runs
     # set the env vars and silently evaluated under the defaults.
     rule_emphasis = _env_enum(
-        RuleEmphasis, "CAPYBASE_PROMPT_RULE_EMPHASIS", RuleEmphasis.PLAIN)
+        RuleEmphasis, rule_emphasis_var, RuleEmphasis.PLAIN)
     conflict_summary = _env_enum(
-        ConflictSummaryMode, "CAPYBASE_PROMPT_CONFLICT_SUMMARY",
+        ConflictSummaryMode, conflict_summary_var,
         ConflictSummaryMode.FULL)
     side_ordering = _env_enum(
-        SideOrdering, "CAPYBASE_PROMPT_SIDE_ORDERING",
+        SideOrdering, side_ordering_var,
         SideOrdering.CURRENT_FIRST)
     parse_repair = _env_enum(
-        ParseRepairMode, "CAPYBASE_PROMPT_PARSE_REPAIR",
+        ParseRepairMode, parse_repair_var,
         ParseRepairMode.AUTO_REPAIR)
     retry_schedule = _env_enum(
-        RetrySchedule, "CAPYBASE_PROMPT_RETRY_SCHEDULE",
+        RetrySchedule, retry_schedule_var,
         RetrySchedule.STANDARD)
     return PromptProfile(
         output_layout=layout,
