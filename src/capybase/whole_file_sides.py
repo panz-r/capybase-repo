@@ -135,45 +135,13 @@ def _reconstruct_sides_from_markers(marker_text: str) -> tuple[str, str]:
     belong to NEITHER side — skipping them needs an explicit base state, else
     the base body pollutes the reconstructed current side (the EXTEND-90 leak
     family; parsers' docstring records the same corruption for block parsing).
+    Both sides read off the one section grid (_marker_section_states, via
+    _marker_side_text) — the scanner the other extractors use; its guards
+    (RR57-28/s27-85: a stray column-0 divider outside a block stays content)
+    are the law this reconstruction used to re-spell by hand.
     """
-    from capybase.adapters.parsers import is_marker_line as _is_mk
-    _cur_lines: list[str] = []
-    _rep_lines: list[str] = []
-    _in_cur = _in_rep = _in_base = False
-    for _ml in marker_text.split("\n"):
-        _mk = _is_mk(_ml)
-        if _mk == "<<<<<<<":
-            _in_cur, _in_rep, _in_base = True, False, False
-        elif _mk == "|||||||" and _in_cur:
-            # RR57-28: a diff3 base section begins only INSIDE a
-            # conflict block (the second scanner's own law —
-            # _marker_section_states requires state == "current";
-            # s27-85 documented this exact class for =======). A
-            # stray column-0 |||||||| outside a block is CONTENT —
-            # the old unguarded flip silently dropped everything
-            # after it from the reconstruction.
-            _in_cur, _in_rep, _in_base = False, False, True
-        elif _mk == "=======" and (_in_cur or _in_base):
-            # s27-85: the divider is only a divider INSIDE a conflict block
-            # (after the current side, or ending a diff3 base section) — a
-            # shared-context exact-7-underline (RST/Markdown heading) has
-            # both state flags False and stays CONTENT; the old unguarded
-            # form flipped the state machine to "replayed" for the rest of
-            # the file, corrupting both reconstructed sides (the same class
-            # parsers' scanner guards).
-            _in_cur, _in_rep, _in_base = False, True, False
-        elif _mk == ">>>>>>>":
-            _in_cur = _in_rep = _in_base = False
-        elif _in_base:
-            continue
-        elif _in_cur:
-            _cur_lines.append(_ml)
-        elif _in_rep:
-            _rep_lines.append(_ml)
-        else:
-            _cur_lines.append(_ml)
-            _rep_lines.append(_ml)
-    return "\n".join(_cur_lines), "\n".join(_rep_lines)
+    return (_marker_side_text(marker_text, "current") or "",
+            _marker_side_text(marker_text, "replayed") or "")
 
 def _retain_series_choice_point(
         journal, step_index: int, path: str,

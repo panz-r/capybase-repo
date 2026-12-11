@@ -218,7 +218,7 @@ SEAM_MODULE_SIDE_SITES = {
     "_json_decision_footer": {"adjudication_prompts"},
     "_loser_absent_lines": {"adjudication_prompts"},
     "_lost_both_sides_lines": {"whole_file_sides"},
-    "_marker_side_text": {"jury_pipeline"},
+    "_marker_side_text": {"jury_pipeline", "whole_file_sides"},
     "_micro_extract_brace_block": {"micro_ops"},
     "_overlap_is_actionable": {"edit_patterns"},
     "_parse_failure_line": {"cross_unit", "diagnostic_text"},
