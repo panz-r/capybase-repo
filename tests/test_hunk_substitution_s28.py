@@ -85,6 +85,54 @@ def test_rename_shape_swaps_the_aligned_region():
 
 
 # ---------------------------------------------------------------------------
+# a run spanning several base→frag opcodes: the candidate kept part of
+# the other side's rewritten run verbatim, so the run maps through more
+# than one opcode — the bounds must accumulate across all of them, not
+# take the last overlapping opcode's
+# ---------------------------------------------------------------------------
+
+def test_run_spanning_two_rewrites_maps_the_whole_run():
+    # base B0..B9; the other side rewrote B3..B7 as three lines; the
+    # candidate rewrote B3..B4 as two lines, kept B5, rewrote B6..B7
+    # as one — the run spans replace/equal/replace
+    base = "\n".join(f"B{i};" for i in range(10))
+    other = "\n".join(
+        ["B0;", "B1;", "B2;", "OTHER_1;", "OTHER_2;", "OTHER_3;",
+         "B8;", "B9;"])
+    frag = "\n".join(
+        ["B0;", "B1;", "B2;", "cand_1a;", "cand_1b;", "B5;", "cand_2a;",
+         "B8;", "B9;"])
+    out = _hunk_substitute_at_line(frag, base, other, local_line=3)
+    assert out is not None
+    new, f0, f1 = out
+    # the region is the whole mapped run, not the last opcode's slice
+    assert (f0, f1) == (3, 7)
+    assert new.split("\n")[3:6] == ["OTHER_1;", "OTHER_2;", "OTHER_3;"]
+    for gone in ("cand_1a;", "cand_1b;", "B5;", "cand_2a;"):
+        assert gone not in new
+    # the run maps whole from any of the candidate's rewritten lines
+    out2 = _hunk_substitute_at_line(frag, base, other, local_line=6)
+    assert out2 is not None and out2[1:] == (3, 7)
+
+
+def test_deleted_tail_inside_the_run_still_substitutes():
+    # the same run, the candidate deleted its tail (B6..B7): the last
+    # overlapping opcode is a delete whose two bounds are equal — the
+    # rung used to decline although an earlier opcode maps the site
+    base = "\n".join(f"B{i};" for i in range(10))
+    other = "\n".join(
+        ["B0;", "B1;", "B2;", "OTHER_1;", "OTHER_2;", "OTHER_3;",
+         "B8;", "B9;"])
+    frag = "\n".join(
+        ["B0;", "B1;", "B2;", "cand_1a;", "cand_1b;", "B5;", "B8;", "B9;"])
+    out = _hunk_substitute_at_line(frag, base, other, local_line=3)
+    assert out is not None
+    new, f0, f1 = out
+    assert (f0, f1) == (3, 6)
+    assert new.split("\n")[3:6] == ["OTHER_1;", "OTHER_2;", "OTHER_3;"]
+
+
+# ---------------------------------------------------------------------------
 # the conservative declines
 # ---------------------------------------------------------------------------
 

@@ -413,7 +413,11 @@ def _hunk_substitute_at_line(
         return None  # the other side agrees with base at the error site
     w0, w1, repl = run
     # map the base range [w0, w1) to the fragment's coordinates via the
-    # base→frag opcodes (proportional at the containing opcode's edges)
+    # base→frag opcodes (proportional at the containing opcode's edges);
+    # the run may span several opcodes (the candidate kept some of its
+    # base lines verbatim), so the bounds accumulate across every
+    # overlapping opcode — a delete maps its slice to a single frag
+    # point and contributes no lower bound
     f_lo = f_hi = None
     for tag, i1, i2, j1, j2 in bf:
         if tag == "insert" or i2 <= i1:
@@ -421,8 +425,11 @@ def _hunk_substitute_at_line(
         if w0 < i2 and w1 > i1:
             lo = max(w0, i1)
             hi = min(w1, i2)
-            f_lo = j1 + (j2 - j1) * (lo - i1) // (i2 - i1)
-            f_hi = j1 + (j2 - j1) * (hi - i1) // (i2 - i1)
+            if tag != "delete":
+                f2 = j1 + (j2 - j1) * (lo - i1) // (i2 - i1)
+                f_lo = f2 if f_lo is None else min(f_lo, f2)
+            f3 = j1 + (j2 - j1) * (hi - i1) // (i2 - i1)
+            f_hi = f3 if f_hi is None else max(f_hi, f3)
     if f_lo is None or f_hi is None or f_hi <= f_lo:
         return None
     new_frag = frag[:f_lo] + repl + frag[f_hi:]
