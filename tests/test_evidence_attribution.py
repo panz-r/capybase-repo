@@ -150,15 +150,40 @@ def test_the_baseline_guard_flags_drift(tmp_path):
 def test_tolerance_missing_and_empty(tmp_path):
     # RR30-33 added the named fabric_skipped_records count; RR34-12
     # added the unresolved-key census; RR38-103 the untested-decision
-    # disclosure
+    # disclosure; the unreadable-decision census joined them (the
+    # sibling readers carry theirs)
     assert attribute(tmp_path / "nowhere.jsonl") == {
         "baseline_agreed": True, "decisions": 0, "producers": [],
-        "fabric_skipped_records": 0, "unresolved_key_decisions": 0,
-        "untested_decisions": 0}
+        "unreadable_decisions": 0, "fabric_skipped_records": 0,
+        "unresolved_key_decisions": 0, "untested_decisions": 0}
     empty = tmp_path / "journal.jsonl"
     empty.write_text("corrupt\n", encoding="utf-8")
     r = attribute(empty)
     assert r["decisions"] == 0 and r["producers"] == []
+
+
+def test_a_torn_decision_event_is_counted_not_silently_dropped(tmp_path):
+    """(fails pre-fix): _load appended what parsed and said nothing
+    about the rest — a journal with one torn decision_made line gave
+    an attribution report that undercounted its decisions and flagged
+    nothing, and the honesty guard then certified agreement over the
+    survivors alone. The sibling readers carry the census (explain
+    prints how many are unreadable, replay names each drop as a
+    wrong-shaped decision event); the attribution reader counts its
+    drops and renders the count beside the decisions count."""
+    path = _journal(tmp_path)
+    torn = path.read_text(encoding="utf-8") + json.dumps({
+        "seq": 99, "timestamp": "2026-10-07T00:00:00",
+        "session_id": "s", "event_type": "decision_made",
+        "payload": {"policy_name": "RepairPolicy",
+                    "policy_version": "1"}}) + "\n"
+    path.write_text(torn, encoding="utf-8")
+    report = attribute(path)
+    assert report["decisions"] == 2      # the survivors
+    assert report.get("unreadable_decisions") == 1, (
+        "the torn decision event left no trace in the report")
+    text = render_attribution(report)
+    assert "1 decision event(s) unreadable" in text
 
 
 def test_the_restricted_producer_subset(tmp_path):

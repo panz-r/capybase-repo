@@ -260,11 +260,13 @@ def test_rr30_39_one_reader_three_consumers(tmp_path):
     p.write_text("\n".join(lines) + "\n")
     canonical = [(et, pl) for _s, et, pl in iter_journal_events(p)
                  if et != "decision_made"]
-    attr_events, attr_decisions = _load(p)
-    # RR38-40: _iter_journal now returns the unreadable census third
+    attr_events, attr_decisions, attr_unreadable = _load(p)
+    # RR38-40: _iter_journal now returns the unreadable census third —
+    # and attribution's own reader counts its decision-event drops too
     exp_events, exp_decisions, _exp_unr = _iter_journal(p)
     assert canonical == attr_events == exp_events
     assert len(attr_decisions) == len(exp_decisions) == 1
+    assert attr_unreadable == 0
 
 
 # ---------------------------------------------------------------- 35+36

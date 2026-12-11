@@ -37,25 +37,35 @@ from capybase.evidence_fabric import (
 
 
 def _load(path):
-    """(fabric_events, decisions) from one journal. RR30-39: projected
-    from the canonical iter_journal_events (EF-M/RR21-52's law — every
-    journal consumer projects from the ONE iterator; this hand-rolled
-    twin accepted non-dict payloads into the decision path, converging
-    with the canonical reader only by downstream tolerance) and keyed
-    on the EVENT_DECISION_MADE constant (a literal rename used to
-    silently break this leg alone)."""
+    """(fabric_events, decisions, unreadable_decisions) from one
+    journal. RR30-39: projected from the canonical iter_journal_events
+    (EF-M/RR21-52's law — every journal consumer projects from the ONE
+    iterator; this hand-rolled twin accepted non-dict payloads into
+    the decision path, converging with the canonical reader only by
+    downstream tolerance) and keyed on the EVENT_DECISION_MADE constant
+    (a literal rename used to silently break this leg alone).
+
+    RR38-40's census at this seat too: a decision event that fails to
+    parse is COUNTED, never silently dropped — the sibling readers
+    carry theirs (explain prints how many are unreadable, replay names
+    each drop), and a silent undercount let the honesty guard certify
+    agreement over the survivors alone."""
     from capybase.journal import iter_journal_events
 
     events: list[tuple[str, object]] = []
     decisions: list[Decision] = []
+    unreadable_decisions = 0
     for _sid, et, payload in iter_journal_events(path):
         if et == EVENT_DECISION_MADE:
-            dec = Decision.from_dict(payload or {})
+            dec = Decision.from_dict(
+                payload if isinstance(payload, dict) else {})
             if dec is not None:
                 decisions.append(dec)
+            else:
+                unreadable_decisions += 1
         else:
             events.append((et, payload))
-    return events, decisions
+    return events, decisions, unreadable_decisions
 
 
 def _producers_of(events, admitted=None) -> dict[str, int]:
@@ -133,7 +143,7 @@ def attribute(path, *, producers: list | None = None) -> dict:
     restricts the counterfactuals to a named subset."""
     from capybase.evidence_replay import policy_registry
 
-    events, decisions = _load(path)
+    events, decisions, unreadable_decisions = _load(path)
     registry = policy_registry()
     base_fab = Fabric.from_events(events)
     # RR30-33: the fabric's admission set governs the producer scans —
@@ -252,6 +262,11 @@ def attribute(path, *, producers: list | None = None) -> dict:
     report = {
         "baseline_agreed": baseline_agreed,
         "decisions": len(decisions),
+        # RR38-40's census at this seat: the drops are NAMED — the
+        # decisions count is survivors only (the sibling readers carry
+        # theirs; a silent undercount certified agreement over a
+        # subset).
+        "unreadable_decisions": unreadable_decisions,
         # RR30-33: the skipped count is NAMED, never silently folded
         # into a producer's support.
         "fabric_skipped_records": sum(
@@ -337,6 +352,10 @@ def render_attribution(report: dict) -> str:
     lines.append(f"  decisions: {report['decisions']}   "
                  f"baseline agreed: "
                  f"{'yes' if report['baseline_agreed'] else 'NO'}")
+    if report.get("unreadable_decisions"):
+        lines.append(f"  ! {report['unreadable_decisions']} decision "
+                     "event(s) unreadable (wrong-shaped) — the "
+                     "decisions count is survivors only")
     # RR30-33: the fabric-skipped count is human-visible too — a
     # torn journal's producers report with zero admitted records.
     if report.get("fabric_skipped_records"):
