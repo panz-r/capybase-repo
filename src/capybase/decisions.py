@@ -413,7 +413,7 @@ class SystemOneClient:
     @property
     def ready(self) -> bool:
         """Configured-and-pointed — the readiness check (absent = off)."""
-        return bool(self.config.base_url and self.config.model)
+        return self.config.ready
 
     def endpoint(self) -> str:
         """``<base>/systemone`` — appended to the /v1 root, never replacing."""
