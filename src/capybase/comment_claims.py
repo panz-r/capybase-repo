@@ -74,23 +74,12 @@ class Claim:
     origin: str = "origin_uncertain"
     kind: str = "implementation_description"
     modality: str = "universal"
-    text_span: tuple[int, int] = (0, 0)
 
 
 # ---------------------------------------------------------------------------
 # Origin classification (SJ1c) — deterministic, no LLM
 # ---------------------------------------------------------------------------
 
-
-#: Modality strength ordering for strengthen/narrow detection. A claim that
-#: moves UP this scale (e.g. "may" → "always") is "inherited_strengthened".
-#: A claim that moves DOWN (e.g. "always" → "may") is "inherited_narrowed".
-_MODALITY_STRENGTH = {
-    "non_checkable": 0,  # rationale/history — not a strength claim
-    "existential": 1,    # "exactly 3" / "at most 3" — bounded
-    "conditional": 2,    # "if X then Y" — scoped
-    "universal": 3,      # "all" / "never" / "always" — strongest
-}
 
 #: Universal-quantifier keywords (signal modality=universal).
 _UNIVERSAL_RE = re.compile(
