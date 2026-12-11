@@ -1138,3 +1138,22 @@ def test_rr44_07_nested_paren_attributes_balance():
     assert first == (
         '__attribute__((visibility("default"))) '
         'void log_name(int a);')
+
+
+def test_decl_attributes_finds_the_next_attribute_on_the_masked_line():
+    """A quoted or commented keyword between two real attributes must not
+    become an attribute: the next search runs on the MASKED line (the walk
+    already does — the search between attributes did not), so what is
+    appended is a real attribute, never a raw span of a string/comment."""
+    from capybase.verification import _decl_attributes
+    commented = (
+        "int f(void) __attribute__((unused)) "
+        "/* see __attribute__((noreturn)) docs */ "
+        "__attribute__((deprecated));")
+    assert _decl_attributes(commented) == [
+        "__attribute__((unused))", "__attribute__((deprecated))"]
+    quoted = (
+        'int f(void) __attribute__((unused)) "say __attribute__((noreturn))" '
+        "__attribute__((deprecated));")
+    assert _decl_attributes(quoted) == [
+        "__attribute__((unused))", "__attribute__((deprecated))"]
