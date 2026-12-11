@@ -249,12 +249,12 @@ class SafetyProfile:
     @property
     def is_default(self) -> bool:
         """True when every field matches the default (no override to apply)."""
-        return (
-            self.max_retries_per_unit == 2
-            and self.max_critic_retries_per_unit == 0
-            and self.max_recovery_retries_per_unit == 2
-            and self.critic_confidence_escalate_threshold == 0.8
-        )
+        # One spelling: compare against a fresh instance instead of
+        # repeating the field defaults as literals (a changed default
+        # used to leave this answering False for an omitted section,
+        # and apply_to_config then wrote the defaults over the
+        # operator's TOML policy).
+        return self == SafetyProfile()
 
 
 class ModelProfile:
@@ -555,20 +555,29 @@ class ModelProfile:
         safety_section = SafetyProfile()
         raw_safety = d.get("safety")
         if isinstance(raw_safety, dict):
+            # a missing key takes the section's own default (one
+            # spelling — the fresh instance above, not re-typed numbers)
             safety_section = SafetyProfile(
                 max_retries_per_unit=_int_value(
                     "safety", "max_retries_per_unit",
-                    raw_safety.get("max_retries_per_unit", 2)),
+                    raw_safety.get(
+                        "max_retries_per_unit",
+                        safety_section.max_retries_per_unit)),
                 max_critic_retries_per_unit=_int_value(
                     "safety", "max_critic_retries_per_unit",
-                    raw_safety.get("max_critic_retries_per_unit", 0)),
+                    raw_safety.get(
+                        "max_critic_retries_per_unit",
+                        safety_section.max_critic_retries_per_unit)),
                 max_recovery_retries_per_unit=_int_value(
                     "safety", "max_recovery_retries_per_unit",
-                    raw_safety.get("max_recovery_retries_per_unit", 2)),
+                    raw_safety.get(
+                        "max_recovery_retries_per_unit",
+                        safety_section.max_recovery_retries_per_unit)),
                 critic_confidence_escalate_threshold=_float_value(
                     "safety", "critic_confidence_escalate_threshold",
                     raw_safety.get(
-                        "critic_confidence_escalate_threshold", 0.8)),
+                        "critic_confidence_escalate_threshold",
+                        safety_section.critic_confidence_escalate_threshold)),
             )
         profile = cls(
             model=str(d.get("model", "")),
