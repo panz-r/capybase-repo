@@ -62,3 +62,18 @@ def embeds_wrap_control(text: str) -> bool:
     from capybase.adapters.parsers import is_marker_line
     return embeds_wrap_delimiter(text) or any(
         is_marker_line(ln) for ln in text.splitlines())
+
+
+def wrap_untrusted(text: str) -> str:
+    """S30-120's belt as ONE helper: a repo-derived text rides between
+    the untrusted-source delimiters, and every line embedding a wrap
+    control (embeds_wrap_control) redacts to the named placeholder, so
+    a delimiter or a conflict marker in the cargo cannot break the
+    seal. The comment-pass builders seal through this helper (the
+    reconcile prompt's belt spelling joined it; the atomize prompt's
+    bare reprs were the seat the sweep missed)."""
+    redacted = "\n".join(
+        "(line redacted: embeds a control marker)"
+        if embeds_wrap_control(ln) else ln
+        for ln in text.split("\n"))
+    return f"{UNTRUSTED_BEGIN}\n{redacted}\n{UNTRUSTED_END}"

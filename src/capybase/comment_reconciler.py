@@ -1027,15 +1027,10 @@ def build_comment_reconcile_prompt(
     # matches the words), with the per-line redaction law (a line
     # embedding a wrap delimiter or conflict marker redacts to the
     # named placeholder). The §8 rules and the feedback block are
-    # tool text and ride unwrapped.
-    from capybase.model_probes import (
-        UNTRUSTED_BEGIN, UNTRUSTED_END, embeds_wrap_control)
-
-    def _belt(text: str) -> str:
-        return "\n".join(
-            "(line redacted: embeds a control marker)"
-            if embeds_wrap_control(ln) else ln
-            for ln in text.split("\n"))
+    # tool text and ride unwrapped. The wrap is model_probes'
+    # wrap_untrusted — the one helper the comment-pass builders
+    # seal through.
+    from capybase.model_probes import wrap_untrusted
 
     # Group frontier entries by lineage to show all variants (built first:
     # the S31-A3 windowing decision reads the comments text).
@@ -1046,8 +1041,7 @@ def build_comment_reconcile_prompt(
     for lid, entries in sorted(by_lineage.items()):
         comment_lines.append(f"\n--- {lid} ---")
         for e in entries:
-            comment_lines.append(
-                _belt(f"  {e.version}: {e.text.strip()!r}"))
+            comment_lines.append(f"  {e.version}: {e.text.strip()!r}")
     # S31-A3: the size cap. The prompt embeds the FULL resolved file by
     # design; the provider cliff sighting was exactly this prompt at
     # 28.5K chars (HTTP 400, zenodo-0037). Above the cap the file rides
@@ -1081,15 +1075,13 @@ def build_comment_reconcile_prompt(
         "",
         "Final resolved code:",
         "```" + (lang or ""),
-        UNTRUSTED_BEGIN,
-        _belt(_resolved_body),
-        UNTRUSTED_END,
+        wrap_untrusted(_resolved_body),
         "```",
         "",
         "Comments to reconcile:",
     ]
     if comment_lines:   # no degenerate empty sealed region
-        lines.extend([UNTRUSTED_BEGIN, *comment_lines, UNTRUSTED_END])
+        lines.append(wrap_untrusted("\n".join(comment_lines)))
     # Prior-attempt feedback: the §9 verifier counterexamples from the previous
     # iteration. Rendered only when feedback is non-empty — for the ordinary
     # first pass that means attempt >= 1 (byte-identical to the legacy prompt
