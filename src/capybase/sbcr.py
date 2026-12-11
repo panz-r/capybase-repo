@@ -506,10 +506,13 @@ def resolve_by_combination_search(
 
     The base used for the scope check is the **diff3-refined** base when the
     extractor recorded one (``structural_metadata["diff3_refined"]["base"]``),
-    else the raw ``unit.base.text``. The refined base is the true minimal
-    conflict-ancestor region; the raw marker base can over-include adjacent
-    context lines that aren't actually part of the conflict, which would wrongly
-    trip the non-empty guard on a genuine addition conflict.
+    else the raw ``unit.base.text``. The raw base is NOT a hunk — extraction
+    binds it to the WHOLE stage-1 blob — so under the unrefined fallback the
+    non-empty scope check answers "is the base FILE non-empty" instead of "is
+    this dispute's ancestor region non-empty", the same yes for every
+    conflict, and a genuine addition conflict declines here as a modify. The
+    refined base is the grain on which the check means what its caller asks;
+    refinement is advisory (missing keys fall back to the whole blob).
     """
     base = _effective_base(unit)
     # RR38-62's axis at the raw seat too (the finding's FIRST-named
