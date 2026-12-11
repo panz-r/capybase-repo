@@ -193,6 +193,13 @@ def _remove_duplicate_function_blocks(
             # Require a return-type prefix before the name (not a bare call).
             idx = m.start()
             prefix = ln[:idx].strip()
+            # the definition twin's character test (arity_repair): a
+            # prefix holding =(,?+-/!|& binds a control statement
+            # (`if (x(1)) {`) or an expression, not a definition — the
+            # excision then walked braces from the control statement's
+            # opener and removed the whole if block
+            if prefix and any(ch in prefix for ch in "=(,?+-/!|&"):
+                continue
             if not prefix:
                 # Multi-line signature: return type on the previous line,
                 # function name on this line. Common in the model's merges.
