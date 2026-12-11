@@ -25,7 +25,8 @@ def test_rr29_46_54_59_latches_are_step_scoped():
     # that block: the signature-injection memo's clear
     i = src.index('if hasattr(self, "_sig_declined_gate"):')
     sweep = src[i:i + 3500]
-    for latch in ("_coherence_model_used", "_side_choice_adjudicated",
+    for latch in ("_coherence_model_used", "_coherence_checked",
+                  "_side_choice_adjudicated",
                   "_ju_stamped", "_ra_refuted"):
         assert f"hasattr(self, \"{latch}\")" in sweep, latch
     # RR29-46's dead-read leg: the local now mirrors onto self

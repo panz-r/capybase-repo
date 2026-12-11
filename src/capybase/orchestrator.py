@@ -11628,6 +11628,13 @@ attach_brief_advisory(prompt, _brief, _budget)
         # judgeable.
         if hasattr(self, "_coherence_model_used"):
             self._coherence_model_used = False
+        # the coherence rung's hash guard joins the law: which
+        # buffers were already coherence-checked is a fact about ONE
+        # step's buffer, or a re-gathered stop at a later step
+        # reproduces the same buffer and the rung declines before
+        # deriving anything
+        if hasattr(self, "_coherence_checked"):
+            self._coherence_checked = {}
         if hasattr(self, "_side_choice_adjudicated"):
             self._side_choice_adjudicated = set()
         if hasattr(self, "_ju_stamped"):
