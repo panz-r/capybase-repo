@@ -480,8 +480,6 @@ def apply_to_config(
         f"calibration profile ({getattr(resolved.profile, 'model', '?')} "
         f"@ {getattr(resolved, 'profile_path', '?')})")
     for _knob in overridden:
-        if _knob.startswith("safety.") or _knob.startswith("prompt."):
-            continue  # recorded at their policy apply sites below
         cfg.record_source(f"model.{_knob}", _profile_src)
     # The provider-named profile is the COMPLETE calibration: its prompt
     # section becomes the process-wide active PromptProfile (the eval/live
