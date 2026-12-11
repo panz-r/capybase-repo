@@ -159,6 +159,88 @@ def test_rr58_33_the_landing_updates_the_accepted_map():
     assert o._step_accepted_by_path["p.cpp"] is cands
 
 
+def test_the_weave_case_records_what_shipped():
+    """The weaved landing records what shipped: the weave returns the
+    eradicator's pairs beside its buffer, the passers tuple carries
+    them, the accepted map holds them, and the reconciliation appends
+    an outcome whose accepted resolved text is the shipped buffer. The
+    weave kept only (buffer, verdict), so the landing recorded the
+    pre-repair pairs and the ``:dupfix`` candidate that shipped was
+    journaled nowhere."""
+    dup = ("class Options {\n"
+           "public:\n"
+           "    int custom_options() { return 42; }\n"
+           "    void other();\n"
+           "    int custom_options() { return 42; }\n"
+           "};\n")
+    from capybase.conflict_model import (
+        CandidateResolution, ConflictSide, ConflictUnit)
+    from capybase.unit_outcomes import UnitOutcome
+    from capybase.whole_file_outcomes import reconcile_whole_file_outcomes
+    import capybase.marker_sides as ms_mod
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="p.cpp", language="cpp",
+        unit_id="p:1:0", conflict_type="UU",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=dup),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=dup),
+        original_worktree_text=dup, marker_span=(0, 0))
+    cand = CandidateResolution(
+        candidate_id="p:1:0:llm", unit_id=unit.unit_id,
+        model_name="m", resolved_text=dup, prompt_version="t")
+    events: list = []
+    o = _orch(events)
+    o.git = NS(repo="stub")
+    o.verification = NS(verify_file=lambda *a, **k: NS(
+        passed=True, hard_failures=[], resolved_text=None))
+    _orig_rb = ms_mod._resolved_buffer
+    ms_mod._resolved_buffer = (
+        lambda original, accepted: accepted[0][1].resolved_text)
+    try:
+        out = _portfolio_dup_weave(
+            o, "p.cpp", "cpp", "pre();\npost();\n",
+            [(unit, cand)],
+            NS(passed=False, hard_failures=[
+                NS(message="p.cpp:5:9: error: method 'custom_options' "
+                           "defined more than once")]))
+    finally:
+        ms_mod._resolved_buffer = _orig_rb
+    assert out is not None, "the union-rich duplicate weaves"
+    buf, rval, pairs = out
+    # the eradicator's own pair: one whole_file unit, the `:dupfix`
+    # candidate whose resolved text is the shipped buffer
+    assert len(pairs) == 1
+    wf_unit, wf_cand = pairs[0]
+    assert wf_unit.unit_kind == "whole_file"
+    assert wf_cand.candidate_id.endswith(":dupfix")
+    assert wf_cand.resolved_text == buf
+    # the landing writes the shipped pairs into the accepted map
+    from capybase.orchestrator import _portfolio_land_pick
+    _portfolio_land_pick(
+        o, "p.cpp", [("replayed", 0.98, pairs, buf, rval)])
+    assert o._step_accepted_by_path["p.cpp"] is pairs
+    # the reconciliation supersedes the stale per-unit outcome and
+    # appends the shipped candidate as the file's resolution
+    stale = UnitOutcome(
+        unit=unit, accepted=cand, attempts=[cand],
+        validation=None, superseded=False)
+    result = NS(outcomes=[stale])
+    reconcile_whole_file_outcomes(result, o._step_accepted_by_path)
+    assert stale.superseded is True
+    fresh = [x for x in result.outcomes if x is not stale]
+    assert len(fresh) == 1
+    assert fresh[0].accepted is wf_cand
+    assert fresh[0].accepted.resolved_text == buf
+    # the loop wiring (no stand-in drives the iteration): the passers
+    # tuple carries the weave's pairs, and the plain path keeps its own
+    src = Path(orch_mod.__file__).read_text()
+    assert "_wf_cand_list = _cand_list" in src
+    i = src.index("_wf_buf, _wf_val, _wf_cand_list = _weaved")
+    j = src.index("_portfolio_passers.append(", i)
+    assert "_wf_cand_list" in src[j:j + 300]
+
+
 def test_the_weave_runs_whatever_the_config():
     """The loop's surface is its iteration, which no stand-in drives;
     this reads the seat's own window. The weave waited on a config

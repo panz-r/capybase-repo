@@ -861,8 +861,10 @@ def _portfolio_dup_weave(orch, path, language, original, cand_list, val):
     same duplicate ('method custom_options defined more than once'),
     the composition held 0.986-of-oracle, and the machinery shipped a
     0.041-share skeleton because no seat fed the duplicate to the rung
-    built for it. Returns (repaired_buf, repaired_val) or None (the
-    decline stands, exactly as before)."""
+    built for it. Returns (repaired_buf, repaired_val, repaired_pairs)
+    or None (the decline stands, exactly as before): the pairs the
+    buffer was re-spliced from ride beside it, so the landing records
+    what shipped."""
     from capybase.marker_sides import _resolved_buffer as _rb
     try:
         repaired = _try_duplicate_eradication_repair(
@@ -884,7 +886,7 @@ def _portfolio_dup_weave(orch, path, language, original, cand_list, val):
         repo_root=str(orch.git.repo), whole_text=buf)
     if not rval.passed:
         return None
-    return buf, rval
+    return buf, rval, repaired
 
 
 def _pick_portfolio_side(passing: list):
@@ -13172,6 +13174,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                             on_decline=lambda s, u, sh: _emit_wf_side_decline(
                                 self.journal, self.step, path, s, u, sh)):
                             _wf_buf = _resolved_buffer(original, _cand_list)
+                            # The plain passer's buffer IS its pairs'
+                            # re-splice; only a weave replaces both below.
+                            _wf_cand_list = _cand_list
                             # Quick brace-balance gate (milliseconds).
                             try:
                                 if language and not _braces_balanced(
@@ -13243,7 +13248,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         step_index=self.step, path=path,
                                     )
                                     continue
-                                _wf_buf, _wf_val = _weaved
+                                # The eradicator's pairs are what the
+                                # buffer was re-spliced from: the passers
+                                # tuple must carry them, or the landing's
+                                # accepted map — and the reconciliation and
+                                # the memory store behind it — records the
+                                # pre-repair list the take replaced while
+                                # the `:dupfix` candidate ships journaled
+                                # nowhere.
+                                _wf_buf, _wf_val, _wf_cand_list = _weaved
                             # Also run the build test if configured.
                             _wf_build_ok = True
                             _wf_build = self._resolve_per_file_build(path)
@@ -13278,7 +13291,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # preferred) and the journal writes
                                 # null.
                                 _portfolio_passers.append(
-                                    (_side, _pshare, _cand_list,
+                                    (_side, _pshare, _wf_cand_list,
                                      _wf_buf, _wf_val))
                                 if _pshare is None or _pshare >= 0.5:
                                     break   # healthy (or unmeasurable) — stop
