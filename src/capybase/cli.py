@@ -1151,7 +1151,9 @@ def _run_check(
     Runs the full rebase preflight (including an LLM ping — the highest-value
     check), plus calibration-presence and tooling availability. Prints a
     readable report and exits 0 ("ready to rebase") or 1 (blocking failure;
-    WARN rows are informational only — there is no --strict mode).
+    WARN rows are informational only — there is no --strict mode). A
+    calibration profile that does not resolve, or resolves and fails to
+    apply, is a blocking failure: `run` refuses to start on it.
     ``client_factory`` lets tests inject a fake LLM client; when None the
     real client is built.
     """
@@ -1166,10 +1168,15 @@ def _run_check(
     src = getattr(config, "source_path", None) or "<built-in defaults>"
     lines.append(f"config source : {src}")
 
-    # Calibration presence (warn, not block) — through the RUN's own
-    # resolution chain (RR33-02): when a provider resolves, apply it to
-    # config so the printed model line and LLM reachability ping test the
-    # resolved provider endpoint rather than the template default.
+    # Calibration presence — through the RUN's own resolution chain
+    # (RR33-02): when a provider resolves, apply it to config so the
+    # printed model line and LLM reachability ping test the resolved
+    # provider endpoint rather than the template default. A profile that
+    # does not resolve, or resolves and fails to apply, is a state `run`
+    # refuses to start on — the verdict below treats it as blocking (the
+    # line itself already names the failure); the git-state WARN rows
+    # stay informational.
+    blocking_fail = False
     _profile_line = ""
     try:
         from capybase.provider_config import apply_to_config, resolve_provider
@@ -1180,23 +1187,25 @@ def _run_check(
             # the first draft read `args` here and the NameError fell
             # into the never-blocks blanket; RR33-02's pin caught it)
             config_dir=config_dir)
-    except Exception as _pexc:  # noqa: BLE001 — check never blocks here
+    except Exception as _pexc:  # noqa: BLE001 — blocking, not a crash
         _profile_line = (
             f"profile       : (no calibration resolves — `run` will "
             f"refuse: {_pexc})")
+        blocking_fail = True
     else:
         try:
             apply_to_config(config, _rp)
             _profile_line = (
                 f"profile       : {_rp.profile_path} (present — loaded by "
                 f"`run` via provider {_rp.provider.name or '<env>'})")
-        except Exception as _aexc:  # noqa: BLE001 — advisory in check
+        except Exception as _aexc:  # noqa: BLE001 — blocking, not a crash
             # A failed apply must not print "loaded": the model line and
             # the LLM ping below then test the UN-applied config while
             # the profile line claims the opposite. Name the failure.
             _profile_line = (
                 f"profile       : {_rp.profile_path} (present — NOT "
                 f"applied: {_aexc})")
+            blocking_fail = True
     lines.append(f"model         : {config.model.model!r} @ {config.model.base_url}")
     lines.append(_profile_line)
 
@@ -1215,7 +1224,6 @@ def _run_check(
     report = run_rebase_preflight(git, config, "HEAD", autostash=False, llm_ping=False)
     lines.append("-" * 40)
     lines.append("preflight:")
-    blocking_fail = False
     # Skip target-dependent checks for `check` (there's no target yet).
     skip_for_check = {"target-resolves", "not-self-rebase", "rebase-shape"}
     for c in report.checks:

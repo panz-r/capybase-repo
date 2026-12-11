@@ -44,8 +44,27 @@ def _init_repo(repo: Path) -> None:
     git(repo, "commit", "-q", "-m", "init")
 
 
-def test_check_ready_when_llm_reachable(repo: Path):
+def _resolving_provider(monkeypatch) -> None:
+    """A bare config dir resolves no provider — a blocking state now — so
+    the ready-path tests patch the run's own resolution chain the same way
+    the blocking pins do: one provider that resolves and applies."""
+    import types
+
+    resolved = types.SimpleNamespace(
+        provider=types.SimpleNamespace(name="env"),
+        profile_path="stored/model_profile.json",
+    )
+    monkeypatch.setattr(
+        "capybase.provider_config.resolve_provider", lambda **kw: resolved
+    )
+    monkeypatch.setattr(
+        "capybase.provider_config.apply_to_config", lambda config, r: config
+    )
+
+
+def test_check_ready_when_llm_reachable(repo: Path, monkeypatch):
     _init_repo(repo)
+    _resolving_provider(monkeypatch)
     buf = io.StringIO()
     rc = _run_check(_cfg(), repo=str(repo), out=buf, client_factory=lambda mc: Reachable())
     text = buf.getvalue()
@@ -67,14 +86,66 @@ def test_check_blocks_when_llm_unreachable(repo: Path):
     assert "NOT ready to rebase" in text
 
 
-def test_check_reports_config_source_and_tools(repo: Path):
+def test_check_reports_config_source_and_tools(repo: Path, monkeypatch):
     _init_repo(repo)
+    _resolving_provider(monkeypatch)
     buf = io.StringIO()
     rc = _run_check(_cfg(), repo=str(repo), out=buf, client_factory=lambda mc: Reachable())
     text = buf.getvalue()
     assert "config source" in text
     assert "tools" in text and "pyright" in text
     assert rc == 0
+
+
+def test_check_blocks_when_no_calibration_resolves(repo: Path, monkeypatch):
+    """A calibration profile is required for resolution runs — `run` refuses to
+    start (exit 2) when none resolves. `check` runs the run's own resolution
+    chain, so a state it already names as "`run` will refuse" is a blocking
+    failure: the verdict is NOT ready and the exit code is 1 (red before the
+    fix: the profile line printed the refusal and the command still answered
+    ready and exited 0)."""
+    from capybase.provider_config import ProviderError
+
+    _init_repo(repo)
+
+    def refuse(**kw):
+        raise ProviderError("no calibration profile resolves for this selection")
+
+    monkeypatch.setattr("capybase.provider_config.resolve_provider", refuse)
+    buf = io.StringIO()
+    rc = _run_check(_cfg(), repo=str(repo), out=buf, client_factory=lambda mc: Reachable())
+    text = buf.getvalue()
+    assert "no calibration resolves" in text
+    assert "`run` will refuse" in text
+    assert rc == 1
+    assert "NOT ready to rebase" in text
+
+
+def test_check_blocks_when_profile_fails_to_apply(repo: Path, monkeypatch):
+    """A profile that resolves but fails to apply is the same story: `run`
+    would refuse, so `check`'s "(present — NOT applied)" line must gate the
+    verdict — NOT ready, exit 1."""
+    import types
+
+    _init_repo(repo)
+
+    def refuse(config, resolved):
+        raise ValueError("profile validation failed: max_tokens must be positive")
+
+    monkeypatch.setattr("capybase.provider_config.apply_to_config", refuse)
+    monkeypatch.setattr(
+        "capybase.provider_config.resolve_provider",
+        lambda **kw: types.SimpleNamespace(
+            profile_path="stored/model_profile.json",
+            provider=types.SimpleNamespace(name="env"),
+        ),
+    )
+    buf = io.StringIO()
+    rc = _run_check(_cfg(), repo=str(repo), out=buf, client_factory=lambda mc: Reachable())
+    text = buf.getvalue()
+    assert "NOT applied" in text
+    assert rc == 1
+    assert "NOT ready to rebase" in text
 
 
 def test_check_warns_on_missing_profile(repo: Path):
@@ -91,8 +162,9 @@ def test_check_warns_on_missing_profile(repo: Path):
     text = buf.getvalue()
     assert "no calibration resolves" in text
     assert "`run` will refuse" in text
-    # Missing profile is a warning, not a blocker.
-    assert rc == 0
+    # Nothing resolving is a failure `run` refuses to start on, so the
+    # verdict is blocking: exit 1 (not a warning).
+    assert rc == 1
 
 
 def test_check_blocks_on_in_progress_operation(repo: Path):
