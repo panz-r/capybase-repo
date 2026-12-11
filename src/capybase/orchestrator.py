@@ -29468,6 +29468,15 @@ attach_brief_advisory(prompt, _brief, _window)
                      "window": _window, "estimator": ESTIMATOR_CLASS},
                     step_index=self.step, path=path)
                 return None
+            # The ask honors the guard's own window (the v2 route's law):
+            # max(2048, config.max_tokens) uncapped asks out of the window
+            # the pre-flight just cleared — on the band where the prompt
+            # fits but config.max_tokens does not, every draw dies on the
+            # server class that refuses an over-window max_tokens and the
+            # seat declines as a generic failure where a capped ask would
+            # have returned a verdict.
+            _model_max = int(getattr(_mc, "max_tokens", 0) or 0) or 2048
+            _ask = min(_window - _ptok, max(_otok, _model_max))
             # Decision prompts bill a large hidden pre-fill against the
             # completion budget on the local server (742-802 tokens measured
             # for a one-sentence JSON on a 5K-char prompt, scaling up with
@@ -29478,7 +29487,7 @@ attach_brief_advisory(prompt, _brief, _window)
             for _ in range(_DRAWS):
                 resp = self.resolution_engine.raw_complete(
                     prompt, json_mode=True,
-                    max_tokens=max(2048, self.resolution_engine.config.max_tokens))
+                    max_tokens=max(256, _ask))
                 raw = resp.text if hasattr(resp, "text") else str(resp)
                 if not (raw or "").strip():
                     continue

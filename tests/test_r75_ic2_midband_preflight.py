@@ -88,3 +88,40 @@ def test_r75_ic2_fitting_prompt_adjudicates_normally(monkeypatch):
     assert len(calls) == 3                  # the three-sample ballot
     assert not any(n == "midband_subsumption_prompt_over_window"
                    for n, _ in events)
+
+
+def test_sample_ask_honors_the_window_the_preflight_cleared(monkeypatch):
+    """The draw's ask must fit the window the pre-flight just cleared.
+    The guard sizes the output at a fixed 2048 precisely because
+    config.max_tokens can exceed the window and make the guard
+    unsatisfiable — then asking max(2048, config.max_tokens) uncapped
+    reintroduces the same doomed call on the band where the prompt fits
+    but config.max_tokens does not: all three paid draws go out over the
+    window and die on the server class that refuses an over-window
+    max_tokens, and the seat declines as a generic failure where a
+    capped ask would have returned a verdict. The v2 route's spelling:
+    ask min(window - prompt_tok, max(out_tok, model_max))."""
+    events: list = []
+    asks: list = []
+
+    def _raw_complete(prompt, **kw):
+        asks.append(kw.get("max_tokens"))
+        return _resp(json.dumps(
+            {"verdict": "superseded", "confidence": 0.95,
+             "reason": "loser adds nothing"}))
+
+    o = _orch(events, [], 8192, None)
+    o.resolution_engine = NS(
+        raw_complete=_raw_complete,
+        config=NS(context_window=8192, max_tokens=60000))
+    import capybase.subsumption_evidence as _se
+    monkeypatch.setattr(_se, "gather_winner_tree", lambda *a, **k: {})
+    out = o._adjudicate_subsumption(
+        "p.hpp", "cpp", "int base(void);\n",
+        {"current": "int cur(void);\n", "replayed": "int rep(void);\n"},
+        "current")
+    assert out is not None and out["verdict"] == "superseded"
+    assert len(asks) == 3
+    # the guard passed, so prompt + 2048 fit with the 256 margin; the
+    # ask must therefore sit inside the window and keep the 2048 floor
+    assert all(2048 <= a <= 8192 for a in asks)
