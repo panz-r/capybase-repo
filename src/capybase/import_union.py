@@ -452,10 +452,14 @@ def parse_use_leaves(line: str) -> list[ImportLeaf] | None:
     """Parse a single Rust ``use`` line into canonical leaves.
 
     Returns the flat list of leaves, or None when the line isn't a
-    recognizable single-line ``use`` statement OR contains a construct this
-    parser can't fully classify (nested groups, multi-line bodies, malformed
-    paths, multiple attributes). None propagates to AMBIGUOUS — we never
-    guess at a tree we don't understand.
+    recognizable single-line ``use`` statement (multi-line bodies,
+    malformed paths, multiple attributes). A nested group is NOT a
+    refusal here: the tree walk recurses and answers one leaf per
+    member at its full path (``use a::{b::{C}, D};`` parses to
+    a::b::C and a::D). Refusing a nested group is the splice's own
+    guard (:func:`_merge_into_group_line`), which cannot extend a
+    nested destination at the right brace level. None propagates to
+    AMBIGUOUS — we never guess at a tree we don't understand.
     """
     if not line or not line.strip():
         return None
