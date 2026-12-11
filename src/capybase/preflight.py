@@ -191,6 +191,15 @@ def _check_clean_worktree(git: "GitBackend", *, autostash: bool) -> PreflightChe
     )
 
 
+# The checks that probe the rebase TARGET. Each builder below spells its
+# own name; this is the one list a target-less caller reads when it skips
+# them (`capybase check` runs the preflight against a placeholder — it has
+# no target to probe). Kept beside the builders so a renamed check is
+# renamed here with it.
+TARGET_DEPENDENT_CHECKS: frozenset[str] = frozenset(
+    {"target-resolves", "not-self-rebase", "rebase-shape"})
+
+
 def _check_target_resolves(git: "GitBackend", target: str) -> PreflightCheck:
     oid = git.resolve_ref(target)
     if oid is not None:

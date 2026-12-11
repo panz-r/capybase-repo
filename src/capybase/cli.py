@@ -1160,7 +1160,7 @@ def _run_check(
     import shutil
 
     from capybase.git_backend import GitBackend
-    from capybase.preflight import run_rebase_preflight
+    from capybase.preflight import run_rebase_preflight, TARGET_DEPENDENT_CHECKS
 
     lines: list[str] = ["capybase check", "=" * 40]
 
@@ -1217,17 +1217,16 @@ def _run_check(
     lines.append(f"tools         : {tool_line}")
 
     # Git-state preflight (no target, no LLM — those are handled separately
-    # below). The target-dependent checks (target-resolves, not-self-rebase,
-    # rebase-shape) are meaningless for `check` since there's no target yet, so
-    # we run only the git-state checks.
+    # below). The target-dependent checks are meaningless for `check` since
+    # there's no target yet, so we run only the git-state checks.
     git = GitBackend(repo)
     report = run_rebase_preflight(git, config, "HEAD", autostash=False, llm_ping=False)
     lines.append("-" * 40)
     lines.append("preflight:")
-    # Skip target-dependent checks for `check` (there's no target yet).
-    skip_for_check = {"target-resolves", "not-self-rebase", "rebase-shape"}
+    # Skip the target-dependent checks (there's no target yet); preflight
+    # owns the one spelling of their names.
     for c in report.checks:
-        if c.name in skip_for_check:
+        if c.name in TARGET_DEPENDENT_CHECKS:
             continue
         tag = "ok  " if c.ok else ("WARN " if not c.blocking else "FAIL ")
         lines.append(f"  [{tag}] {c.name}: {c.detail}")
