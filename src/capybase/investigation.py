@@ -350,6 +350,7 @@ class InvestigationLoop:
                                  for c in initial}
         tried: list[str] = []
         rejected: list[str] = []
+        carried: list[Correspondence] = []
         context = list(context_lines or [])
 
         # 0) S30-235's IDENTITY GATE (deterministic, BEFORE any ask —
@@ -408,7 +409,12 @@ class InvestigationLoop:
                     elif (out.answer.choice
                           == VERDICT_INSUFFICIENT_EVIDENCE):
                         # cannot decide is NOT a rejection — the
-                        # candidates stay live; acquisition continues
+                        # candidates stay live; acquisition continues.
+                        # CARRY them: their sites are already in `seen`,
+                        # so without carrying, the pool replacement in
+                        # step 3 retires them for good and no later
+                        # screen ever offers them again.
+                        carried = list(candidates)
                         res.notes.append(
                             f"round {round_no}: evidence cannot decide "
                             "(no candidate rejected)")
@@ -519,7 +525,13 @@ class InvestigationLoop:
             res.notes.append(
                 f"round {round_no}: {strategy} surfaced {len(new)} new "
                 f"candidate(s)")
-            candidates = new
+            # the pool is the new sites followed by the carried
+            # undecided candidates the expansion did not surface — the
+            # next screen shows them beside the new evidence
+            candidates = new + [
+                c for c in carried
+                if (c.repo_path, c.line or 1)
+                not in {(n.repo_path, n.line or 1) for n in new}]
 
         if not res.correspondences:
             res.unresolved_symbols.append(symbol)

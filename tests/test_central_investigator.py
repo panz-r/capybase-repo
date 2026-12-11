@@ -886,6 +886,45 @@ def test_screen_insufficient_is_not_a_rejection(repo):
     assert "retrievals already run:" in strat
 
 
+def test_insufficient_candidates_are_reoffered_after_the_expansion(repo):
+    """After INSUFFICIENT the undecided candidates stay live: the screen
+    that follows the strategy round's expansion offers them beside the
+    expansion's new sites. The expansion's sites land in `seen` — seeded
+    from the first round's pool — so a pool REPLACED by the expansion's
+    findings alone can never show the undecided candidates again; the
+    symbol then ends unresolved, the rejection the cannot-decide note
+    denies."""
+    import json
+
+    class InsufficientThenCalls:
+        def __init__(self):
+            self.screens = []
+
+        def __call__(self, url, body, headers, timeout):
+            q = json.loads(body.decode())
+            q1 = q["questions"]["q"]
+            if "evolved form" in q1.get("instructions", ""):
+                self.screens.append([
+                    o for o in q1.get("criteria", {})
+                    if o not in ("INSUFFICIENT_EVIDENCE",
+                                 "NONE_OF_THE_ABOVE")])
+                return {"choice": "INSUFFICIENT_EVIDENCE"}
+            return {"choice": "SCAN_CALLS_IN_BODIES"}
+
+    t = InsufficientThenCalls()
+    inv = CentralInvestigator(str(repo), _client(t), journal=_Journal())
+    inv.brief_for(_unit("uins2"))
+    assert t.screens, "the screen asked"
+    first = t.screens[0]
+    assert "src/new/passes.cpp:1" in first
+    assert "src/old/factory.cpp:1" in first
+    assert len(t.screens) >= 2, (
+        "a later screen must run after the strategy round's expansion")
+    for key in first:
+        assert key in t.screens[1], (
+            f"the first round's candidate {key!r} is never offered again")
+
+
 def test_confirmation_requires_new_probe_evidence(repo):
     """STAGE 2 ONLY WITH NEW EVIDENCE: with probe findings the claim
     confirmation asks and carries them; without findings the second
