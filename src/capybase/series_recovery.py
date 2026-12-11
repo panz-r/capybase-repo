@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from capybase.adoption import ADOPTED
 from capybase.journal import exc_text
 
 
@@ -387,7 +388,7 @@ def maybe_adopt_counterfactual(orch, out, plan, position
                       f"{exc_text(exc, 140)}"},
             step_index=orch.step)
         return
-    if result.outcome == "adopted":
+    if result.outcome == ADOPTED:
         # the resume mechanics: the pause is obsolete (the
         # adopted trajectory completed the replay). ORDER IS
         # LOAD-BEARING (the S30-88 pin catch): `rebase

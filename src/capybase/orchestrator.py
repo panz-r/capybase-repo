@@ -44,6 +44,7 @@ from capybase.context_builder import (
                            # LIVE — tests bind it through this
                            # namespace (the affinity class)
 )
+from capybase.adoption import ADOPTED
 from capybase.carrier import carrier_bytes, carrier_key
 from capybase.escalation import write_review_bundle
 from capybase.git_backend import (
@@ -9533,7 +9534,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             if ev.event_type == "series_adoption":
                 last = ev
         if last is None \
-                or (last.payload or {}).get("outcome") != "adopted":
+                or (last.payload or {}).get("outcome") != ADOPTED:
             return
         branch = (last.payload or {}).get("branch") or ""
         tip = (last.payload or {}).get("tip") or ""
