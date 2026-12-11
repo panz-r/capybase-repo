@@ -807,8 +807,7 @@ class ResolveContextBuilder:
         self._commit_intent_cache: dict[
             tuple[str, str, tuple[int, int] | None], str] = {}
 
-    def build(self, unit: ConflictUnit, budget: TokenBudget | None = None) -> ContextBundle:
-        budget = budget or TokenBudget()
+    def build(self, unit: ConflictUnit) -> ContextBundle:
         text = unit.original_worktree_text
         lines = text.split("\n")
         # Sibling marker blocks in this file (if any). Their spans are absolute
