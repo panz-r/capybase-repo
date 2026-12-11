@@ -10411,13 +10411,14 @@ class VerificationEngine:
         ``whole_is_pristine_side`` states that ``whole_text`` is one of the
         file's pristine sides, verbatim. Nothing in such a text is
         merge-introduced, so it is its own baseline for the
-        duplicate-definition check whatever ``original`` holds — the probe
-        seats hand the marker-bearing original so the diagnostic delta can
-        compare against the pre-conflict file, and that original is the base
-        with its conflict regions blanked, which carries fewer rows of every
-        name the regions repeat. A ``whole_text`` that is itself one of
+        duplicate-definition and unreachable-code checks whatever
+        ``original`` holds — the probe seats hand the marker-bearing
+        original so the diagnostic delta can compare against the
+        pre-conflict file, and that original is the base with its conflict
+        regions blanked, which carries fewer rows of every name the regions
+        repeat. A ``whole_text`` that is itself one of
         ``pristine_side_texts`` needs no separate statement. This keyword
-        feeds the duplicate check alone: ``pristine_side_texts`` also feeds
+        feeds those two checks alone: ``pristine_side_texts`` also feeds
         the brace doctrine and the repair rungs that borrow from a side.
 
         Returns the same ``VerificationResult`` shape so ``RiskEngine.decide``
@@ -12052,14 +12053,15 @@ class VerificationEngine:
         # error. These catch the two "plausible but wrong" merge shapes a small
         # model produces that pass line/token validators: a duplicated block
         # (both sides present, just twice) and stacked terminators (dead code).
+        _whole_is_pristine = (
+            whole_is_pristine_side or bool(pristine_side_texts) and any(
+                _pre_repair_whole == t for t in pristine_side_texts))
         self._run_duplicate_definition_check(
             path, language, whole, hard, features, original=original,
-            whole_is_pristine=(
-                whole_is_pristine_side or bool(pristine_side_texts) and any(
-                    _pre_repair_whole == t for t in pristine_side_texts)))
+            whole_is_pristine=_whole_is_pristine)
         self._run_unreachable_code_check(
-            path, language, whole, hard, features,
-            original=original)
+            path, language, whole, hard, features, original=original,
+            whole_is_pristine=_whole_is_pristine)
 
         # LSP / type-checker diagnostics (Phase B): reject NEW errors.
         self._run_lsp_diagnostics(
@@ -12733,6 +12735,7 @@ class VerificationEngine:
         features: dict[str, float | int | str | bool],
         *,
         original: str = "",
+        whole_is_pristine: bool = False,
     ) -> None:
         """Reject unreachable code after an unconditional terminator.
 
@@ -12747,6 +12750,14 @@ class VerificationEngine:
         clippy cover most dead-code cases there). Severity ``error``. Skips
         trivial trailing nodes (``pass``, docstrings, ``...``) so idiomatic
         stubs don't trip it. Degrades to a silent pass on a syntax error.
+
+        A whole that is one of the file's pristine sides
+        (``whole_is_pristine``) is its own baseline whatever ``original``
+        holds: nothing in it is merge-introduced — the duplicate check's
+        law. The probe seats hand the marker-bearing original, whose
+        blanking keeps the FIRST side's lines live and comments the SECOND
+        side's out, so a probed second side's own dead code is absent from
+        the baseline's findings and read as merge-introduced.
         """
         features.setdefault("unreachable_code_checked", False)
         features.setdefault("unreachable_code_count", 0)
@@ -12757,6 +12768,10 @@ class VerificationEngine:
             # Parse failed: the syntax check reports it. Don't double-report.
             return
         features["unreachable_code_checked"] = True
+        if whole_is_pristine:
+            # its own baseline: nothing in a pristine side is merge-introduced
+            features["unreachable_code_count"] = 0
+            return
         # RR29-12: BASELINE-AWARE, the sibling duplicate-definition
         # check's own law 150 lines up ("duplicates that already
         # existed in the pre-conflict file are NOT flagged") — the

@@ -139,6 +139,43 @@ def test_pristine_side_is_its_own_baseline_against_the_marker_file():
     assert _dup_failures(res), "a merge-introduced duplicate stopped flagging"
 
 
+def test_pristine_side_unreachable_suppressed_against_the_marker_file():
+    """The unreachable-code check gets the same pristine-side exemption its
+    twin duplicate-definition check carries: a whole the caller names as a
+    pristine side is its own baseline, whatever `original` holds. The
+    probe seats hand the marker-bearing original, whose blanking keeps the
+    FIRST side's lines live and comments the SECOND side's out — so a
+    probed second side's own dead code (legal python, a stale debug line)
+    is absent from the baseline's findings and read as merge-introduced:
+    a side that compiles clean was vetoed on content its own parent
+    carries. A merged whole still flags."""
+    side = (
+        "def second():\n"
+        "    return 2\n"
+        "    print('debug')\n"  # dead after the terminator — legal python
+    )
+    marked = (
+        "def first():\n"
+        "    return 1\n"
+        "<<<<<<< CURRENT\n"
+        "=======\n"
+        "def second():\n"
+        "    return 2\n"
+        "    print('debug')\n"
+        ">>>>>>> REPLAYED\n"
+    )
+    _unreachable = lambda res: [f for f in res.hard_failures
+                                if f.validator == "unreachable_code"]
+    # the side named by its own keyword (the probe seats' spelling)
+    res = _engine().verify_file("m.py", "python", marked, [],
+                                whole_text=side, whole_is_pristine_side=True)
+    assert not _unreachable(res), [str(f.message) for f in _unreachable(res)]
+    # control: a MERGED whole is still measured against the blanked base
+    res = _engine().verify_file("m.py", "python", marked, [], whole_text=side)
+    assert _unreachable(res), (
+        "a merge-introduced stacked return stopped flagging")
+
+
 def test_the_pristine_side_seats_name_the_side_they_verify():
     """Every seat that verifies a PRISTINE side as the whole text against
     the marker-bearing original names that side for the duplicate check —
