@@ -18,6 +18,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from capybase.patch_map.eligibility import EligibilityKind
 from capybase.patch_map.types import MappingKind
 
 #: The kinds that make a conflicted commit "uniquely locatable" — a
@@ -28,6 +29,14 @@ from capybase.patch_map.types import MappingKind
 #: hand-copied string set could drift from it unseen.
 UNIQUELY_LOCATABLE = frozenset({MappingKind.EXACT.value,
                                 MappingKind.TWO_SIDED_ANCHOR.value})
+
+#: The eligibility kinds that make a conflicted commit fully
+#: transport-eligible — derived from EligibilityKind's values for the
+#: same reason UNIQUELY_LOCATABLE derives from MappingKind: a
+#: hand-copied string set drifts from the enum unseen and silently
+#: voids the headline figure.
+TRANSPORT_ELIGIBLE = frozenset({EligibilityKind.APPLY.value,
+                                EligibilityKind.SATISFIED.value})
 
 
 @dataclass
@@ -177,7 +186,7 @@ def _counts_all_unambiguous(counts: dict[str, int]) -> bool:
 def _counts_all_transport_eligible(counts: dict[str, int]) -> bool:
     total = sum(counts.values())
     return total > 0 and all(
-        kind in ("apply", "satisfied") and n > 0
+        kind in TRANSPORT_ELIGIBLE and n > 0
         for kind, n in counts.items() if n > 0)
 
 
@@ -297,7 +306,7 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             if _counts_all_unambiguous(counts):
                 stats.conflicts_unambiguous += 1
             _add(stats.conflicts_eligibility_kinds, elig)
-            if elig and not elig.get("unsupported"):
+            if elig and not elig.get(EligibilityKind.UNSUPPORTED.value):
                 stats.conflicts_supported += 1
             if _counts_all_transport_eligible(elig):
                 stats.conflicts_fully_eligible += 1
