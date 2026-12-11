@@ -209,7 +209,9 @@ def test_counterexample_record_id_names_the_subject():
     counterexample record id — the fabric's ingest keeps the FIRST
     observation per id and silently drops the second. The id carries
     the subject's path and symbol (the correspondence record's id
-    already names both); the same subject re-observing stays one id."""
+    already names both); the same subject re-observing stays one id.
+    Two units of ONE file seeded by ONE symbol share path and symbol
+    and count attempts per unit, so the unit's own id rides too."""
     from types import SimpleNamespace
 
     from capybase.investigation import _counterexample_record
@@ -222,6 +224,18 @@ def test_counterexample_record_id_names_the_subject():
     assert "src/a/w.cpp" in a["id"] and "Foo" in a["id"]
     assert a["id"] == _counterexample_record(
         cx, rev, path="src/a/w.cpp", symbol="Foo")["id"]
+    # the collision the unit id answers: same file, same seed symbol,
+    # same strategy, one attempt each — two DIFFERENT revision events
+    hunk1 = _counterexample_record(cx, rev, path="src/a/w.cpp",
+                                   symbol="Foo", unit_id="u1")
+    hunk2 = _counterexample_record(cx, rev, path="src/a/w.cpp",
+                                   symbol="Foo", unit_id="u2")
+    assert hunk1["id"] != hunk2["id"]
+    # one unit re-observing at its next attempt keeps distinct ids
+    later = SimpleNamespace(strategy_kind="moved_to_object", attempt_no=2,
+                            failure_signals=["error: x"])
+    assert hunk1["id"] != _counterexample_record(
+        later, rev, path="src/a/w.cpp", symbol="Foo", unit_id="u1")["id"]
 
 
 

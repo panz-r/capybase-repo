@@ -1945,7 +1945,8 @@ class CentralInvestigator:
                         _counterexample_record(
                             cx, revision,
                             path=getattr(unit, "path", "") or "",
-                            symbol=getattr(state, "symbol", "") or "")],
+                            symbol=getattr(state, "symbol", "") or "",
+                            unit_id=unit_id or "")],
                 }, step_index=step, path=getattr(unit, "path", None))
             except Exception:  # noqa: BLE001
                 pass
@@ -1975,16 +1976,18 @@ def _correspondence_record(symbol: str, c: Correspondence) -> dict:
 
 
 def _counterexample_record(cx, revision, *, path: str = "",
-                           symbol: str = "") -> dict:
+                           symbol: str = "", unit_id: str = "") -> dict:
     from capybase.evidence_fabric import (
         CLASS_DIRECT_OBSERVATION, EvidenceRecord, EntityRef,
         POLARITY_CONTRADICT)
     return EvidenceRecord(
-        # the subject's path and symbol ride the id: two units
-        # revising once under one strategy minted the same id, and the
-        # fabric's ingest keeps the first observation per id
+        # the subject's path and symbol AND the unit's own id ride the
+        # id: two units of one file seeded by one symbol, each
+        # revising once under the same strategy, still minted the
+        # same id, and the fabric's ingest keeps the first observation
+        # per id
         id=(f"m15-counterexample-{cx.strategy_kind}-{symbol}-"
-            f"{path}-{cx.attempt_no}"),
+            f"{path}-{unit_id}-{cx.attempt_no}"),
         producer="m15-investigator",
         subjects=(EntityRef("diagnostic", cx.strategy_kind),),
         assertion=(f"failed repair ({cx.strategy_kind}) contradicted "
