@@ -21477,10 +21477,11 @@ attach_brief_advisory(prompt, _brief, _window)
         entry so the mechanism rides the same attribution funnel as
         every other accept seat.
         """
-        # s27-71: UnitOutcome is defined in THIS module (line ~69); the old
-        # import from conflict_model raised ImportError on the accept path —
-        # latent since sprint-23 (best-of-N was flag-gated then; always-on
-        # since S30-139, the flag law).
+        # s27-71: UnitOutcome lives in unit_outcomes.py (re-imported
+        # above as the compat surface); the old import from conflict_model
+        # raised ImportError on the accept path — latent since sprint-23
+        # (best-of-N was flag-gated then; always-on since S30-139, the
+        # flag law).
         if self._strictness_blocks_pre_llm(
                 unit, candidate, validation, "r3_best_of_n"):
             return None
