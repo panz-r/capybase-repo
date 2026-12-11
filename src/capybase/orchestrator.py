@@ -28242,7 +28242,8 @@ attach_brief_advisory(prompt, _brief, _window)
             # whole-side adjudication (accept / flip / neither, >= 0.70) —
             # the S30-41 deterministic wrong-take class (0012/0046);
             # inert-side shapes keep the exemption (the 79-case woven
-            # band). Latched once per path per session (S30-42b).
+            # band). Latched once per path per step (cleared by the
+            # RR29-54 step-open sweep; S30-42b).
             _latched = getattr(self, "_side_choice_adjudicated", None)
             if _latched is None:
                 _latched = set()
