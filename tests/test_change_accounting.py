@@ -969,3 +969,41 @@ def test_rr27_04_rename_exclusivity_honors_containers_and_tokens_anchor():
     # single-quote style matches too
     assert _value_substring_preserved(
         "X = ['dev']", "X = ['core', 'dev']", ["X = ['core']"]) is True
+
+
+def test_rr35_01_macro_rules_head_never_anchors_addition_not_exclusive():
+    """RR35-01's table missing one row (fails pre-fix): a Rust macro's
+    head is ``macro_rules! name {`` — the leading identifier is the
+    keyword itself, and with no ``macro_rules`` row in the
+    declaration-keyword table EVERY macro definition in a file
+    anchored that one word. A side's ADDED macro then shared its
+    anchor with any macro the candidate already held: both top-level,
+    one container, so the dropped definition classified as an
+    EXCLUSIVE choice against a DIFFERENT macro — the codecs filtered
+    the exclusive obligation out and the preservation gate passed a
+    copy that dropped it. The head anchors nothing, like a function's
+    head; two macros are two families, never a choice."""
+    from capybase.change_accounting import (
+        _anchor_of,
+        derive_missing_obligations,
+    )
+
+    # the anchor seat: a macro head anchors nothing (the keyword-
+    # never-an-anchor law every other declaration spelling obeys)
+    assert _anchor_of("macro_rules! counters {") == ""
+    assert _anchor_of("macro_rules! helpers {") == ""
+
+    # THE harm discriminator: base defines one macro, the replayed
+    # side adds a second, the candidate copies current — the added
+    # head is a MISSING obligation and NOT exclusive (pre-fix:
+    # exclusive=True, which the codecs filter and the gate both read
+    # as "the model chose").
+    base = "macro_rules! helpers { () => {{}} }\n"
+    current = base
+    replayed = base + "macro_rules! counters { () => {{}} }\n"
+    resolved = current
+    obs = derive_missing_obligations(base, current, replayed, resolved)
+    missing = [o for o in obs if o.status == "MISSING"]
+    assert len(missing) == 1, [o.line for o in obs]
+    assert "macro_rules! counters" in missing[0].line
+    assert missing[0].exclusive is False

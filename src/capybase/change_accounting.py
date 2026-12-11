@@ -277,6 +277,11 @@ _DECL_KEYWORDS = frozenset({
     # the RR-N-49 python/rust/c set
     "let", "mut", "const", "static", "var", "val",
     "fn", "def", "class", "struct", "enum", "impl",
+    # RR35-01, one row more: a macro's head is `macro_rules! name {` —
+    # without the row every macro definition anchored the keyword
+    # itself, and a side's ADDED macro read exclusive against any
+    # other macro the candidate held (a dropped definition passed)
+    "macro_rules",
     "trait",   # RR22-03 observation, closed: traits anchor on their NAME
     # RR35-01: the multi-language declaration spellings —
     # js/ts (function, export), go (func, type, interface, package),
