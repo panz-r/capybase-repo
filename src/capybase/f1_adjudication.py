@@ -202,10 +202,22 @@ def _resolve_f1_ballot(parsed: dict)         -> "tuple[str, float, str] | None":
     # it, never authorize on it" — the live caller (orchestrator's
     # whole-side tier-2 seat) AUTHORIZES a wholesale side pick at
     # conf >= 0.70, so every unmeasurable form must read below it.
-    try:
-        conf = float(parsed.get("confidence", 0.0) or 0.0)
-    except (ValueError, TypeError):
+    # That wall covers the BOOL form too: JSON `true` decodes to
+    # Python's True — truthy past the `or 0.0`, and float(True) is
+    # 1.0, finite and in range, which cleared the caller's bar on a
+    # ballot that measured nothing. The twin seats read this field
+    # through _safe_conf, whose wall refuses a bool by name (the
+    # consensus tie-break refuses them for the same reason); a bool
+    # is not a measurement and reads neutral 0.0 here too (`false`
+    # always did).
+    _raw = parsed.get("confidence", 0.0)
+    if isinstance(_raw, bool):
         conf = 0.0
+    else:
+        try:
+            conf = float(_raw or 0.0)
+        except (ValueError, TypeError):
+            conf = 0.0
     # RR25-24: NaN escapes every threshold comparison downstream
     # (the RR25-02 law's parser cousin) — non-finite reads neutral.
     # RR42-14: so does OUT-OF-RANGE — the old clamp turned a

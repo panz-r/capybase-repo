@@ -63,3 +63,26 @@ def test_rr25_24_content_lines_headers_and_ballot_scan():
         '{"decision": "not current", "confidence": 0.9, '
         '"reason": "x"}') is None
     assert parse_f1_tier2_response("no json here") is None
+
+
+def test_json_true_confidence_reads_neutral():
+    """(fails pre-fix): JSON `true` decodes to Python's True — truthy
+    past the `or 0.0`, and float(True) is 1.0, finite and in range,
+    so the ballot cleared the caller's 0.70 wholesale-authorization
+    bar on a confidence that measured nothing. The parser's own law
+    (every unmeasurable form reads below the caller's floor) walls
+    NaN and out-of-range values; the bool form slipped past both. The
+    twin seats read the same field through _safe_conf, whose wall
+    refuses a bool by name (the consensus tie-break refuses them for
+    the same stated reason); `false` was always harmless (0.0)."""
+    from capybase.f1_adjudication import parse_f1_tier2_response
+    assert parse_f1_tier2_response(
+        '{"decision": "current", "confidence": true, '
+        '"reason": "ok"}') == ("current", 0.0, "ok")
+    assert parse_f1_tier2_response(
+        '{"decision": "replayed", "confidence": true, '
+        '"reason": "ok"}') == ("replayed", 0.0, "ok")
+    # a numeric ballot still rides unchanged
+    assert parse_f1_tier2_response(
+        '{"decision": "current", "confidence": 0.9, '
+        '"reason": "ok"}') == ("current", 0.9, "ok")
