@@ -13,6 +13,7 @@ wiring itself is checked by inspection and the reasoning stands in here.
 from capybase.conflict_model import HistoricalExample
 from capybase.memory.retriever import EmbeddingRetriever
 from capybase.memory.store import Experience, ExperienceStore
+from capybase.memory.vector_index import InMemoryCache
 
 
 class _DeadEndpoint:
@@ -61,3 +62,26 @@ def test_empty_store_still_reads_corpus_zero(tmp_path):
 
     assert emb.retrieve_scored("alpha config", k=3) == []
     assert emb.last_retrieval_status == "abstained: corpus=0"
+
+
+def test_failed_corpus_build_over_a_cold_cache_carries_the_marker(tmp_path):
+    """A dead endpoint behind a cold vector cache must arm the marker too.
+
+    With a cache configured, the corpus embed runs inside the cache
+    builder, which never raises: its own handler swallows the failure and
+    returns no rows. The store is non-empty, the retriever ends with
+    nothing embedded, and the marker the direct-embed arm sets stayed
+    unset — the status read ``abstained: corpus=0``, byte-identical to
+    the empty store the marker exists to distinguish.
+    """
+    store = ExperienceStore(tmp_path / "exp.jsonl")
+    store.append(_exp("alpha config", "alpha config two",
+                      "alpha config", "alpha config"))
+    emb = EmbeddingRetriever(
+        store, _DeadEndpoint(), cache=InMemoryCache())
+
+    assert emb.retrieve_scored("alpha config", k=3) == []
+    # The cache branch yielded no embedded row for a non-empty store —
+    # the same build failure the direct arm reports. The status must
+    # carry it, not read as an empty store.
+    assert "build_failed" in emb.last_retrieval_status

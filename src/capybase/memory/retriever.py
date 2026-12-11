@@ -403,9 +403,10 @@ class EmbeddingRetriever:
         # build failure is carried in the status so a dead embedding
         # endpoint over a non-empty store does not read as ``corpus=0``.
         self.last_retrieval_status: str = ""
-        # True when the last _build's corpus embed raised (nothing could
-        # be embedded at all); retrieve_scored turns the status's
-        # ``corpus=0`` into an explicit build failure.
+        # True when the last _build could not embed the corpus (nothing
+        # could be embedded at all — the direct embed raised, or the
+        # cache branch yielded no rows); retrieve_scored turns the
+        # status's ``corpus=0`` into an explicit build failure.
         self._build_failed = False
         # An optional EmbeddingCalibration (typed loose to avoid the import cycle
         # with embeddings_calibration). When present and carrying an isotonic fit,
@@ -478,6 +479,13 @@ class EmbeddingRetriever:
                 # examples, silently (no exception, no fallback)
                 _paired = [(a, k) for a, k in zip(accepted, keys)
                            if k in by_key]
+                if not _paired:
+                    # The cache builder never raises: a dead endpoint
+                    # over a cold cache was swallowed inside it and
+                    # reached here as no embedded rows for a non-empty
+                    # store — the same build failure the direct arm
+                    # arms the marker for.
+                    self._build_failed = True
                 self._accepted = [a for a, _k in _paired]
                 self._vectors = [by_key[k] for _a, k in _paired]
                 return
