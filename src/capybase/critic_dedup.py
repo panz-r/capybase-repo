@@ -49,9 +49,6 @@ def _critic_failure(
 # are treated as semantically EQUIVALENT (one is dropped, the more specific
 # kept). 0.90 is prior work's "same issue, different wording" threshold.
 _CRITIC_DEDUP_EQUIVALENT = 0.90
-# Below this, two flags address DIFFERENT failure modes (keep both). The band
-# 0.60–0.90 is "related but distinct" (keep both, specificity-ordered).
-_CRITIC_DEDUP_DIFFERENT = 0.60
 
 def _all_critic_warnings(validation: VerificationResult) -> list[VerificationWarning]:
     """Every ``verifier_model*`` warning (the full PoLL jury output).
@@ -89,9 +86,7 @@ def _dedupe_critic_warnings(
     across two semantically-identical instructions. This merges them:
 
     - cosine ≥ 0.90 → equivalent: keep the MORE SPECIFIC one (longer detail /
-      more dropped_units), drop the other.
-    - 0.60–0.90 → related-but-distinct: keep both, order by specificity.
-    - < 0.60 → different: keep both in original order.
+      more dropped_units), drop the other. Below the floor both flags survive.
 
     A single batch embed of the (≤ handful of) short flag texts. ``embedder=None``
     returns the list unchanged (the prior behavior — first-found only via
