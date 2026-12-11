@@ -13,9 +13,9 @@ The rules (S29-176/C3, made precise):
 - Classification: both sides mapped+strong+in order → TWO_SIDED_ANCHOR;
   exactly one side mapped+strong (or a file boundary) →
   ONE_SIDED_ANCHOR; mapped but weak/out-of-order → AMBIGUOUS; nothing
-  maps → UNMAPPED. For DELETE ops, when every deleted line survives
-  unchanged in T contiguously, the change is EXACT (the strongest
-  evidence: the deletion lands on lines that still exist).
+  maps → UNMAPPED. For DELETE or REPLACE ops, when every deleted line
+  survives unchanged in T contiguously, the change is EXACT (the
+  strongest evidence: the deletion lands on lines that still exist).
 """
 
 from __future__ import annotations
@@ -164,8 +164,9 @@ def classify_change(
     b_map = before is not None and before.target_line is not None
     a_map = after is not None and after.target_line is not None
 
-    # EXACT (deletes only): every deleted line survives unchanged in T,
-    # contiguously — the strongest evidence; the target span is real.
+    # EXACT (DELETE or REPLACE): every deleted line survives unchanged
+    # in T, contiguously — the strongest evidence; the target span is
+    # real.
     if hc.op in (ChangeOp.DELETE, ChangeOp.REPLACE) and hc.deleted_lines:
         t0 = pair_map.get(hc.source_span.start - 1)
         contiguous = t0 is not None

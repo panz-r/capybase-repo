@@ -216,11 +216,11 @@ def match_residual_units(evidence: list[dict],
     equals the triple's T-region AND its replayed side equals the
     triple's postimage, line-exactly. Whole-file units never match:
     their resolution IS the file and cannot splice into a localized
-    span. Returns ``{change_id: unit_id}``, or None when ANY residual
-    triple has no unique match — the granularity escape hatch (a unit
-    covering two changes, a change spanning part of a unit): the
-    caller declines to the resolver's own file, which is always
-    correct.
+    span. Returns ``{(path, change_id): unit_id}``, or None when ANY
+    residual triple has no unique match — the granularity escape
+    hatch (a unit covering two changes, a change spanning part of a
+    unit): the caller declines to the resolver's own file, which is
+    always correct.
 
     RR36-07 (RF-726): keyed ``(path, change_id)`` — RR28-13/RR25-30's
     law at the join itself. change_ids embed the SOURCE path, so two
