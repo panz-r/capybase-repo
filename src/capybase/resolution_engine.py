@@ -3067,14 +3067,17 @@ def build_resolve_prompt_variants(
     sides, structural anchor, JSON contract block, and CRITICAL rules. Only the
     *ordering and framing* of those parts differ:
 
-    - ``""``  (v0): the baseline ordering (intro → data → contract → rules).
+    - ``""``  (v0): the baseline composition — through
+      ``_compose_resolve_prompt`` (byte-identical to ``build_resolve_prompt``
+      under the active profile; BOTTOM spells intro → data → contract →
+      rules).
     - ``#v1`` (constraint-first): contract + rules BEFORE the data, so the model
       reads the output contract before the sides. Tests whether stating the
       constraint first improves faithfulness to the JSON/splice contract.
-    - ``#v2`` (minimal-diff priming): the baseline ordering with a one-line
-      steer prepended — "Prefer the smallest change that merges both intents;
-      do not reformat surrounding lines." The minimal-diff coder persona as a
-      sentence, not a separate template.
+    - ``#v2`` (minimal-diff priming): the baseline composition with a one-line
+      steer prepended to the intro — "Prefer the smallest change that merges
+      both intents; do not reformat surrounding lines." The minimal-diff coder
+      persona as a sentence, not a separate template.
 
     ``k`` clamps to the number of available variants. This is the Code-Roulette
     robustness lever: correct merges tend to be stable across these phrasings,
@@ -3085,10 +3088,19 @@ def build_resolve_prompt_variants(
     """
     p = _resolve_prompt_parts(unit, context, budget=budget)
     intro, data, contract, rules = p["intro"], p["data"], p["contract"], p["rules"]
+    # v0 and v2 restate the BASELINE composition, so they compose through the
+    # one composer: under a non-default instruction position a hand-spelled
+    # BOTTOM order would make the variant comparison read an order difference
+    # as a phrasing one. #v1 keeps its own spelling — constraint-first is its
+    # deliberate transform, not the profile's composition.
     variants: list[tuple[str, str]] = [
-        (intro + data + contract + rules, ""),                      # v0 baseline
+        (_compose_resolve_prompt(
+            active_profile(), intro=intro, data=data, contract=contract,
+            rules=rules), ""),                                      # v0 baseline
         (intro + contract + rules + data, "#v1"),                   # constraint-first
-        (_MINIMAL_DIFF_STEER + intro + data + contract + rules, "#v2"),  # minimal-diff
+        (_compose_resolve_prompt(
+            active_profile(), intro=_MINIMAL_DIFF_STEER + intro,
+            data=data, contract=contract, rules=rules), "#v2"),     # minimal-diff
     ]
     if k < len(variants):
         variants = variants[: max(1, k)]
@@ -3261,9 +3273,15 @@ def build_outline_resolve_prompt(
     # The full detail block: label it explicitly so the model knows the outline
     # is a summary and this is the authoritative source for exact text. The
     # contract + rules follow the detail; the outline preamble replaces the
-    # baseline intro so the model isn't told the task twice.
+    # baseline intro so the model isn't told the task twice. Composed through
+    # the one composer (preamble as the intro) so the profile's instruction
+    # position orders the contract/rules against the data the same way it
+    # does for the baseline prompt the variant is compared with.
     detail_header = "=== FULL DETAIL (use this for the exact merged text) ===\n\n"
-    prompt = outline_intro + outline + detail_header + data + contract + rules
+    prompt = _compose_resolve_prompt(
+        profile, intro=outline_intro + outline + detail_header,
+        data=data, contract=contract, rules=rules,
+    )
     return prompt, tag
 
 

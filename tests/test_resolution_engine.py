@@ -204,6 +204,38 @@ def test_variants_are_mutually_distinct():
     assert "smallest change that merges both intents" not in texts[0]
 
 
+def test_variants_and_outline_follow_the_profile_composition():
+    """Under a non-default instruction position the baseline variant and the
+    outline prompt must compose through the same composer as
+    build_resolve_prompt: a variant comparison holds the composition fixed
+    so only the phrasing differs. Hand-concatenating the BOTTOM ordering
+    shipped the data before the contract the baseline puts ahead of it —
+    an order difference read as a phrasing one."""
+    import capybase.prompt_profile as pp
+    from capybase.resolution_engine import build_outline_resolve_prompt
+    base = pp.active_profile()
+    u = _unit()
+    ctx = ResolveContextBuilder().build(u)
+    try:
+        pp.set_active_profile(pp.PromptProfile(
+            instruction_position=pp.InstructionPosition.TOP_HEAVY))
+        baseline = build_resolve_prompt(u, ctx)
+        v0_text, v0_suffix = build_resolve_prompt_variants(u, ctx, k=3)[0]
+        assert v0_suffix == ""
+        assert v0_text == baseline  # the baseline variant IS the baseline
+        assert "--- DATA PAYLOAD ---" in v0_text
+        outline_prompt, tag = build_outline_resolve_prompt(
+            u, ctx, profile=pp.PromptProfile(
+                instruction_position=pp.InstructionPosition.TOP_HEAVY,
+                outline=pp.OutlineMode.V1))
+        assert tag == "#outline.v1"
+        # the contract precedes the data, as TOP_HEAVY composes it
+        assert outline_prompt.index("Escape newlines as") < \
+            outline_prompt.index("CURRENT_UPSTREAM_SIDE body")
+    finally:
+        pp.set_active_profile(base)
+
+
 # --- diff3-refined sides (Step 1 wiring): prefer the minimized window ---
 
 
