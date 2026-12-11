@@ -9562,8 +9562,6 @@ _BLAME_SYMBOL_RES = (
                + r"([A-Za-z_][A-Za-z0-9_:]*)" + _BLAME_QC),
     re.compile(r"no declaration matches " + _BLAME_QO + "[^‘’']*?"
                r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|" + _BLAME_QC + r"|$)"),
-    re.compile(r"undefined reference to `([A-Za-z_][A-Za-z0-9_:]*)"
-               + _BLAME_QC),
 )
 
 
@@ -9607,6 +9605,13 @@ def parse_blame_symbols(diag_lines) -> dict:
                 continue  # the tag-quoted name here IS the class
             for m in rx.finditer(msg):
                 line_syms.append(m.group(1))
+        # the linker's lines ride the shared wording
+        # (linker_undefined_symbols — the one wording every
+        # build-output seat reads): the tuple's own binutils-only
+        # regex parsed no lld line ('undefined symbol: <name>'), and
+        # the screen found no undefined symbol on an lld-linked tree
+        # where the same line is attributed to the merge above
+        line_syms.extend(linker_undefined_symbols(msg))
         if fp:
             paths.add(fp)
         if not line_syms:

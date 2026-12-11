@@ -65,6 +65,30 @@ def test_m_symbols_parse_both_quote_styles():
     assert "gmake" not in " ".join(ev["symbols"])
 
 
+def test_m_lld_spelling_rides_the_shared_linker_wording():
+    """lld's linker line spells 'undefined symbol: <name>' — no
+    binutils 'undefined reference to' anywhere. The blame seat's
+    tuple regex knew only the binutils backtick form, so on an
+    lld-linked tree the screen parsed no undefined symbol at all,
+    while the same line a few hundred lines above (the causal-
+    authority arm) attributes the merge through
+    linker_undefined_symbols — THE ONE WORDING for the linker's
+    lines, read by every seat that classifies build output. The
+    blame seat now folds the shared function's symbols in; the
+    binutils spellings keep parsing (they are inside the shared
+    set)."""
+    ev = parse_blame_symbols([
+        "ld.lld: error: undefined symbol: helper_merge_fn"])
+    assert ev["symbols"] == {"helper_merge_fn"}
+    # the binutils forms keep parsing (controls; the backtick-
+    # closed one only parses through the shared set)
+    ev2 = parse_blame_symbols([
+        "src/net.c:88:2: error: undefined reference to `parser_init'",
+        "src/net.c:88:2: error: undefined reference to `other_fn`",
+    ])
+    assert ev2["symbols"] == {"parser_init", "other_fn"}
+
+
 def test_m_fires_on_sibling_era_gap():
     """0495's shape: sibling file, symbols absent from the authored
     content and BOTH parents — outside the merge's power, skip."""
