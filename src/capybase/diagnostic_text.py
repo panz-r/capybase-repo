@@ -119,8 +119,14 @@ def _python_find_mismatched_closer_line(text: str) -> "tuple[int, int] | None":
             continue
         if in_str:
             if ch == "\\":
+                if text[i + 1: i + 2] == "\n":
+                    # the escaped newline of a line-continued string:
+                    # a line boundary like any other
+                    line += 1
+                    col = 0
+                else:
+                    col += 2
                 i += 2
-                col += 2
                 continue
             if ch == in_str:
                 in_str = ""
