@@ -16680,7 +16680,6 @@ attach_brief_advisory(
         # failure S30-247 was written to kill). Ship safety was held
         # by the whole-file gates; the rung's OWN re-gate was a
         # no-op. It no longer is.
-        unit_new, cand_new = det[0]
         for unit_new, cand_new in det:
             try:
                 v = self.verification.verify(unit_new, cand_new)
