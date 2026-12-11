@@ -34,8 +34,7 @@ call-site migration is a provably safe swap):
    line of each resolvable tool's version output, joined with
    " | " in probe order (cargo/rustc, gcc, python3). Equivalence:
    same observable tool versions. The probing is environment work
-   (memoized, best-effort — the service hosts the JOIN + the
-   semantics; the probes stay where the environment lives).
+   (memoized, best-effort) that stays where the environment lives.
 6. TREE — git's tree object id itself, unhashed by us: the anchor
    every tree-scoped fingerprint composes with. Equivalence: git's
    own (content + structure). An oid IS its fingerprint.
@@ -60,8 +59,7 @@ import hashlib
 
 __all__ = [
     "command_fingerprint", "baseline_cache_key",
-    "candidate_fingerprint", "diagnostic_identity",
-    "diagnostic_ref_id", "toolchain_join",
+    "candidate_fingerprint", "diagnostic_ref_id",
 ]
 
 
