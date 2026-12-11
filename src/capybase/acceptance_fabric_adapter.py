@@ -175,9 +175,8 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
                              "duration_ms": oe.duration_ms}),
                 claims=[key])
         # the marker check's failure — the envelope carries only the
-        # SYNTAX oracle (its docstring over-promises), but the
-        # marker oracle's verdict rides the features
-        # _unit_evidence already read: a deterministic check that
+        # SYNTAX oracle, so the marker oracle's verdict rides the
+        # features _unit_evidence already read: a deterministic check that
         # FAILED is a proof-class contradiction (parity-critical —
         # tier C's other `broken` face)
         if ev.markers_remaining:

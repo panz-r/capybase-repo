@@ -375,8 +375,9 @@ def evidence_envelope(outcome) -> list[OracleEvidence]:
     Reads what the validators recorded (the RAN checks carry
     syntax_tool / syntax_duration_ms / syntax_scope; the unknown paths
     carry syntax_outcome) — a read-layer, not a validator rewrite.
-    Oracles without tool fingerprints (marker/brace checks) report with
-    their outcome and empty tool/duration.
+    The envelope carries ONLY the syntax/compile oracle row — marker
+    and brace checks never append (their verdicts ride the features;
+    the fabric adapter reads them there).
     """
     val = getattr(outcome, "validation", None)
     if val is None:
