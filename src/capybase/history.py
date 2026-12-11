@@ -345,10 +345,13 @@ class HistoryContext:
 
 def _region_name(name: str) -> str:
     """The symbol a region's name carries: what stands before its parameter
-    list and its generic arguments, the last path segment of that, without
-    the trailing punctuation of a declaration. Two seats read a region's
-    name in a commit's text — its subject and its diff — and each wrote
-    the three steps out."""
+    list and its generic arguments, the last whitespace-delimited token of
+    that — a dotted name keeps its whole path (``ConfigLoader.parse``,
+    ``ns::Foo::bar``; the separators are not cut), so both readers build
+    their needle from the full dotted spelling — without the trailing
+    punctuation of a declaration. Two seats read a region's name in a
+    commit's text — its subject and its diff — and each wrote the three
+    steps out."""
     name = (name or "").split("(")[0].split("<")[0].strip()
     name = name.split()[-1] if name else ""
     return name.rstrip(":=(<")
