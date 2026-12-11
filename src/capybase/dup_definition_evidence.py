@@ -480,6 +480,22 @@ def _enrich_duplicate_definition_failures(
     rest_defs = (_extract_definition_names(rest_lines)
                  if _extract_definition_names is not None else {})
 
+    def _rest_hit(fn: str) -> "tuple[int, str] | None":
+        # grep the excised rest-of-region lines and remap the hit back
+        # to the ORIGINAL file's coordinates (the region [s, e] was
+        # excised; lines after it shift down by its width). Both note
+        # passes ride this: grepping the full marker-laden orig_lines
+        # bound the FIRST match, the IN-REGION copy (the one the
+        # candidate is replacing), not the definition that lives
+        # outside the region.
+        hit = _find_def_context(rest_lines, fn)
+        if not hit:
+            return None
+        _ln, _ctx = hit
+        if ms is not None and _ln - 1 >= ms[0]:
+            _ln += ms[1] + 1 - ms[0]
+        return (_ln, _ctx)
+
     for f in validation.hard_failures:
         fmsg = getattr(f, "message", "") or ""
         if any(_tag in fmsg for _tag in _ENRICHED_TAGS):
@@ -500,15 +516,9 @@ def _enrich_duplicate_definition_failures(
         fm = _re_dup.search(r"::(\w+)\(", fmsg_n)
         if fm:
             fn = fm.group(1)
-            hit = _find_def_context(rest_lines, fn)
+            hit = _rest_hit(fn)
             if hit:
-                # remap the rest-of-region line number back to the
-                # ORIGINAL file's coordinates (the region [s, e] was
-                # excised; lines after it shift down by its width)
-                _ln, _ctx = hit
-                if ms is not None and _ln - 1 >= ms[0]:
-                    _ln += ms[1] + 1 - ms[0]
-                dupes[fn] = (_ln, _ctx)
+                dupes[fn] = hit
 
         # Pass 2: all candidate functions that already exist in the file.
         if _extract_definition_names is not None:
@@ -518,7 +528,7 @@ def _enrich_duplicate_definition_failures(
                     continue
                 if cname not in rest_defs:
                     continue
-                hit = _find_def_context(orig_lines, cname)
+                hit = _rest_hit(cname)
                 if hit:
                     dupes[cname] = hit
 
