@@ -70,10 +70,10 @@ def _whole_file_side_candidates(
     sqlite-0103: replayed_only_wf, 2 of 4319 — validated, then
     collapsed the buffer) both consumed rebuilt/synthetic whole-file
     units whose side texts were fragments. A non-empty span-None side
-    that fails the scaffold check (< 0.70 of the relevant
-    region's undisputed
-    scaffold; None below the judge's floor = honestly unjudgeable =
-    allowed) is DECLINED — the ladder continues without the pair, and
+    that fails the scaffold check (below FRAGMENT_GUARD_FLOOR of the
+    relevant region's undisputed scaffold; None below the judge's
+    floor = honestly unjudgeable = allowed) is DECLINED — the ladder
+    continues without the pair, and
     the decline rides the caller's journal via ``on_decline`` (the
     observable-decline law), never silence. Empty side texts pass
     (the whole-file delete path); span units pass untouched (their
