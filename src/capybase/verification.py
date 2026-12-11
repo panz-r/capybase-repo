@@ -10409,8 +10409,10 @@ class VerificationEngine:
         silently discarded (verify_file re-splices the un-deduped spans).
 
         ``whole_is_pristine_side`` states that ``whole_text`` is one of the
-        file's pristine sides, verbatim. Nothing in such a text is
-        merge-introduced, so it is its own baseline for the
+        file's pristine sides, verbatim, or a side-derived whole — the
+        side's own text plus content taken verbatim from the file's other
+        side (the F1 tier-2 micro-repair's patched side). Nothing in such
+        a text is merge-introduced, so it is its own baseline for the
         duplicate-definition and unreachable-code checks whatever
         ``original`` holds — the probe seats hand the marker-bearing
         original so the diagnostic delta can compare against the

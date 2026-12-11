@@ -180,7 +180,8 @@ def test_the_pristine_side_seats_name_the_side_they_verify():
     """Every seat that verifies a PRISTINE side as the whole text against
     the marker-bearing original names that side for the duplicate check —
     the F1 gates (the tier-1 takeover's check, the compile-clean probe of
-    both sides, the tier-2 ballot's check), the phase-2 whole-side
+    both sides, the tier-2 ballot's check, the tier-2 micro-repair's
+    re-verify of the side-derived patched whole), the phase-2 whole-side
     fallback, the no-progress rescue's compiling-side probe and the
     deletion-respect swap. Without the name the check measured the side
     against the pre-conflict base and vetoed compiling sides. (The seats
@@ -192,7 +193,8 @@ def test_the_pristine_side_seats_name_the_side_they_verify():
     from capybase import orchestrator
 
     # the texts the seats verify as a pristine side, by the name they carry
-    side_names = {"_f1_text", "_side_text", "_f2_text", "_np_st", "cur"}
+    side_names = {"_f1_text", "_side_text", "_f2_text", "_np_st", "cur",
+                  "_patched"}
     named = {}
     for node in ast.walk(ast.parse(inspect.getsource(orchestrator))):
         if not (isinstance(node, ast.Call)
@@ -214,10 +216,117 @@ def test_the_pristine_side_seats_name_the_side_they_verify():
         ("_f1_text", "units[0].original_worktree_text or _base_f1 or ''"),
         ("_side_text", "units[0].original_worktree_text or _base_f1 or ''"),
         ("_f2_text", "units[0].original_worktree_text or _base_f1 or ''"),
+        ("_patched", "units[0].original_worktree_text or _base_f1 or ''"),
         ("_side_text", "unit.original_worktree_text or _base_p2 or ''"),
         ("_np_st", "unit.original_worktree_text or _np_base or ''"),
         ("cur", "units[0].original_worktree_text or base_text"),
     }, set(named)
+
+
+def test_side_derived_micro_repair_whole_takes_the_pristine_exemption(
+        tmp_path):
+    """The tier-2 micro-repair re-verifies a side-DERIVED whole: the chosen
+    pristine side plus one declaration taken verbatim from the other
+    side. Nothing in that text is merge-introduced, so the re-verify must
+    buy the same exemption the seat's own first verify (and the tier-1
+    and Phase-B verifies, and the D11 fallback's ``pristine_side_texts``
+    spelling) already carry. Without it the re-verify measured the
+    patched side against the marker-blanked original, whose blanking
+    removes the side's own TEST rows: a micro-repair that FIXED the real
+    compile error (the undeclared ``helper_maker``, named by the
+    authoritative build oracle — the standalone gate tolerates
+    out-of-context resolution artifacts by doctrine) was declined on the
+    side's own gtest macros read as merge-introduced duplicates, and the
+    file fell to the wholesale-other-side fallback or the escalation.
+    This is the boundary the seat's two verify calls sit on, end to
+    end."""
+    if not _cc_available():
+        pytest.skip("the C++ parser is not available")
+    import shutil
+    if shutil.which("g++") is None:
+        pytest.skip("g++ not installed")
+    from capybase.config import ValidationConfig
+    from capybase.verification import (
+        VerificationEngine,
+        inject_symbol_declaration,
+        parse_missing_symbols,
+    )
+    marked = (
+        "#include <cstdio>\n"
+        "<<<<<<< CURRENT\n"
+        "=======\n"
+        "#define TEST(suite, name) void suite##_##name()\n"
+        "TEST(S, A) {}\n"
+        "TEST(S, B) {}\n"
+        "int main() {\n"
+        "    int v = helper_maker(3);\n"
+        "    return v;\n"
+        "}\n"
+        ">>>>>>> REPLAYED\n"
+    )
+    side = (
+        "#include <cstdio>\n"
+        "#define TEST(suite, name) void suite##_##name()\n"
+        "TEST(S, A) {}\n"
+        "TEST(S, B) {}\n"
+        "int main() {\n"
+        "    int v = helper_maker(3);\n"
+        "    return v;\n"
+        "}\n"
+    )
+    other = (
+        "#include <cstdio>\n"
+        "int helper_maker(int v);\n"
+        "int main() {\n"
+        "    int v = helper_maker(4) + 1;\n"
+        "    return v;\n"
+        "}\n"
+    )
+    # the authoritative whole-tree oracle (no out-of-context tolerance):
+    # the build command sees the resolved file at its real repo path
+    eng = VerificationEngine.default(
+        ValidationConfig(cc_build_command="g++ -fsyntax-only t.cc"))
+    root = str(tmp_path)
+    # the seat's first verify carries the exemption: it must fail on the
+    # REAL compile error (the undeclared helper_maker), not on the side's
+    # own rows
+    first = eng.verify_file("t.cc", "cpp", marked, [], repo_root=root,
+                            whole_text=side, whole_is_pristine_side=True)
+    assert not first.passed, [str(f.message) for f in first.hard_failures]
+    first_syn = [f for f in first.hard_failures if f.validator == "syntax"]
+    assert first_syn, [str(f.message) for f in first.hard_failures]
+    assert "helper_maker" in " ".join(f.message for f in first_syn)
+    # the micro-repair: the arm parses the missing symbol out of the
+    # first verify's messages and copies the declaration verbatim from
+    # the other side's text
+    syms = parse_missing_symbols(
+        "\n".join(str(f.message) for f in first_syn), "cpp")
+    assert syms == ["helper_maker"], syms
+    # the arm's line scan takes the first other-side line naming the
+    # symbol and ending with ";" — the prototype, verbatim
+    assert "int helper_maker(int v);" in other
+    patched = inject_symbol_declaration(side, "int helper_maker(int v);",
+                                        "cpp")
+    assert patched is not None and patched != side
+    # the re-verify WITHOUT the exemption — the seat's old spelling: the
+    # compile error is FIXED (no syntax failures), and what declines the
+    # whole is the side's own TEST rows read as merge-introduced
+    pv_no_keyword = eng.verify_file("t.cc", "cpp", marked, [], repo_root=root,
+                                    whole_text=patched)
+    assert not [f for f in pv_no_keyword.hard_failures
+                if f.validator == "syntax"], (
+        [str(f.message) for f in pv_no_keyword.hard_failures])
+    dupes = [f for f in pv_no_keyword.hard_failures
+             if f.validator == "duplicate_definition"]
+    assert dupes and all("TEST" in f.message for f in dupes), (
+        [str(f.message) for f in pv_no_keyword.hard_failures])
+    # with the exemption — the seat's fixed spelling — the side-derived
+    # whole is judged on the injection's own question: does it compile?
+    pv = eng.verify_file("t.cc", "cpp", marked, [], repo_root=root,
+                         whole_text=patched, whole_is_pristine_side=True)
+    assert pv.passed, (
+        f"the re-verify declined a side-derived whole: "
+        f"{[str(f.message) for f in pv.hard_failures]}")
 
 
 # ---------------------------------------------------------------------------

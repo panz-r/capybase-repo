@@ -14169,13 +14169,27 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                     _patched = inject_symbol_declaration(
                                                         _f2_text, _decl, language)
                                                     if _patched:
+                                                        # the patched text is
+                                                        # the side's own content
+                                                        # plus one line taken
+                                                        # verbatim from the other
+                                                        # side — nothing in it is
+                                                        # merge-introduced; the
+                                                        # re-verify answers only
+                                                        # the injection's own
+                                                        # question (does it
+                                                        # build?), the same
+                                                        # exemption this ladder's
+                                                        # three sibling verifies
+                                                        # carry
                                                         _pv2 = self.verification.verify_file(
                                                             path, language,
                                                             units[0].original_worktree_text
                                                             or _base_f1 or "",
                                                             [],
                                                             repo_root=str(self.git.repo),
-                                                            whole_text=_patched)
+                                                            whole_text=_patched,
+                                                            whole_is_pristine_side=True)
                                                         if _pv2.passed:
                                                             _f2_text = _patched
                                                             _f2_ok = True
