@@ -2447,17 +2447,14 @@ def _collapse_conflict_blocks(text: str, *, cut: str | None = None) -> str:
     from capybase.search_expansion import _conflict_interior
     lines = text.split("\n")
 
-    def _is(ln: str, mark: str) -> bool:
-        return ln.startswith(mark) and ln[len(mark):len(mark) + 1] in ("", " ")
-
     inside = _conflict_interior(lines)
     out: list[str] = []
     i = 0
     if cut == "head":
         closer = next((j for j, ln in enumerate(lines)
-                       if _is(ln, ">>>>>>>")), None)
+                       if is_marker_line(ln) == ">>>>>>>"), None)
         opener = next((j for j, ln in enumerate(lines)
-                       if _is(ln, "<<<<<<<")), None)
+                       if is_marker_line(ln) == "<<<<<<<"), None)
         if closer is not None and (opener is None or closer < opener):
             out += [_CONFLICT_SHOWN_ABOVE, lines[closer]]
             i = closer + 1
@@ -2465,8 +2462,10 @@ def _collapse_conflict_blocks(text: str, *, cut: str | None = None) -> str:
             return _CONFLICT_SHOWN_ABOVE
     while i < len(lines):
         ln = lines[i]
-        if (cut == "tail" and not inside[i] and _is(ln, "<<<<<<<")
-                and not any(_is(l, ">>>>>>>") for l in lines[i + 1:])):
+        if (cut == "tail" and not inside[i]
+                and is_marker_line(ln) == "<<<<<<<"
+                and not any(is_marker_line(l) == ">>>>>>>"
+                            for l in lines[i + 1:])):
             out += [ln, _CONFLICT_SHOWN_ABOVE]
             break
         if not inside[i]:

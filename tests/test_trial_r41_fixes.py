@@ -1287,6 +1287,21 @@ def test_fix12_only_a_sub_units_window_is_cut_by_its_own_block():
     assert _collapse_conflict_blocks(_SURROUND, cut="tail") == whole
 
 
+def test_fix12_a_crlf_windows_bare_marker_is_still_a_marker():
+    """The shared marker predicate strips a trailing carriage return; the
+    collapse's head/tail branches used a private spelling that did not, so
+    on a CRLF file an unlabeled marker was read as no marker: a head-cut
+    window returned the pointer alone and lost the closer and every line
+    after it, and a tail-cut window never collapsed at all."""
+    from capybase.resolution_engine import _collapse_conflict_blocks
+    crlf_head = "int rep_tail;\r\n>>>>>>>\r\n// tail\r\n"
+    out = _collapse_conflict_blocks(crlf_head, cut="head")
+    assert out.split("\n") == [_note(), ">>>>>>>\r", "// tail\r", ""]
+    crlf_tail = "// head\r\n<<<<<<<\r\nint cur;\r\n"
+    out = _collapse_conflict_blocks(crlf_tail, cut="tail")
+    assert out.split("\n") == ["// head\r", "<<<<<<<\r", _note()]
+
+
 def _sub_unit(index: int, span: tuple, siblings: list) -> ConflictUnit:
     return ConflictUnit(
         session_id="s", step_index=1, path="lib/a.cpp", language="cpp",
