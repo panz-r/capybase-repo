@@ -1158,7 +1158,6 @@ def conflict_scaffold_lines(conflict_text: str) -> list[str]:
     (<<<<<<< ... ======= ... >>>>>>>); content between the fences is
     the dispute, everything else is scaffold.
     """
-    out: list[str] = []
     # RR21-50: the CANONICAL marker parser's spans (exact-7 divider
     # discipline, diff3-aware) — the hand-rolled scan matched any
     # '======='-prefixed line, so an RST/Markdown underline inside
