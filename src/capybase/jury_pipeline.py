@@ -1098,16 +1098,24 @@ class JuryPipelineMixin:
                                     "claim(s)")},
                         step_index=self.step, path=path)
                 if (_still or _rejury_failed) and _blocking:
-                    self._write_jury_review_bundle(
-                        path, outcomes,
-                        reason_override=(
+                    if _rejury_failed:
+                        # a re-adjudication that could not run leaves no
+                        # outcome to list — the failure IS the reason
+                        # (the old "; claims: " tail joined over the
+                        # empty still-contradicted list and sent the
+                        # reviewer to a blocking bundle with no claim
+                        # and no reason beyond the exception's name)
+                        _reason = (
                             "jury objection survived the comment repair "
-                            + (f"({_rejury_failed}); claims: "
-                               if _rejury_failed else
-                               "(re-adjudicated still-contradicted); "
-                               "claims: ")
+                            f"({_rejury_failed})")
+                    else:
+                        _reason = (
+                            "jury objection survived the comment repair "
+                            "(re-adjudicated still-contradicted); claims: "
                             + "; ".join(f"{o.claim_id}: {o.reason[:120]}"
-                                        for o in _still)))
+                                        for o in _still))
+                    self._write_jury_review_bundle(
+                        path, outcomes, reason_override=_reason)
                     self.journal.emit(
                         "jury_enforce_blocked",
                         {"reason": "jury objection survived the comment "

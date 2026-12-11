@@ -270,6 +270,48 @@ class TestRR38_96DischargeMarker:
         assert "jury_counterexample_discharged" not in names
         assert "jury_enforce_blocked" in names
 
+    def test_a_failed_rejury_bundle_names_the_failure_no_claims_lead(self):
+        """(fails pre-fix): when the re-adjudication raised, the block
+        leg still wrote the bundle with a reason ending in '; claims: '
+        joined over the empty still-contradicted list — the reviewer
+        opened a blocking bundle and found no claim and no reason beyond
+        the exception's class name. The failure is the reason; the
+        '; claims: ' lead is only for outcomes actually listing claims
+        (the exhaustion route fixed the same misleading-empty artifact)."""
+        from capybase.jury_enforce import (
+            CommentCounterexample, CommentCounterexampleOutcome)
+        outcome = CommentCounterexampleOutcome(
+            route="comment_counterexample", claim_id="LC7.1",
+            lineage_id="LC7", effective_verdict="contradicted",
+            reason="disputed claim",
+            counterexample=CommentCounterexample(
+                lineage_id="LC7", claim_id="LC7.1",
+                disputed_claim="the invariant", verdict_category="CONTRADICTED",
+                disposition="remove",
+                validation_failure="the precise failure to address"))
+        orch = self._orch()
+        orch._jury_driven_comment_reloop = lambda *a, **k: (
+            "NEW", SimpleNamespace(
+                succeeded=True, buffer="NEW",
+                final_plan=SimpleNamespace(actions=[]),
+                last_feedback=[]))
+
+        def _rejury(*a, **k):
+            raise RuntimeError("sink down")
+        orch._run_jury = _rejury
+        captured = {}
+        orch._write_jury_review_bundle = (
+            lambda path, outcomes, reason_override=None:
+            captured.update(reason=reason_override))
+        out = Orchestrator._apply_jury_enforcement(
+            orch, "f.py", "CONDEMNED", [], [], "python", "orig",
+            [outcome], pre_comment_buffer="FROZEN")
+        assert out is None
+        assert "f.py" in orch._jury_blocked_paths
+        assert captured["reason"] == (
+            "jury objection survived the comment repair "
+            "(re-adjudication raised RuntimeError)")
+
 
 class TestRR38_103UntestedConsumers:
     """redundant_support counted a producer's consumption over
