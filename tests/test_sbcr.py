@@ -109,6 +109,30 @@ def test_balance_zero_when_one_side_empty():
     assert balance(_unit("", "a", base="")) == 0.0
 
 
+def test_balance_reads_the_accessor_grain_the_vector_derives_from():
+    """(fails pre-fix): balance measured the RAW marker sides while
+    conflict_features derived its balance from the accessor's texts
+    (the diff3-refined triple when present) — a refined hunk narrower
+    than its marker block carried two balances in one run, and the
+    accept gate's number could contradict the unit's own feature
+    vector across the threshold (defer on a number the vector calls
+    balanced, or accept against it). The gate's balance reads the
+    same grain the vector does."""
+    u = _unit("a\nb", "\n".join(f"r{i}" for i in range(10)), base="b0")
+    u.structural_metadata["diff3_refined"] = {
+        "current": "a\nb\nc",
+        "base": "b0",
+        "replayed": "r0\nr1\nr2",
+    }
+    # raw grain: 2 vs 10 -> 0.2 (imbalanced — would defer to the LLM);
+    # refined grain: 3 vs 3 -> 1.0 (balanced — would accept): the two
+    # grains straddle any sane accept threshold.
+    from capybase.conflict_extractor import conflict_features
+    feats = conflict_features(u)
+    assert feats["balance"] == pytest.approx(1.0)
+    assert balance(u) == feats["balance"]
+
+
 # ---------------------------------------------------------------------------
 # Search space
 # ---------------------------------------------------------------------------

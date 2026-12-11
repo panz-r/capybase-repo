@@ -2062,9 +2062,11 @@ def conflict_features(unit: ConflictUnit) -> dict[str, float | int | str | bool]
     rep_n = sum(1 for ln in rep if ln.strip())
     # One grain for both balance measures: derive balance from the same
     # counts imbalance_ratio uses (the refined triple when present).
-    # sbcr.balance re-read the RAW marker sides, so a refined hunk
-    # narrower than its marker block carried two different answers to
-    # "how imbalanced is this conflict" in one vector. Same formula
+    # sbcr.balance reads the same accessor, so the accept gate and this
+    # vector answer "how imbalanced is this conflict" with one number
+    # (it re-read the RAW marker sides before — a refined hunk
+    # narrower than its marker block then carried two different
+    # answers in one run). Same formula
     # (min/max over non-blank line counts; a 0-count side is the
     # degenerate 0.0 the SBCR gate's own definition returns).
     bal = (min(cur_n, rep_n) / max(cur_n, rep_n)

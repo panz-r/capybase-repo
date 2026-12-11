@@ -314,11 +314,17 @@ def balance(unit: ConflictUnit) -> float:
     uses this to decide whether an SBCR result is accepted outright (balanced)
     or treated as advisory while the LLM runs (imbalanced).
 
-    Pure function of the unit's current/replayed side texts; no I/O. Returns 0.0
+    Pure function of the unit's side texts at the accessor's grain (the
+    diff3-refined triple when present, else the raw sides) — the same texts
+    ``conflict_features`` derives its balance from, so the accept gate and
+    the unit's feature vector answer "how imbalanced" with one number; no
+    I/O. Returns 0.0
     if either side is empty (those are degenerate — SBCR declines anyway).
     """
-    cur = _nonblank_lines(unit.current.text or "")
-    rep = _nonblank_lines(unit.replayed.text or "")
+    from capybase.conflict_extractor import _unit_side_texts
+    cur_t, _base_t, rep_t = _unit_side_texts(unit)
+    cur = _nonblank_lines(cur_t)
+    rep = _nonblank_lines(rep_t)
     if cur == 0 or rep == 0:
         return 0.0
     return min(cur, rep) / max(cur, rep)
