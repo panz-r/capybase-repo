@@ -11096,7 +11096,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         from capybase.arity_repair import try_arity_repair
         return try_arity_repair(
             self, path, language, original, units, accepted, buffer,
-            file_validation, composed_ranges)
+            file_validation, composed_ranges,
+            wall_deadline=wall_deadline)
 
     def _try_context_merge(
         self, path, language, original, units, accepted, buffer,

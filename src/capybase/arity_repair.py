@@ -336,9 +336,15 @@ def _repair_lines(call: dict, replacement: str, lines: list[str]) -> list[str]:
 
 
 def try_arity_repair(orch, path, language, original, units, accepted, buffer,
-                     file_validation, composed_ranges) -> tuple | None:
+                     file_validation, composed_ranges,
+                     wall_deadline=None) -> tuple | None:
     """The rung. ``([(unit, cand)], merged_buffer)`` when the corrected call
-    passes the whole-file gate, else None (journaled). Never raises."""
+    passes the whole-file gate, else None (journaled). Never raises.
+    ``wall_deadline`` (the file's wall, threaded from the wrapper) gates
+    every prompt/reply leg's opening, not just the entry door."""
+    def _wall_spent() -> bool:
+        return (wall_deadline is not None
+                and orch._wall_active_now() >= wall_deadline)
     def _decline(stage, reason, **extra):
         try:
             orch.journal.emit(
@@ -399,6 +405,12 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
         # bounded re-ask; the gate judges whatever comes back.
         replacement, finish, raw, asks = None, "", "", 0
         for _attempt in (1, 2):
+            if _attempt == 2 and _wall_spent():
+                # the re-ask is a prompt/reply leg like the first: the
+                # entry door cleared the wall, the first leg (and its
+                # build) may have spent past it
+                _decline("reply", "wall_deadline_exhausted", asks=asks)
+                return None
             resp = engine.raw_complete(prompt, json_mode=True,
                                        max_tokens=ask)
             asks += 1
@@ -451,6 +463,12 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
         try:
             check = _verify_buf(merged)
             if not check.passed:
+                if _wall_spent():
+                    # the compiler-feedback re-ask is a prompt/reply leg
+                    # too: the verify build may have spent past the wall
+                    # the entry door cleared
+                    _decline("verify", "wall_deadline_exhausted", asks=asks)
+                    return None
                 err1 = _failure_summary(check)
                 retry_prompt = (
                     f"{prompt}\n\n"
