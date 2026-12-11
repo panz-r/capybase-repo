@@ -1122,6 +1122,35 @@ def build_comment_reconcile_prompt(
     return "\n".join(lines)
 
 
+def _disposition_tally(
+    actions: list, skipped_actions: list | None = None,
+) -> dict:
+    """The disposition counts for a plan's actions and its skip tuples.
+
+    S31F-FU4: the §13 report and the ``comment_reconciled`` journal event
+    both count what ACTUALLY happened — cap-skipped mutations (kept in
+    place) move from their operation's tally to the kept tally. One
+    helper answers both seats so an exclusion rule edited at one of them
+    cannot desynchronize the journal from the report.
+    """
+    skips = [s for s in (skipped_actions or [])
+             if isinstance(s, (tuple, list)) and len(s) == 4]
+    skip_by_op: dict[str, int] = {}
+    for _cause, _lid, _op, _rln in skips:
+        skip_by_op[_op] = skip_by_op.get(_op, 0) + 1
+    kept = sum(1 for a in actions if a.operation in ("keep", "preserve_verbatim"))
+    rewritten = sum(1 for a in actions if a.operation == "rewrite") - skip_by_op.get("rewrite", 0)
+    moved = sum(1 for a in actions if a.operation == "move") - skip_by_op.get("move", 0)
+    merged = sum(1 for a in actions if a.operation == "merge") - skip_by_op.get("merge", 0)
+    deleted = sum(1 for a in actions if a.operation == "delete") - skip_by_op.get("delete", 0)
+    kept += len(skips)  # a skipped mutation is a keep in effect
+    preserved = sum(1 for a in actions if a.operation == "preserve_verbatim")
+    return {
+        "kept": kept, "rewritten": rewritten, "moved": moved,
+        "merged": merged, "deleted": deleted, "preserved": preserved,
+    }
+
+
 def render_reconciliation_report(
     *,
     plan: CommentPlan | None = None,
@@ -1152,17 +1181,15 @@ def render_reconciliation_report(
     # real lineage was ever excluded and cap-skipped mutations
     # rendered BOTH as skips and as notable decisions taken.
     _skip_ids = {s[1] for s in _skipped}
-    _skip_by_op: dict[str, int] = {}
-    for _cause, _lid, _op, _rln in _skipped:
-        _skip_by_op[_op] = _skip_by_op.get(_op, 0) + 1
-    # Tally dispositions.
-    kept = sum(1 for a in actions if a.operation in ("keep", "preserve_verbatim"))
-    rewritten = sum(1 for a in actions if a.operation == "rewrite") - _skip_by_op.get("rewrite", 0)
-    moved = sum(1 for a in actions if a.operation == "move") - _skip_by_op.get("move", 0)
-    merged = sum(1 for a in actions if a.operation == "merge") - _skip_by_op.get("merge", 0)
-    deleted = sum(1 for a in actions if a.operation == "delete") - _skip_by_op.get("delete", 0)
-    kept += len(_skipped)  # a skipped mutation is a keep in effect
-    preserved = sum(1 for a in actions if a.operation == "preserve_verbatim")
+    # Tally dispositions — the same helper the comment_reconciled journal
+    # event counts through, so the two can never disagree.
+    _tally = _disposition_tally(actions, _skipped)
+    kept = _tally["kept"]
+    rewritten = _tally["rewritten"]
+    moved = _tally["moved"]
+    merged = _tally["merged"]
+    deleted = _tally["deleted"]
+    preserved = _tally["preserved"]
 
     lines: list[str] = ["## Comment reconciliation"]
     if not succeeded:
@@ -1663,18 +1690,11 @@ def run_comment_cegis(
                 "reason": COMMENT_SKIP_REASONS.get(
                     _cause, f"action skipped ({_cause}) — kept in place"),
             }))
-        _skip_by_op: dict[str, int] = {}
-        for _cause, _lid, _op, _rln in _skipped_actions:
-            _skip_by_op[_op] = _skip_by_op.get(_op, 0) + 1
-        kept = sum(1 for a in plan.actions if a.operation in ("keep", "preserve_verbatim"))
-        rewritten = sum(1 for a in plan.actions if a.operation == "rewrite") - _skip_by_op.get("rewrite", 0)
-        moved = sum(1 for a in plan.actions if a.operation == "move") - _skip_by_op.get("move", 0)
-        merged = sum(1 for a in plan.actions if a.operation == "merge") - _skip_by_op.get("merge", 0)
-        deleted = sum(1 for a in plan.actions if a.operation == "delete") - _skip_by_op.get("delete", 0)
-        kept += len(_skipped_actions)  # a skipped mutation is a keep in effect
+        _tally = _disposition_tally(plan.actions, _skipped_actions)
         counts = {
-            "kept": kept, "rewritten": rewritten, "moved": moved,
-            "merged": merged, "deleted": deleted, "attempts": attempts_made,
+            "kept": _tally["kept"], "rewritten": _tally["rewritten"],
+            "moved": _tally["moved"], "merged": _tally["merged"],
+            "deleted": _tally["deleted"], "attempts": attempts_made,
         }
         if _salvaged_partial:
             # S28-23 prong 1: the applied plan is a truncated response's
