@@ -19974,22 +19974,22 @@ attach_brief_advisory(prompt, _brief, _window)
         from capybase.adapters.parsers import normalize_model_nbsp
         patched_excerpt = normalize_model_nbsp(patched_excerpt, original)
         patched_lines = patched_excerpt.split("\n")
-        # The model was told to return the excerpt WITHOUT line-number
-        # prefixes; strip any it added anyway — but ONLY the EXPECTED
-        # prefix for each position (RR29-50): the unconditional
-        # r"^\s*\d+:\s?" strip mangled legitimate numeric-prefix code
-        # lines ("    404: 'Not Found'," became "    'Not Found'," —
-        # a dict literal became a SET DISPLAY: valid Python, different
-        # semantics, passing verify_file and shipping). The strip is
-        # the region round's shared stripper: its literal "N: " compare
-        # was the shape the region round was hardened against — it
-        # stripped NOTHING on a whitespace-echoed answer (a tab after
-        # the colon, indentation ahead of the number) and the numbered
-        # text shipped to the gate.
-        patched_lines = [
-            _strip_expected(ln, win_start + k + 1)
-            for k, ln in enumerate(patched_lines)
-        ]
+        # Strip echoed line-number prefixes ONLY when the answer's
+        # first line echoes the window's first number — a verbatim
+        # answer whose content lines legitimately start with "N:"
+        # (YAML keys, map literals) must not be mangled. The shared
+        # stripper matches any leading whitespace, so ungated it ate
+        # the prefix of an indented content line ("    404: 'Not
+        # Found'," became "    'Not Found',": valid Python, different
+        # semantics, passing verify_file and shipping) — a line the
+        # arm's literal "N: " compare could not touch at column 0.
+        # Within a gated strip the RR29-50 position law still applies.
+        if patched_lines and _re_mp.match(
+                rf"\s*{win_start + 1}:\s", patched_lines[0]):
+            patched_lines = [
+                _strip_expected(ln, win_start + k + 1)
+                for k, ln in enumerate(patched_lines)
+            ]
         if abs(len(patched_lines) - len(excerpt)) > max(8, len(excerpt) // 2):
             return None  # grossly different shape — not a micro patch
         new_buffer = "\n".join(

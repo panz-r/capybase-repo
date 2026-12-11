@@ -535,3 +535,67 @@ def test_eradication_still_declines_genuinely_divergent_copies():
     out = _try_duplicate_eradication_repair(
         [_redef_failure(4, "helper")], base, [(unit, _cand(unit, dup))], 0)
     assert out is None
+
+
+def test_micro_patch_strip_is_gated_on_a_first_line_echo(tmp_path):
+    """The number strip is gated like the region round's: a verbatim
+    answer whose FIRST line does not echo the window's first number is
+    never number-stripped. The shared stripper matches any leading
+    whitespace, so without the gate it ate the prefix of an indented
+    content line whose text begins with its own window number (a map
+    literal's "    404: 'Not Found'," became "    'Not Found',": valid
+    Python, different semantics) — a line the arm's old literal
+    column-0 compare could not touch."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from capybase.conflict_model import (
+        CandidateResolution,
+        ConflictSide,
+        ConflictUnit,
+        VerificationFailure,
+    )
+    from capybase.orchestrator import _resolved_buffer
+    from tests.conftest import git
+
+    repo = Path(tempfile.mkdtemp())
+    git(repo, "init", "-q", "-b", "main")
+
+    # 500 lines; 1-based line 404 is an indented map entry whose text
+    # begins with its own number; the error sits at line 405, inside
+    # the same +/-10 window and AFTER line 404 — so the answer's first
+    # line (1-based 395) is plain code: no echo, no gate, no strip.
+    lines = [f"y = {i}" for i in range(1, 404)]
+    lines.append("    404: 'Not Found',")
+    lines.append("    'missing': x,")
+    lines += [f"z = {i}" for i in range(405, 501)]
+    text = "\n".join(lines) + "\n"
+
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="app.py", language="python",
+        conflict_type="UU", unit_id="app.py:1:0", unit_kind="whole_file",
+        base=ConflictSide(label="BASE", text="x"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="y"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="z"),
+        original_worktree_text="y\nz\n", marker_span=None,
+    )
+    cand = CandidateResolution(
+        candidate_id="app.py:c1", unit_id=unit.unit_id, model_name="fake",
+        prompt_version="t", resolved_text=text,
+    )
+    assert _resolved_buffer("orig", [(unit, cand)]) == text  # splice sanity
+    failures = [VerificationFailure(
+        validator="build_test", severity="error",
+        message="app.py:405:9: error: 'missing' is not defined",
+    )]
+    # the model answers with the window VERBATIM (numbering-free)
+    answer = "\n".join(text.split("\n")[394:415])
+    orch, _client = _orch_with_client(
+        repo, [json.dumps({"resolved_text": answer})])
+    out = orch._micro_patch_repair(
+        "app.py", "orig", [(unit, cand)], failures)
+    assert out is not None
+    patched = out[0][1].resolved_text
+    # THE PIN: the verbatim answer ships back byte-identical — the
+    # indented "    404:" content line keeps its prefix
+    assert patched == text, patched.split("\n")[400:408]
