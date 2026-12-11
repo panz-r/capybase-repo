@@ -1225,8 +1225,8 @@ def render_reconciliation_report(
         lines.append("Skipped by the blast-radius cap (kept in place):")
         for _cause, _lid, _op, _rln in _cap_skips:
             lines.append(
-                f"- {_lid} {_op} SKIPPED ({_rln} lines > "
-                f"{COMMENT_ACTION_MAX_LINES}-line cap)")
+                f"- {_lid} {_op} SKIPPED "
+                f"({COMMENT_SKIP_REASONS['region_cap']}; {_rln} lines)")
         lines.append("")
     if _absent:
         lines.append("Skipped with no resolved ledger entry (kept in place):")

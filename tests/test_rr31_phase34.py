@@ -149,12 +149,15 @@ def test_rr31_12_skip_channels_are_cause_distinct():
         plan=plan, succeeded=True, attempts=1, skipped_actions=skipped)
     assert "no resolved ledger entry" in report
     assert "0 lines >" not in report
-    # control (green both sides): the cap skip keeps its wording
+    # control (green both sides): the cap skip renders the table's cap
+    # entry — the one wording, with the region's line count appended —
+    # never another cause's
     report2 = render_reconciliation_report(
         plan=plan, succeeded=True, attempts=1,
         skipped_actions=[("region_cap", "LC5", "delete",
                           COMMENT_ACTION_MAX_LINES + 100)])
-    assert f"{COMMENT_ACTION_MAX_LINES}-line cap" in report2
+    assert "region exceeds COMMENT_ACTION_MAX_LINES" in report2
+    assert f"; {COMMENT_ACTION_MAX_LINES + 100} lines" in report2
 
 
 # ---------------------------------------------------------------- 30
