@@ -116,12 +116,12 @@ def _ensure_lang_for_ext() -> dict:
     """Populate ``_LANG_FOR_EXT`` from the parser's extension map.
 
     Done lazily (first call) rather than at import time so
-    ``repair_graph`` imports without pulling in the adapter stack, the
-    way ``cross_commit._ensure_lang_maps`` does. The hand table this
-    replaces was already behind the catalog — ``.mjs``/``.cjs``/``.jsx``/
-    ``.tsx``/``.hh`` read as "text", so those files got no entity,
-    reference or include edge in the repair arc — while the parser's map
-    makes the arc track parser coverage by construction.
+    ``repair_graph`` imports without pulling in the adapter stack. The
+    hand table this replaces was already behind the catalog —
+    ``.mjs``/``.cjs``/``.jsx``/``.tsx``/``.hh`` read as "text", so those
+    files got no entity, reference or include edge in the repair arc —
+    while the parser's map makes the arc track parser coverage by
+    construction.
     """
     global _LANG_FOR_EXT
     if _LANG_FOR_EXT is None:

@@ -301,15 +301,15 @@ def test_evolution_degrades_when_parser_unavailable(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Multi-language coverage: the guardian now derives its language map
-# from the abstract parser, so it detects cross-commit breaks in every language
-# the parser supports — not just python/rust. Previously ``_LANG_BY_EXT`` mapped
+# Multi-language coverage: the guardian's path→language routing detects
+# cross-commit breaks in every language the parser supports — not just
+# python/rust. Previously the guardian's own extension map covered
 # only .py/.rs, silently no-op'ing the guardian for Go/JS/Java/etc.
 # ---------------------------------------------------------------------------
 
 
 def test_language_for_path_covers_all_parser_languages():
-    """The guardian's path→language map tracks the parser's coverage, not a
+    """The guardian's path→language routing tracks the parser's coverage, not a
     stale python/rust-only list. Go/Java/JS/C extensions all resolve."""
     from capybase.cross_commit import _language_for_path
     assert _language_for_path("main.go") == "go"

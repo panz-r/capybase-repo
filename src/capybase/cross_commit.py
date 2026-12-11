@@ -33,49 +33,22 @@ from typing import TYPE_CHECKING, Mapping
 if TYPE_CHECKING:
     from capybase.adapters.structural import Entity
 
-#: Languages the cross-commit guardian can build a defines/uses map for. Derived
-#: from the abstract parser's own family map so the guardian tracks parser
-#: coverage by construction — adding a language to the parser automatically
-#: extends the guardian here. The guardian is a no-op for other languages
-#: (degrades gracefully, like every structural check). Resolved lazily to avoid
-#: an import cycle at module load.
-_SUPPORTED_LANGUAGES: tuple[str, ...] | None = None
-_LANG_BY_EXT: dict[str, str] | None = None
-
-
-def _ensure_lang_maps() -> None:
-    """Populate ``_SUPPORTED_LANGUAGES`` / ``_LANG_BY_EXT`` from the parser.
-
-    Done lazily (first call) rather than at import time so ``cross_commit`` can
-    be imported without pulling in the adapter stack, mirroring the lazy
-    ``from capybase.adapters import structural`` pattern used throughout this
-    module.
-    """
-    global _SUPPORTED_LANGUAGES, _LANG_BY_EXT
-    if _LANG_BY_EXT is not None:
-        return
-    from capybase.adapters import abstract_parser
-    _SUPPORTED_LANGUAGES = tuple(abstract_parser._LANG_FAMILY.keys())
-    # The parser's ext→lang map is the source of truth; copy it so the guardian
-    # sees every extension the parser recognizes (.go/.java/.js/.ts/.c/.cpp/...).
-    _LANG_BY_EXT = dict(abstract_parser._EXT_LANG)
-
 
 def _language_for_path(path: str) -> str | None:
     """The canonical language for a file path, or None if unsupported.
 
-    Routes through the abstract parser's extension map, so the guardian covers
-    every language the grammar-free parser recognizes (Family A + Family B).
+    Routes through ``conflict_extractor.detect_language``'s extension
+    map and then gates on the abstract parser's ``detect_family``, so
+    the guardian covers every language the grammar-free parser
+    recognizes structurally (Family A + Family B).
     Returns None for unrecognized extensions — callers treat that as "no
     structural signal, skip this file" (the guardian degrades gracefully).
 
     Also gates on ``detect_family``: text/config formats (markdown, json, yaml,
     toml, shell) are in the consolidated extension map for language-tagging but
     have no structural family, so the guardian skips them — there are no
-    definitions to track in a markdown file. Fix #11 made the map the single
-    source of truth, which surfaced this distinction.
+    definitions to track in a markdown file.
     """
-    _ensure_lang_maps()
     # Route through the canonical detect_language (handles :line:col suffixes
     # in git conflict paths — the same bug that was fixed in conflict_extractor).
     from capybase.conflict_extractor import detect_language
