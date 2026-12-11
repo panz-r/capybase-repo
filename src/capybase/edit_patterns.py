@@ -306,8 +306,13 @@ def _extract_edit_pattern(base: str, resolved: str) -> list[tuple[str, str, str,
                 anchor_tok, op_type = bt[-1], "insert_after"
             else:
                 anchor_tok, op_type = "", "insert"
-            pattern.append((_token_category(anchor_tok), repl_cats,
-                            anchor_tok, op_type))
+            # an empty anchor stores an empty category: _token_category("")
+            # answers WS, which made the instantiate step's documented
+            # empty-anchor skip never fire (the op then anchored on the
+            # sibling's first whitespace token)
+            pattern.append(("" if anchor_tok == ""
+                            else _token_category(anchor_tok),
+                            repl_cats, anchor_tok, op_type))
         elif tag == "delete":
             base_cats = "\x00".join(_token_category(t) for t in bt[i1:i2])
             base_raw = "\x00".join(bt[i1:i2])
