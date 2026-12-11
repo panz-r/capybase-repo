@@ -366,3 +366,35 @@ def test_rr23_15_absurd_finite_walls_cannot_overflow_the_sums(
     assert w["total_mechanism_cost_wall_ms"] == huge  # second refused
     out = render_report(report)               # the verifier
     assert "Infinity" not in out and "NaN" not in out
+
+
+def test_the_harvest_scan_falls_back_to_the_journal_directory_for_id_less_events(
+        tmp_path):
+    """The id-less journal's fallback identity (the routing-dataset
+    fold's spelling): the canonical reader answers "" for an event
+    that carries no session_id, and this scan took that "" raw — its
+    dedup keys are global across journals and its per-journal anon
+    counter restarts at every journal, so two session directories'
+    id-less, seq-less events both took the first counter value (the
+    second journal's event vanishing as a copy of the first) and
+    every id-less event of every journal folded into one session
+    bucket. The journal's directory name stands in for the missing
+    id, at the dedup and at the per-session grouping."""
+    # two id-less, seq-less, step-less attempts: same "" sid, same
+    # restart-at-one anon counter — one dedup key between them
+    for name in ("s1", "s2"):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "journal.jsonl").write_text(
+            '{"event_type": "mechanism_attempt", '
+            '"payload": {"mechanism": "docs_union"}}\n',
+            encoding="utf-8")
+
+    from capybase.harvest_metrics import _scan_events
+
+    events, _unr = _scan_events([tmp_path])
+    assert len(events) == 2          # the second journal's event is
+    #                                  not a copy of the first's
+    rep = fold_harvest_report([tmp_path])
+    assert rep["sessions"] == 2      # one bucket per journal, not one
+    assert rep["cascade"]["mechanism_attempts"] == 2

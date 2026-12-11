@@ -144,8 +144,20 @@ def _scan_events(roots) -> "tuple[list, int]":
             rows, _unr = iter_journal_events(
                 journal, with_seq=True, count_unreadable=True)
             unreadable += _unr
+            # the routing-dataset fold's fallback: the canonical
+            # reader answers "" for an event with no session_id, and
+            # the id-less rows of every journal then shared one
+            # dedup-key head and one session bucket — the second
+            # journal's first anon/seq-less event read as a COPY of
+            # the first and vanished. The journal's directory name
+            # stands in, stamped on the event so the per-session
+            # grouping in the fold reads the same identity.
+            fallback_sid = journal.parent.name
             _anon = 0   # RR23-34's counter, this projection's own
             for sid, seq, _etype, _payload, raw in rows:
+                sid = sid or fallback_sid
+                if not str(raw.get("session_id") or ""):
+                    raw["session_id"] = fallback_sid
                 # routing_dataset's LAYERED key (the RR23-34 law): a
                 # real int seq is the identity; else step_index (both
                 # copies of a journal share it, so the copies-dedup
@@ -213,7 +225,9 @@ def fold_harvest_report(roots) -> dict:
     events, unreadable = _scan_events(roots)
 
     # per-session grouping (one journal per session by the
-    # dedup law; group by session_id)
+    # dedup law; group by session_id — the scan stamped the
+    # journal's directory name onto every id-less event, so the
+    # fallback identity reads here too)
     sessions: dict = {}
     for ev in events:
         sid = str(ev.get("session_id") or "")
