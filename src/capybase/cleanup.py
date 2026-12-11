@@ -405,8 +405,9 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     # rebase started after a prior capybase crash must never be aborted.
     if state_mtime > journal_mtime + 30:
         return ""
+    cmd = ABORT_COMMANDS["rebase"]
     r = subprocess.run(
-        ["git", "-C", str(repo), "rebase", "--abort"],
+        ["git", "-C", str(repo), *cmd],
         capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
         errors="replace", env=session_git_env())  # RR43-36 (RF-881)
     if r.returncode != 0 or git.operation_in_progress():
@@ -415,11 +416,12 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
 
 
 #: The git abort command per in-progress operation label — the ONE
-#: table. Used by the explicit --abort-in-progress escape hatch (the
-#: operator asserts the state is disposable; attribution-based aborts
-#: are rebase-only) and by the preflight's "finish or abort it first"
-#: hint (abort_hint), so the two cannot drift: bisect has no --abort,
-#: its exit is `git bisect reset`.
+#: table. Used by the attribution-based abort (rebase-only, by the
+#: table's own rebase entry), by the explicit --abort-in-progress
+#: escape hatch (the operator asserts the state is disposable) and by
+#: the preflight's "finish or abort it first" hint (abort_hint), so
+#: the three cannot drift: bisect has no --abort, its exit is
+#: `git bisect reset`.
 ABORT_COMMANDS = {
     "rebase": ["rebase", "--abort"],
     "merge": ["merge", "--abort"],
