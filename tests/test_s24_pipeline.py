@@ -461,6 +461,34 @@ def test_rr25_35_near_symmetric_declines_and_scoped_verdicts():
     assert got4 is not None and got4.metadata["side"] == "current"
 
 
+def test_churn_fallback_counts_only_the_named_sides():
+    """The churn fallback filters the verdict dictionary to the merge
+    sides with the same helper F1CompileCleanTakeover reads. It used
+    to count EVERY true key and then demand exactly the two sides, so
+    a third true entry beside them ('base': True — the shape the
+    compile-clean twin's own test feeds it) read as 'not exactly
+    both' and the fallback declined (latent: the orchestrator builds
+    the dictionaries with the two side keys only)."""
+    from capybase.mechanisms import ChurnFallbackTakeover
+    from capybase.pipeline import RepairExhaustedContext
+    base = "alpha = 1\nbeta = 2\ngamma = 3\n"
+    ctx = RepairExhaustedContext(
+        path="a.py", language="python", step_index=1,
+        sides={"current": "alpha = 2\nbeta = 2\ngamma = 3\n",
+               "replayed": "alpha = 1\nbeta = 3\ngamma = 3\n"},
+        base_text=base)
+    mech = ChurnFallbackTakeover()
+    mech.set_compiling_sides(
+        {"current": True, "replayed": True, "base": True})
+    result = mech.engage(ctx)
+    assert result is not None
+    assert result.metadata["side"] in ("current", "replayed")
+    # a side that did not compile still declines (control)
+    mech.set_compiling_sides(
+        {"current": True, "replayed": False, "base": True})
+    assert mech.engage(ctx) is None
+
+
 # ---------------------------------------------------------------------------
 # the orchestrator's Phase-A bracket: two switches in, both back out
 # ---------------------------------------------------------------------------

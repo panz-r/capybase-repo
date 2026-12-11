@@ -24,6 +24,22 @@ def _side_churn(base_text: str, side_text: str) -> int:
     return side_churn(base_text, side_text)
 
 
+#: The merge side names a compile-verdict dictionary may carry.
+_SIDE_NAMES = ("current", "replayed")
+
+
+def _compiling_named_sides(verdicts: dict[str, bool]) -> list[str]:
+    """The verdict keys that are true AND name a merge side — ONE
+    filter for both readers (F1CompileCleanTakeover,
+    ChurnFallbackTakeover). A verdict dictionary may carry other true
+    keys ('base': True beside the two — the shape the compile-clean
+    twin's own test feeds it); a reader that counts every true key
+    reads it as "not exactly both" and declines what both sides
+    compiled for."""
+    return [side for side, ok in verdicts.items()
+            if ok and side in _SIDE_NAMES]
+
+
 class F1Tier1Takeover:
     """F1 tier-1: deterministic near-one-sided takeover.
 
@@ -179,10 +195,7 @@ class F1CompileCleanTakeover:
                 and self._scope_path != ctx.path):
             return None  # another file's verdicts — not ours
 
-        compiling = [
-            side for side, ok in self._compiling_sides.items()
-            if ok and side in ("current", "replayed")
-        ]
+        compiling = _compiling_named_sides(self._compiling_sides)
         if len(compiling) != 1:
             return None  # 0 or 2 compiling sides → no clear winner
 
@@ -302,7 +315,7 @@ class ChurnFallbackTakeover:
         if (self._scope_path is not None
                 and self._scope_path != ctx.path):
             return None  # another file's verdicts — not ours
-        compiling = [s for s, ok in self._compiling_sides.items() if ok]
+        compiling = _compiling_named_sides(self._compiling_sides)
         if sorted(compiling) != ["current", "replayed"]:
             return None  # not exactly both — compile-clean/tier-2 territory
         from capybase.merge_intent import churn_near_tie, side_churn
