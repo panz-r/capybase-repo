@@ -113,6 +113,35 @@ def test_indblock_restores_the_side_carried_block(monkeypatch):
     assert "\n        return 1" in out[0][1].resolved_text
 
 
+def test_indblock_takes_the_indented_side_occurrence(monkeypatch):
+    # The side-scan matched ANY line whose stripped text equals the failed
+    # statement — `(A and B) or A`, the indentation test could never
+    # matter — so a module-level occurrence earlier in the side fed the
+    # block collector and its body spliced in place of the indented one
+    # this rung promises. The gate accepts only the indented occurrence's
+    # block, so the hijacked scan declines and the arc is lost.
+    orch = _orch("            return 1")
+    sides = {"current":
+             "else:\n        return 99\n"
+             "def g():\n    if z:\n        else:\n"
+             "            return 1\n"}
+    _bench_ladder(monkeypatch, orch, sides)
+    buf = ("def fit(self):\n    if self.ready:\n        return 1\n"
+           "    else:\n")
+    accepted = [(_unit("src/m.py", (0, 1)),
+                 _cand(buf, "c0"))]
+    fail = SimpleNamespace(
+        message="src/m.py:4:5: IndentationError: expected an indented "
+                "block after 'else' statement on line 4",
+        validator="syntax")
+    out = orch._whole_file_repair(
+        "src/m.py", accepted, buf, [fail], deterministic_only=True)
+    assert not _rung_errors(orch.journal, "indblock")
+    assert out is not None and out[0][1].candidate_id.endswith(":indblock")
+    assert "            return 1" in out[0][1].resolved_text
+    assert "        return 99" not in out[0][1].resolved_text
+
+
 def test_paren_closer_deletes_the_stray_closer(monkeypatch):
     orch = _orch("return sum(xs)\n")
     _bench_ladder(monkeypatch, orch, {})

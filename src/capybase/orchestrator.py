@@ -18014,9 +18014,9 @@ attach_brief_advisory(
             # `IndentationError: expected an indented block after 'else'
             # statement on line N` means the splice dropped the block body;
             # the sides carry it (zenodo-0019's oracle is one indented block
-            # away). Find the same statement in a side, take its following
-            # deeper-indented block, splice it after line N. Accept only on
-            # pass. Zero model requests.
+            # away). Find the same statement INDENTED in a side, take its
+            # following deeper-indented block, splice it after line N.
+            # Accept only on pass. Zero model requests.
             if (language == "python"
                     and f"indblock:{_sig}" not in _tried):
                 _tried.add(f"indblock:{_sig}")
@@ -18050,8 +18050,7 @@ attach_brief_advisory(
                                 for _si, _sl_ln in enumerate(_sl):
                                     if (_sl_ln.strip() == _ib_stmt_st
                                             and (_sl_ln.startswith("\t")
-                                                 or _sl_ln.startswith(" "))
-                                            or _sl_ln.strip() == _ib_stmt_st):
+                                                 or _sl_ln.startswith(" "))):
                                         _blk = []
                                         for _bl in _sl[_si + 1:]:
                                             if not _bl.strip():
