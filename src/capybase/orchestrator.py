@@ -7209,8 +7209,27 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return "fall_through"
         for path in sorted(set(unmerged) | set(results)):
             self.git._run_ok(["add", path], what=f"rescue stage {path}")
-        cont, _ = self.git.continue_rebase_seeded(
-            "capybase: rebase continuation (seeded)")
+        # FU-PH15-6 (a), the plan rescue's twin: a DIRTY TRACKED file
+        # (in-tree verification regenerating config.h.in) fails
+        # `git rebase --continue` without ever judging the landing —
+        # pre-stash exactly the run-loop continue's discipline, so a
+        # mere dirty file cannot convert a sound landing into a
+        # decline. Written back after the continue, as the run loop does.
+        _dirty = [f for f in self.git.dirty_tracked_files()
+                  if f not in set(unmerged) | set(results)]
+        _aside = None
+        if _dirty:
+            _aside = self._stash_dirty_for_continue(
+                _dirty, self._shadow_emit, "transport_rescue_stash",
+                {"commit": stopped})
+        # Bracketed as the run loop brackets its own: a continue that
+        # raises, or an interrupt inside it, still gives the stash back.
+        try:
+            cont, _ = self.git.continue_rebase_seeded(
+                "capybase: rebase continuation (seeded)")
+        finally:
+            self._return_after_continue(_aside, self._shadow_emit,
+                                        "transport_rescue_unstash")
         if not cont.ok:
             # A non-zero continue is NOT always a failure: git commits the
             # transported commit and keeps going — a stop at the NEXT
