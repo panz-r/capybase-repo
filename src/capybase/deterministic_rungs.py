@@ -154,7 +154,8 @@ def _try_deterministic_brace_repair(
     except Exception:  # noqa: BLE001 - splice may fail on bad spans
         return None, "splice_exception"
     # Language for comment-marker awareness (Python '#' vs Rust '//').
-    _lang = accepted[fault_idx][0].language if 0 <= fault_idx < len(accepted) else None
+    # The range guard above already returned, so the index is in range.
+    _lang = accepted[fault_idx][0].language
     if _brace_imbalance_line(spliced, _lang) is None:
         return None, "no_imbalance"  # not actually a brace imbalance; nothing to fix
     repaired = _try_balance_braces(spliced, _lang)
@@ -747,7 +748,8 @@ def _try_deterministic_preprocessor_repair(
         return None
     if fault_idx < 0 or fault_idx >= len(accepted):
         return None
-    _lang = accepted[fault_idx][0].language if 0 <= fault_idx < len(accepted) else None
+    # The range guard above already returned, so the index is in range.
+    _lang = accepted[fault_idx][0].language
     if not is_c_family(_lang):
         return None
     unit, _old_cand = accepted[fault_idx]
@@ -892,8 +894,6 @@ def _try_gcc_fixit_repair(
             continue
         line_idx = sl - 1
         line = lines[line_idx]
-        # Column is 1-based; convert to 0-based slice indices.
-        col_start = max(0, sc - 1)
         # If the fix-it spans multiple lines, only apply single-line fixes
         # (multi-line fix-its are rare and complex to apply safely).
         if sl != el:
