@@ -1617,12 +1617,12 @@ class VerifierModelValidator:
         if self._prompt_builder is not None:
             return self._prompt_builder(unit, candidate, context)
         from capybase.resolution_engine import build_verifier_prompt
-        # Phase 1 (critic guardrail): the deterministic assertion is injected
-        # unless the config disables it. The validator recomputes the same
+        # Phase 1 (critic guardrail): the deterministic assertion is always
+        # injected — no tree writes an opt-out, so the prompt builder's own
+        # default is the only switch. The validator recomputes the same
         # signal for the Phase 3 hard-backstop after parsing the verdict.
-        assertion_enabled = getattr(self, "_assertion_enabled", True)
         return build_verifier_prompt(
-            unit, candidate, context, assertion_enabled=assertion_enabled
+            unit, candidate, context, assertion_enabled=True
         )
 
     def verify(self, ctx: VerificationContext) -> VerificationCheckResult:
