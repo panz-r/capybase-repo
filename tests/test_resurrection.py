@@ -357,6 +357,34 @@ def test_scan_without_history_walk_still_flags_transient():
         assert len(findings) >= 1, "3-way check should flag without stability filter"
 
 
+def test_scan_without_history_records_unknown_not_stable():
+    """(fails pre-fix): with the history walk skipped (depth 0) — or
+    failed, its error swallowed into no sequence — every candidate took
+    the default 'stable' and the journal recorded 'stability: stable':
+    a verification that never ran, which a bundle reader takes for a
+    verified-stable deletion. The conservative alarm keeps its
+    direction (the flag fires on both values); the label records what
+    actually ran."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        rp = Path(d)
+        git(rp, "init", "-q", "-b", "main")
+        ctx = _build_resurrection_repo(rp)
+        g = GitBackend(rp)
+        findings = scan_resurrections(
+            g,
+            base_oid=ctx["base_oid"],
+            onto_oid=ctx["onto_oid"],
+            result_oid=ctx["result_oid"],
+            history_depth=0,
+        )
+        assert len(findings) >= 1
+        labels = [b.extra.get("stability")
+                  for f in findings for b in f.blocks]
+        assert labels and all(v == "unknown" for v in labels), labels
+
+
 def test_scan_stable_deletion_still_flagged_with_history():
     """A stable deletion (deleted and never re-added) is still flagged even with
     the history walk enabled."""

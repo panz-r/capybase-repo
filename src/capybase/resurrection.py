@@ -237,8 +237,15 @@ def scan_resurrections(
                         block_lines, blob_seq, min_coverage=min_coverage,
                     )
                 else:
-                    stability = "stable"  # no history available; can't refine
-                if stability == "stable":
+                    # no history available (depth 0, or the bounded walk
+                    # failed and its error swallowed into no sequence) —
+                    # the check did not run, so record UNKNOWN, never a
+                    # pass written as "stable" a bundle reader trusts
+                    stability = "unknown"
+                # flag on both: the conservative alarm is the direction
+                # (default-flagged); "unknown" marks a check that could
+                # not refine, not a verified-stable deletion
+                if stability in ("stable", "unknown"):
                     # Enrich the block with stability info for the journal.
                     enriched = ResurrectedBlock(
                         text=blk.text,
