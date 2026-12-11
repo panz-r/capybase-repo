@@ -18985,7 +18985,6 @@ attach_brief_advisory(
                     # every accept path below RETURNS, so reaching past
                     # the loop means no take; the C4b buffer hash gives a
                     # changed buffer its fresh attempt.
-                    _tried.add(f"alternation:{_sig}")
                     for _ac_idx in range(len(accepted)):
                         _acu0, _acc0 = accepted[_ac_idx]
                         _ac_frags = {
