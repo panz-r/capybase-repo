@@ -257,7 +257,10 @@ def test_rr22_08_decorated_decisions_parse_negations_abstain():
 def test_f1_pipeline_locals_initialized_and_guarded_before_tier2_and_churn():
     """An exception swallowed inside Phase A/B of the F1 block must not
     leave _sides_f1, _pipe, or _pipe_ctx unbound when the tier-2 or
-    churn-fallback legs execute."""
+    churn-fallback legs execute. The window runs from the trigger-check
+    event to the gate itself: a fixed character count went stale the
+    first time a comment and one more local (the churn fallback's
+    verdict, reset with the ladder's state) stood between the two."""
     from pathlib import Path
 
     src = (
@@ -265,11 +268,11 @@ def test_f1_pipeline_locals_initialized_and_guarded_before_tier2_and_churn():
         / "src/capybase/orchestrator.py"
     ).read_text(encoding="utf-8")
     i = src.index('"f1_tier1_trigger_check"')
-    head = src[i:i + 900]
+    head = src[i:src.index("if _f1_eligible:", i)]
     assert "_sides_f1 = None" in head
     assert "_pipe = None" in head
     assert "_pipe_ctx = None" in head
-    assert head.index("_pipe = None") < head.index("if _f1_eligible:")
+    assert "_compiling = None" in head
 
     j = src.index("_f2_side = None", i)
     t2 = src[j:j + 300]
