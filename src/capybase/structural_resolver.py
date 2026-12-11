@@ -5029,7 +5029,7 @@ def _appended_tail(base_items: list, side_items: list):
 def _rebuild_dict(
     base: str, entries: list[str], *,
     open_off: int | None = None, close_off: int | None = None,
-) -> str:
+) -> str | None:
     """Rebuild ``base``'s dict literal with the given ``entries`` (comma-joined).
 
     RR39-10: the span comes from the CALLER's masked locator
