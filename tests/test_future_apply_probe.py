@@ -571,3 +571,40 @@ def test_rr18_11_a_merge_commit_patch_is_skipped_not_fatal(
     # the merge is skipped, the future commit is still probed
     assert res.probed is True
     assert res.applies is True
+
+
+def test_rr18_11_id_line_future_patch_is_skipped_probe_stays_inconclusive(
+        repo: Path, monkeypatch):
+    """The FUTURE leg of the RR18-11 shape (fails pre-fix): some gits
+    answer diff-tree with the BARE oid line for a patch-less commit
+    (a merge preserved by --rebase-merges). The intervening leg skips
+    any buffer without ``diff --git``; the future leg skipped only an
+    EMPTY buffer, so the id line went to ``git apply --check``, which
+    exits 128 ('No valid patches in input') and reads as a failed
+    check — the probe answered probed=True, applies=False for a
+    commit whose patch never existed, and strict modes escalated. A
+    patch-less future buffer is SKIPPED like its twin: with nothing
+    testable the probe stays inconclusive (probed=False)."""
+    from capybase.git_backend import GitBackend
+
+    ctx = _build_probe_repo(repo)
+    gb = GitBackend(repo)
+    future_oid = ctx["future_oid"]
+
+    # Simulate the git that answers the bare oid line for a
+    # patch-less commit: only the id line, no diff --git.
+    monkeypatch.setattr(
+        gb, "commit_patch",
+        lambda oid: f"{oid}\n".encode() if oid == future_oid else b"")
+    res = future_apply_probe(
+        gb, resolved_path="cfg.py",
+        resolved_content=b"def parse():\n    return 2\n",
+        future_commits=[_commit(future_oid, ctx["current_oid"],
+                                "Rename parse to load_config",
+                                ["cfg.py"], 1)],
+    )
+    # The id-line buffer is not a patch: skipped — the probe stays
+    # inconclusive, never "does NOT apply cleanly" (pre-fix:
+    # probed=True, applies=False).
+    assert res.probed is False
+    assert res.applies is True

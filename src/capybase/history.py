@@ -817,7 +817,16 @@ def future_apply_probe(
         tested_any = False
         for commit in future_commits[:max_probes]:
             patch = git.commit_patch(commit.oid)
-            if not patch:
+            # RR18-11, the future leg (the twin of the intervening
+            # guard above): a patch-less buffer — empty, or the bare
+            # oid line some gits print for a merge — is not a patch.
+            # Handed to apply --check it aborts ('no valid patches'),
+            # and the probe answered "does NOT apply cleanly" for a
+            # commit whose patch never existed, which strict modes
+            # escalated. Skip it: with nothing testable the probe
+            # falls through to the inconclusive no-patch result.
+            if not patch or not patch.strip() \
+                    or b"diff --git" not in patch:
                 continue  # skip commits with no patch (advisory)
             tested_any = True
             applies = worktree_git.check_apply(patch, path_filter=resolved_path)
