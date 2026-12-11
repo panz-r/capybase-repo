@@ -370,8 +370,7 @@ class SqliteVecCache(VectorCache):
             with self.conn:
                 # RR57-92: dedup-by-key — every process re-ran add()
                 # over the same corpus and INSERTed duplicates without
-                # bound (a rebuild was the only check, and nothing
-                # called it). An already-present key skips.
+                # bound. An already-present key skips.
                 _have = {
                     r[0] for r in self.conn.execute(
                         "SELECT content_key FROM vec_examples").fetchall()}
