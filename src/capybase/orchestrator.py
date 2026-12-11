@@ -7415,12 +7415,32 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 return
             # install in one shot: restore-first clears the conflicted/
             # staged state to pristine HEAD (= T at this stop), then the
-            # constructed content lands and stages
+            # constructed content lands. S30-183: the landing snapshot
+            # goes BEFORE restore-first — `checkout HEAD -- path`
+            # collapses the index stages, and the gate's revert is only
+            # possible through these records — and THE LANDING GATE
+            # judges the constructed tree BEFORE the add commits it
+            # (the two whole-commit landings run the same gate; the
+            # pre-continue gate below is advisory when tests are not
+            # required). On a revert the helper has restored the
+            # snapshot's state: the resolver's own file stands and this
+            # transport declines to it.
+            _snap = self.git.snapshot_unmerged()
             for path, text in results.items():
                 self.git._run_ok(["checkout", "HEAD", "--", path],
                                  what=f"partial restore {path}")
                 self.git.write_worktree_file(
                     path, text.encode("utf-8", "surrogateescape"))
+            _gate, _gnote = self._transport_landing_gate(
+                _snap, list(results))
+            if _gate == "revert":
+                self._shadow_emit(
+                    "patch_map_partial_reverted",
+                    {"commit": stopped, "paths": sorted(results),
+                     "restored": _gnote != "restore_mismatch",
+                     "gate": "introduced_regressions"}, self.step)
+                return
+            for path, text in results.items():
                 self.git._run_ok(["add", path], what=f"partial stage {path}")
             # P19: the resolved residuals carry their mechanism's
             # provenance — the per-commit obligation breakdown the
