@@ -215,14 +215,24 @@ class AcceptancePolicy(DomainPolicy):
 
     def decide_keys(self, fabric, keys, *,
                     current: dict | None = None) -> Decision:
-        from capybase.acceptance_fabric_adapter import fabric_tier
+        from capybase.acceptance_fabric_adapter import (
+            TIER_B, TIER_DECISIONS, fabric_tier)
         # ``current`` is inapplicable today BY CONSTRUCTION: the
         # acceptance records carry no scope (nothing to stale). If
         # the acceptance adapter ever gains scoped records, this
         # policy must thread the world through fabric_tier.
         del current
+        # the vacuous face the sibling policies carry (RepairPolicy's
+        # NO_CLAIMS, ObligationPolicy's NO_OBLIGATIONS, CausalPolicy's
+        # NO_ASSERTIONS): an empty key set read "" as the candidate
+        # ref below and raised inside fabric_tier, where nothing is
+        # left to judge. The legacy policy's own answer is tier B —
+        # the same tier fabric_tier returns over an empty unit list.
+        if not keys:
+            return self._decision(TIER_DECISIONS[TIER_B], keys, (),
+                                  "tier-B")
         unit_ids = [k[1].split(":", 1)[1] for k in keys]
-        candidate = keys[0][2] if keys else ""
+        candidate = keys[0][2]
         tier, decision = fabric_tier(fabric, unit_ids, candidate)
         return self._decision(decision, keys,
                               _records(fabric, keys),

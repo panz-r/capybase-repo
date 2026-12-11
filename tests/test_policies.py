@@ -172,6 +172,22 @@ def test_acceptance_decide_names_an_unparseable_ref_loudly():
         AcceptancePolicy().decide(Fabric(), ["u1"], None)
 
 
+def test_acceptance_policy_empty_keys_take_the_vacuous_tier_b_arm():
+    """(fails pre-fix): a step whose accepted units were all
+    superseded hands decide() an empty key set — the derivation below
+    read "" as the candidate ref and fabric_tier's named refusal
+    raised, where the sibling policies each answer an empty key set
+    with a vacuous decision (NO_CLAIMS / NO_OBLIGATIONS /
+    NO_ASSERTIONS). Nothing is left to judge; the legacy policy's own
+    answer is tier B — the same tier fabric_tier returns over an
+    empty unit list."""
+    from capybase.acceptance import PROPOSE_FOR_REVIEW
+    d = AcceptancePolicy().decide(Fabric(), [], CAND)
+    assert d.result == PROPOSE_FOR_REVIEW
+    assert d.rule_path == "tier-B"
+    assert d.input_claims == () and d.evidence_ids == ()
+
+
 def test_replay_determinism_of_the_decisions():
     """Same evidence + same policy version => the identical decision
     trace — EF9's replay contract at the policy layer."""
