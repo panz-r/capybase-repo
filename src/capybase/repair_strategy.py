@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from capybase.hypothesis import EvolutionHypothesis, HypothesisGraph
+from capybase.adapters.language import is_header_path
 from capybase.decisions import (
     VERDICT_CONTRADICTED,
     VERDICT_INSUFFICIENT_EVIDENCE,
@@ -141,7 +142,9 @@ def synthesize(hypothesis: EvolutionHypothesis,
         obj = cv.claim.obj.symbol
         obj_site = cv.claim.obj.repo_path
         if pred in ("MOVED_TO", "RENAMED_TO"):
-            to_header = obj_site.endswith((".h", ".hpp", ".hh"))
+            # the language layer's header question, not a hand tuple —
+            # the catalog module is the extension authority
+            to_header = is_header_path(obj_site)
             if to_header:
                 kinds.append(STRATEGY_UPDATE_DECLARATION_DEFINITION)
             else:

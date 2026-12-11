@@ -168,6 +168,17 @@ _DERIVED = _DerivedViews.build(_LANGUAGE_CATALOG)
 #: the abstract parser's family dispatch both read this.
 EXTENSION_TO_LANGUAGE: dict[str, str] = _DERIVED.extension_to_language
 
+#: The C-family declaration homes. Spelled beside the catalog (the
+#: extension authority) so the next header suffix lands in this file,
+#: not in a per-call-site tuple that drifts from it.
+_HEADER_EXTENSIONS = (".h", ".hpp", ".hh")
+
+
+def is_header_path(path: str) -> bool:
+    """Whether ``path`` is a C-family header — a declaration home a
+    moved-to site updates, not a call site it adapts."""
+    return (path or "").endswith(_HEADER_EXTENSIONS)
+
 
 class LanguageAdapter(Protocol):
     """The pure, language-specific behavior a conflict/verification path needs.
