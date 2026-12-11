@@ -36,6 +36,9 @@ def no_provider(monkeypatch):
     (["manual"], ("capybase.orchestrator", "Orchestrator", "manual")),
     (["rebase", "HEAD"],
      ("capybase.candidate_ref", None, "run_candidate_rebase")),
+    # inspect drives the same fail-closed git plumbing as its three
+    # siblings, so a plumbing failure must get the same clean line.
+    (["inspect"], ("capybase.orchestrator", "Orchestrator", "inspect")),
 ])
 def test_a_git_error_from_the_run_is_one_clean_line_and_rc_2(
         tmp_path, monkeypatch, capsys, no_provider, argv, seam):

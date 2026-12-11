@@ -2237,7 +2237,18 @@ def main(argv: list[str] | None = None) -> int:
             _report, provider=getattr(args, "provider", None)))
 
     if args.command == "inspect":
-        result = orch.inspect()
+        # The same GitError boundary its three siblings run under: inspect
+        # gathers the unmerged paths through the backend's fail-closed
+        # raises, and a plumbing failure left main as a traceback with
+        # exit 1 — also the escalation code. It does not join the
+        # siblings' block below: that try sits inside the mutating-run
+        # lock, and inspect mutates nothing in the repo.
+        from capybase.git_backend import GitError
+        try:
+            result = orch.inspect()
+        except GitError as exc:
+            print(f"capybase: error: {exc}", file=sys.stderr)
+            return 2
         return 1 if result.escalated else 0
     from capybase.runlock import run_lock_guard
     if args.command in ("manual", "run", "rebase"):
