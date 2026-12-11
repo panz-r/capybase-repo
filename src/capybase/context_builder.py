@@ -139,7 +139,6 @@ class SharedBuilderCore:
         # removing a semicolon). Same two regexes as the message arms.
         _nes = detail.get("new_errors")
         if isinstance(_nes, list):
-            import re as _re_ne
             for ne in _nes:
                 if not isinstance(ne, str):
                     continue
@@ -147,13 +146,13 @@ class SharedBuilderCore:
                 # "line N" mention (a note, a quote, a hint) used to
                 # beat the compiler's own :N:M: coordinate in the
                 # same diagnostic.
-                m = _re_ne.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne)
+                m = re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne)
                 if m:
                     try:
                         return int(m.group(1))
                     except ValueError:
                         pass
-                m = _re_ne.search(r"line\s+(\d+)", ne)
+                m = re.search(r"line\s+(\d+)", ne)
                 if m:
                     try:
                         return int(m.group(1))
@@ -1141,10 +1140,9 @@ def _sanitize_subject(subject: str, max_len: int = 80) -> str:
     a malicious commit message can't break out of the quoted context or inject
     instructions the model might follow.
     """
-    import re as _re
     s = subject or ""
     # Remove control chars (except basic whitespace).
-    s = _re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)
     # Collapse internal newlines (a subject shouldn't span lines in the prompt).
     s = s.replace("\n", " ").replace("\r", " ")
     # Escape backticks so it can't break out of a code fence.
