@@ -4509,7 +4509,8 @@ def delimiter_failure_shape(messages: list[str]) -> str | None:
 
     Returns ``"delim"`` (unmatched paren/bracket), ``"brace"`` (mismatched
     closing delimiter / brace imbalance / unmatched brace), ``"pystring"``
-    (unterminated python triple-quoted string — S28-79), or ``None``.
+    (unterminated python triple-quoted string — S28-79), ``"pp"``
+    (unbalanced preprocessor conditional), or ``None``.
     Single source for both the candidate-level P6b check and the
     whole-file repair beam rung (s27-extend-21: they were two copies of
     the same string heuristics).
@@ -4548,7 +4549,7 @@ def splice_level_delimiter_repair(
     splice-safe for any caller.
 
     Returns ``(repaired_region, form)`` with form in ``{"delim", "brace",
-    "pystring"}``, or None when the messages aren't a repairable shape /
+    "pystring", "pp"}``, or None when the messages aren't a repairable shape /
     the repair didn't change anything / the extracted region is empty.
 
     Used by BOTH the candidate-level P6b check (unit validation failures)
