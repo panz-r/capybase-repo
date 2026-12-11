@@ -18674,6 +18674,16 @@ attach_brief_advisory(
                                 {"path": path, "line": _tq_line,
                                  "gate_still_fails": True},
                                 step_index=self.step, path=path)
+                        else:
+                            # the derivation found nothing to fix for the
+                            # detected line (no opener before it) — the
+                            # decline rides the journal like the sibling
+                            # rungs' derivation declines do
+                            self.journal.emit(
+                                "triple_quote_declined",
+                                {"path": path, "line": _tq_line,
+                                 "reason": "no_opener_before_detection_line"},
+                                step_index=self.step, path=path)
                 except Exception as _tq_exc:  # noqa: BLE001 — best-effort
                     try:
                         self.journal.emit(
