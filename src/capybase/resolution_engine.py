@@ -3296,7 +3296,6 @@ def retry_prompt_with_trims(
     attempt: int = 0,
     near_miss: bool = True,
     seam_candidate_text: str | None = None,
-    anti_reroll_repeats: int = 0,
 ) -> tuple[str, list[dict]]:
     """THE retry prompt (single implementation — audit-2 D1).
 
@@ -3346,7 +3345,9 @@ def retry_prompt_with_trims(
         _file_era_r = ""
     _header_caller_r = (unit.structural_metadata or {}).get(
         "header_caller_note", "") if unit.structural_metadata else ""
-    _anti_reroll_r = _anti_reroll_note(anti_reroll_repeats)
+    # The anti-reroll note is REPAIR-PATH ONLY (build_repair_prompt takes the
+    # knob): a retry cannot judge identity — the retry rounds never append to
+    # the attempt list the repeats count reads.
     prompt = f"""Your previous merge attempt was rejected. Fix it.
 
 {inner}
@@ -3358,7 +3359,6 @@ def retry_prompt_with_trims(
 {_file_era_r}
 {_header_caller_r}
 {_seam_note}
-{_anti_reroll_r}
 Address every failure above; do not repeat the mistake.
 """
     return prompt, parts["trims"]
