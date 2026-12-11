@@ -339,6 +339,86 @@ def test_repair_damage_reverted_rust_standalone(tmp_path, monkeypatch):
     assert res.resolved_text is None
 
 
+def test_revert_recheck_undecidable_is_no_evidence_python(tmp_path, monkeypatch):
+    """The revert's re-check must not read an undecidable py_compile run
+    as a clean one. The repaired text carries a real syntax error (the
+    stage honestly failed), but the re-check of the PRE-repair text hits
+    the ceiling (_py_compile_run -> None; _py_compile_errors then returns
+    None by its own contract) — and ``not None`` read as "clean", wiping
+    the failure and stamping syntax_passed=True from an oracle that never
+    finished. An undecidable re-check is no evidence in either direction."""
+    import capybase.verification as ver_mod
+    from capybase.verification import splice_all_resolutions
+    orig = (
+        "def a():\n"
+        "<<<<<<< H\n"
+        "    return {'k': 0}\n"
+        "=======\n"
+        "    return {}\n"
+        ">>>>>>> b\n"
+        "def broken(:\n"
+        "    pass\n"
+    )
+    resolved = "    return {'k': 1,\n"  # unclosed dict → brace repair
+    pre = splice_all_resolutions(orig, [(_span(orig), resolved)])
+    real_run = ver_mod._py_compile_run
+
+    def _ceiling_on_pre(src):
+        if src == pre:
+            return None  # the ceiling: undecidable, never a failure
+        return real_run(src)
+    monkeypatch.setattr(ver_mod, "_py_compile_run", _ceiling_on_pre)
+    eng = VerificationEngine.default(ValidationConfig())
+    res = eng.verify_file(
+        "pkg/mod.py", "python", orig, [(_span(orig), resolved)],
+        repo_root=str(tmp_path),
+    )
+    # the stage ran and honestly failed the repaired text
+    assert res.features.get("syntax_checked") is True, res.features
+    assert res.features.get("syntax_passed") is False, res.features
+    # the undecidable re-check is no evidence: no revert, no pass stamp
+    assert res.features.get("coherence_repair_reverted") is None, res.features
+    assert res.features.get("syntax_passed") is False, res.features
+
+
+def test_revert_does_not_fire_on_an_unknown_syntax_outcome(tmp_path, monkeypatch):
+    """The standalone-rust UNKNOWN contract records a declined oracle by
+    REMOVING syntax_passed (include_str! is undecidable from a temp copy,
+    so the rustc arm abstains). The revert trigger read the absent key as
+    a failure and its re-check — the same declined oracle — as a clean
+    pass: a repair was silently undone and a pass stamped that no oracle
+    produced. The trigger requires a RECORDED failure; an unknown
+    outcome never enters the adjudication."""
+    import shutil
+    if shutil.which("rustc") is None:
+        import pytest
+        pytest.skip("rustc not installed")
+    rs_orig = (
+        "fn a() -> usize {\n"
+        "<<<<<<< H\n"
+        "    let s = include_str!(\"docs.md\");\n"
+        "=======\n"
+        "    let s = \"x\";\n"
+        ">>>>>>> b\n"
+        "    s.len()\n"
+    )
+    # takes the include_str side; the file keeps its unclosed `fn` brace,
+    # so the brace rung repairs it — and the repair cannot lift the
+    # include_str! that makes rustc decline
+    resolved = "    let s = include_str!(\"docs.md\");\n    s.len()\n"
+    eng = VerificationEngine.default(ValidationConfig())
+    res = eng.verify_file(
+        "src/loose.rs", "rust", rs_orig, [(_span(rs_orig), resolved)],
+        repo_root=str(tmp_path),
+    )
+    # the oracle DECLINED (unknown contract), and a repair was applied
+    assert res.features.get("syntax_outcome") == "unknown", res.features
+    assert res.features.get("coherence_repair_applied") is True, res.features
+    # no recorded failure → no revert, and no pass the oracle never gave
+    assert res.features.get("coherence_repair_reverted") is None, res.features
+    assert res.features.get("syntax_passed") is not True, res.features
+
+
 def test_cargo_path_not_reverted(tmp_path, monkeypatch):
     """v1 exclusion: the cargo arm's damage state does NOT revert on
     standalone-rustc evidence (its own repairs adopt only on a

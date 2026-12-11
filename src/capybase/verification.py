@@ -7041,7 +7041,7 @@ def _compile_python(source: str) -> tuple[bool, str]:
     return False, tail
 
 
-def _py_compile_errors(source: str) -> list[str]:
+def _py_compile_errors(source: str) -> list[str] | None:
     """The list of py_compile error messages (one per diagnostic line).
 
     Unlike :func:`_compile_python` (which returns only the LAST error line for
@@ -11942,13 +11942,21 @@ class VerificationEngine:
         # duplicates aren't syntax errors — passed unexamined).
         if (features.get("coherence_repair_applied")
                 and features.get("syntax_checked")
-                and not features.get("syntax_passed")
+                # A RECORDED failure, not an absent key: the unknown
+                # contracts above record a declined oracle by REMOVING
+                # syntax_passed (the standalone-rust arm) — "the oracle
+                # never decided" is not a failure to adjudicate.
+                and features.get("syntax_passed") is False
                 and features.get("syntax_tool") not in (
                     "cargo", "cc_build_command", "compile_commands")):
             _pre_ok = False
             try:
                 if language == "python":
-                    _pre_ok = not _py_compile_errors(_pre_repair_whole)
+                    # The oracle's own contract: None = the run never
+                    # finished, never "no error" — an undecidable
+                    # re-check is no evidence for a revert either.
+                    _perrs = _py_compile_errors(_pre_repair_whole)
+                    _pre_ok = _perrs is not None and not _perrs
                     _revert_tool = "py_compile"
                 elif language == "rust":
                     from capybase.adapters.lsp import _resolve as _resolve_rs
@@ -11956,9 +11964,14 @@ class VerificationEngine:
                     if _rustc is not None:
                         _edition = (self.config.rust_edition
                                     or _infer_rust_edition(repo_root, path))
-                        _pre_ok, _ = _compile_rust(
+                        _pre_ok, _pmsg = _compile_rust(
                             _pre_repair_whole, rustc_path=_rustc,
                             edition=_edition)
+                        # The declined oracle answers (True, "… not
+                        # checked"): a pass it never ran to produce is
+                        # no evidence here, same as the gate's own sniff.
+                        _pre_ok = _pre_ok and "not checked" not in (
+                            _pmsg or "")
                     _revert_tool = "rustc"
                 elif is_c_family(language):
                     from capybase.adapters.lsp import _resolve as _resolve_cc
