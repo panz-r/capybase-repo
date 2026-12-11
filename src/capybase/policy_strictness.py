@@ -12,10 +12,13 @@ Modes (least → most cautious):
   decision stands. Bold is fine; the fallback catches a bad one.
 - ``ci`` — escalate anything the engine would accept that is NOT a deterministic
   merge or a high-confidence candidate.
-- ``unattended`` — the strictest: accept ONLY a deterministic merge, or a
-  candidate that clears ALL of: high self-reported confidence (≥ floor), no
-  dropped obligations (#3), no introduced diagnostics (#7), no needs-human /
-  low-confidence signal, and a classification band (#2) not in the escalate set.
+- ``unattended`` — the strictest: accept ONLY a deterministic merge that clears
+  the shared block reasons (no dropped obligations (#3), no introduced
+  diagnostics (#7), no needs-human flag, and a classification band (#2) not in
+  the escalate set), or a non-deterministic candidate that clears ALL of: high
+  self-reported confidence (≥ floor), no dropped obligations (#3), no
+  introduced diagnostics (#7), no needs-human / low-confidence signal, and a
+  classification band (#2) not in the escalate set.
 
 The wrapper consumes signals already on the candidate / validation result, so it
 adds no recomputation — it composes #2/#3/#7 into a single accept gate. The
@@ -103,7 +106,9 @@ class StrictnessPolicy:
         a non-LLM resolution. In interactive/dry_run: always accept (it passed
         validation). In ci/unattended: still accept a deterministic merge (it's
         the strongest evidence — no model judgment involved), UNLESS it dropped a
-        side obligation (#3) or introduced diagnostics (#7).
+        side obligation (#3), introduced diagnostics (#7), carries a needs-human
+        flag (the model feature or the candidate flag), or — unattended only —
+        sits in a band the escalate set names.
         """
         if not self.strict:
             return True, ""
