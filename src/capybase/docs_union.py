@@ -183,18 +183,35 @@ def propose_docs_union(
     # the entry silently vanished from the new section). Only ENTRY
     # lines: a structural line between additions (a section heading)
     # still splits — absorbing it would duplicate the heading.
+    # A NEW section's RST underline is the one carve-out: it is
+    # base-identical by construction (a run of one character the
+    # base file already carries), and it split the heading from its
+    # entries — the heading's own run held no entry line and was
+    # skipped, and the entries' run anchored above the new section
+    # and filed it under the old one. The underline rides when the
+    # line directly above it is a heading ONLY the replayed side
+    # added: a heading cur carries too drops from the block (one
+    # section, not two), and its underline must not travel alone.
+    # Every other base-identical structural line still splits a run.
     runs: list[list[int]] = []
     for i in added_idx:
         if runs and all(
                 not rep_norm[j]
                 or (rep_norm[j] in base_set
                     and _ENTRY_LINE.match(rep_lines[j]))
+                or (rep_norm[j] in base_set
+                    and _RST_UNDERLINE.match(rep_lines[j])
+                    and j > 0
+                    and rep_norm[j - 1]
+                    and rep_norm[j - 1] not in base_set
+                    and rep_norm[j - 1] not in cur_set)
                 for j in range(runs[-1][-1] + 1, i)):
             runs[-1].extend(range(runs[-1][-1] + 1, i + 1))
         else:
             runs.append([i])
-    # widen each run over interleaved blanks and adjacent structural
-    # lines (an underline/fence directly above/below an added line)
+    # widen each run over its interleaved blanks (blanks ONLY: the
+    # adjacent-underline case is the gap test's new-section clause
+    # above; every other structural line still splits a run)
     widened: list[list[int]] = []
     for run in runs:
         lo, hi = run[0], run[-1]

@@ -315,6 +315,51 @@ def test_rr23_30_a_title_anchor_binds_its_own_underline():
     assert res2.text.find("* c") < res2.text.find("end")
 
 
+def test_new_rst_section_keeps_its_heading_and_underline():
+    """(fails pre-fix): a replayed side's NEW section heading and its
+    underline split apart. The underline of a new section is usually
+    base-identical (underlines are runs of one character the base
+    file already carries), and the run builder absorbs a line between
+    two additions only when it is blank or a base-identical ENTRY
+    line — so the underline split the heading from its entries. The
+    heading's own run held no entry line and was skipped; the
+    entries' run took the nearest preceding base line for an anchor
+    and was spliced THERE: the proposal lost the new section entirely
+    and filed its entry under the old one (or under the file's title,
+    where changelogs run newest first). An RST underline rides the
+    run when the line directly above it is a heading the replayed
+    side added; other base-identical structural lines keep splitting
+    a run (a heading both sides reused would be carried twice)."""
+    from capybase.docs_union import propose_docs_union as P
+    base = "Changelog\n=========\n\n2.2.0\n-----\n- base entry\n"
+    cur = "Changelog\n=========\n\n2.2.0\n-----\n- base entry\n- cur entry\n"
+    # newest first: the new section rides ABOVE the old one
+    rep_top = ("Changelog\n=========\n\n2.3.0\n-----\n- new entry\n\n"
+               "2.2.0\n-----\n- base entry\n")
+    out = P("CHANGELOG.rst", base, cur, rep_top).text
+    assert "2.3.0" in out, out
+    assert "- new entry" in out, out
+    # the entry stands UNDER its section: heading, underline, entry,
+    # then the old section
+    assert out.index("2.3.0") < out.index("- new entry") < \
+        out.index("2.2.0"), out
+    # the heading keeps its own underline (its underline is
+    # base-identical to the old section's — the same run of '-')
+    lines = out.splitlines()
+    u = lines.index("2.3.0")
+    assert lines[u + 1].strip() and set(lines[u + 1]) <= {"-"}, out
+    # oldest last: the new section appended BELOW the old one
+    rep_bot = ("Changelog\n=========\n\n2.2.0\n-----\n- base entry\n\n"
+               "2.3.0\n-----\n- new entry\n")
+    out2 = P("CHANGELOG.rst", base, cur, rep_bot).text
+    assert "2.3.0" in out2, out2
+    assert out2.index("2.2.0") < out2.index("2.3.0") < \
+        out2.index("- new entry"), out2
+    lines2 = out2.splitlines()
+    u2 = lines2.index("2.3.0")
+    assert lines2[u2 + 1].strip() and set(lines2[u2 + 1]) <= {"-"}, out2
+
+
 def test_rr24_26_entry_counts_count_entries():
     """RR24-26 (fails pre-fix): replayed_entries was len(block) —
     the spliced block's PHYSICAL line count, headings/underlines/
