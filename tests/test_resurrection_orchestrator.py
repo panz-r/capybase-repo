@@ -394,3 +394,29 @@ def test_rr_f32_replayed_authored_content_never_reaches_handler(tmp_path):
         assert findings == [], (
             "replayed-AUTHORED content is convergent, not a resurrection "
             "finding — the scan's own filter owns the explained class")
+
+
+def test_run_driven_completion_scan_needs_a_backup_ref():
+    """A run()-driven session (the user started the rebase; the lazy
+    history path stashed the start and target from rebase-merge state)
+    never created a backup branch — the completion scan proceeded on the
+    default ``capybase/backup``, a ref that does not exist, and the
+    escalation's operator text and review bundle pointed the user at
+    it. The scan is rebase()-driven sessions' business: skip it when
+    the ref is unset, in the same guard as the start/target check."""
+    from types import SimpleNamespace as NS
+    orch = Orchestrator.__new__(Orchestrator)
+    orch._rebase_start_oid = "0" * 40
+    orch._rebase_target = "1" * 40
+    # NO _rebase_backup_ref: a run()-driven session never made one
+    orch.git = NS(head_oid=lambda: "2" * 40)
+    scans = []
+
+    def _scan(**kw):
+        scans.append(kw)
+        return []
+
+    orch._resurrection_scan = _scan
+    out = orch._run_resurrection_on_completion()
+    assert out is None
+    assert scans == []

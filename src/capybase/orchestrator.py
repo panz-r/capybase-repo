@@ -7999,9 +7999,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         """
         start_oid = getattr(self, "_rebase_start_oid", None)
         target = getattr(self, "_rebase_target", None)
-        backup_ref = getattr(self, "_rebase_backup_ref", "capybase/backup")
-        if not start_oid or not target:
-            return None  # not a rebase()-driven session; nothing to scan
+        backup_ref = getattr(self, "_rebase_backup_ref", None)
+        if not start_oid or not target or not backup_ref:
+            return None  # not a rebase()-driven session; the lazy history
+            # path stashes the start and target but never a backup ref, and
+            # naming the default would point the user at a branch that no
+            # run of this session created
         head_after = self.git.head_oid()
         findings = self._resurrection_scan(
             start_oid=start_oid, onto_oid=target, result_oid=head_after,
