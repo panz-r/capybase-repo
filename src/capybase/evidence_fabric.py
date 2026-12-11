@@ -837,8 +837,13 @@ def emit_decision(recorder, decision: Decision) -> None:
 
 def _claim_key(value) -> tuple[str, str, str]:
     """A Claim, its key tuple, or a 'P|S|O'-joined string — the
-    tolerant claim reference (attachments persist joined with '|' —
-    claim ids contain ':' but never '|')."""
+    tolerant claim reference. Attachments persist as structured
+    (P, S, O) triples (RR18-14: the pipe-joined key collided with
+    pipe-bearing TEXTS — symbol signatures 'int | str', Rust
+    closures '|x| ...' — and the split re-parse silently dropped
+    those attachments on load), so claim texts may carry '|' and
+    the string branch here is tolerance for OLD pipe-joined data,
+    never a persistence form."""
     if isinstance(value, Claim):
         return value.key
     if isinstance(value, tuple) and len(value) == 3:
