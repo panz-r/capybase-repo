@@ -733,7 +733,10 @@ def apply_profile(
     # every knob the profile may set, read by the name the tuple gives it
     updates: dict[str, Any] = {k: getattr(profile, k) for k in PROFILE_KNOBS}
     overridden = [k for k in PROFILE_KNOBS if getattr(model_cfg, k) != updates[k]]
-    # ``model_config_validate`` isn't needed; pydantic re-validates on construct.
+    # no explicit validation here: model_copy validates nothing in
+    # pydantic 2 — the knobs are safe because the profile was built
+    # through from_dict and problems(), which refuse an invalid knob
+    # at intake
     new_cfg = model_cfg.model_copy(update=updates)
     return new_cfg, overridden
 
