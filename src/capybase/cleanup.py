@@ -308,7 +308,7 @@ def _unfinished_capybase_session(repo: Path) -> tuple[str, float] | None:
     session is not a crash candidate — its leftover state is ordinary
     cleanable scaffolding, not an attribution for an in-progress rebase.
     """
-    sessions = repo / ".rebase-agent" / "sessions"
+    sessions = repo / STATE_DIR / "sessions"
     if not sessions.is_dir():
         return None
     best: tuple[str, float] | None = None
