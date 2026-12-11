@@ -248,9 +248,11 @@ def order_rungs(profile: RepairProfile) -> "tuple[tuple, list]":
     ranking rides the journal so the ordering is re-derivable.
     ORDERING ONLY: every rung still runs its unchanged
     guards, and a decline falls through exactly as before."""
-    subtask = {"template_fill": profile.strict_json,
-               "typed_plan": profile.typed_plan,
-               "replace_region": profile.exact_span}
+    # the rung->attribute mapping is RUNG_SUBTASK's alone: a synthesis
+    # rung added to SYNTHESIS_RUNGS needs one table entry, not a second
+    # spelling here (a local copy raised KeyError at the sort)
+    subtask = {r: getattr(profile, RUNG_SUBTASK[r])
+               for r in SYNTHESIS_RUNGS}
     ordered = sorted(SYNTHESIS_RUNGS,
                      key=lambda r: -subtask[r])
     ranking = [{"rung": r, "subtask": RUNG_SUBTASK[r],
