@@ -28194,7 +28194,7 @@ attach_brief_advisory(prompt, _brief, _window)
         buffer: str,
         result,
         accepted: list | None = None,
-    ) -> bool:
+    ) -> "bool | tuple | None":
         """Reject a both-rewrite file resolved to one side verbatim (WS4).
 
         sea-orm-0027 (unanimous, 3 runs): both sides rewrote ~36-69% of a
@@ -28214,7 +28214,12 @@ attach_brief_advisory(prompt, _brief, _window)
         own gating).
 
         Returns True when the step should escalate (reason set, bundle
-        written); False to continue staging.
+        written); False to continue staging. Beside the booleans it can
+        return one of the adjudication's two STAGING TUPLES the caller
+        stages in place of the wrong-side take: ``("flip", accepted,
+        buffer)`` (the adjudicator flipped to the other pristine side)
+        and ``("model_merge", accepted, buffer, validation)`` (the
+        confident-neither whole-file weave).
         """
         # EXTEND-95: a PRUNE buffer honors the dropped side by construction
         # (deletions pruned, verified whole-file) — no SILENT drop; the
