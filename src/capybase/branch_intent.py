@@ -63,14 +63,9 @@ _DEF_KEYWORDS: tuple[str, ...] = (
     "class", "const", "static", "interface", "type",
 )
 _KEYWORDS = "|".join(_DEF_KEYWORDS)
-# Definitions introduced/removed by a patch (def/fn/struct/class/etc.).
-_DEF_RE = re.compile(
-    r"^\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+"
-    r"(" + _IDENT + r")"
-)
 # Added/removed definition lines.
-# RR16-04: Go func + const/static join the family (the summary-level
-# regex above already carried const|static — the ADD/REM pair lagged).
+# RR16-04: Go func + const/static join the family (the keyword family
+# already carried const|static — the ADD/REM pair lagged).
 _ADD_DEF_RE = re.compile(r"^\+\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+(" + _IDENT + r")")
 _REM_DEF_RE = re.compile(r"^-\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+(" + _IDENT + r")")
 #: RR18-21: git stamps each hunk header with the ENCLOSING

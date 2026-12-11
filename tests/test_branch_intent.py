@@ -415,7 +415,7 @@ def test_rr23_21_export_and_scoped_pub_definitions_are_symbols():
     follows the `func` inside it), so `function` joins the set
     alongside interface/type."""
     from capybase.branch_intent import (
-        _ADD_DEF_RE, _DEF_RE, _HUNK_CTX_RE, _REM_DEF_RE,
+        _ADD_DEF_RE, _HUNK_CTX_RE, _REM_DEF_RE,
     )
     adds = {
         "+export function calculateTax(rate: number) {":
@@ -433,11 +433,9 @@ def test_rr23_21_export_and_scoped_pub_definitions_are_symbols():
     for line, name in adds.items():
         m = _ADD_DEF_RE.search(line)
         assert m and m.group(1) == name, line   # pre-fix: all None
-    # the removed mirror and the summary-level regex follow suit
+    # the removed mirror follows suit
     assert _REM_DEF_RE.search(
         "-export function calculateTax() {").group(1) == "calculateTax"
-    assert _DEF_RE.search(
-        "pub(crate) fn helper() {").group(1) == "helper"
     # hunk-header context: git stamps the enclosing def head with
     # the same qualifiers (RR18-21's channel, now qualifier-aware)
     assert _HUNK_CTX_RE.search(
