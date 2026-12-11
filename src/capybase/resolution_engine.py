@@ -1288,14 +1288,16 @@ def _semantic_change_block(unit: ConflictUnit) -> str:
             base, cur, rep = r_base, r_cur, r_rep
             refined_inputs = True
     # Whole-file-base guard (same cutoff as the extractor's
-    # _cached_entity_diff performance guard, which caches None for >200-line
-    # bases): when the base is still the whole file (no refinement recorded),
-    # the entity diff is meaningless AND the cache deliberately holds None —
-    # computing it live here would re-do exactly the work that guard exists
-    # to skip. Decline the block rather than render hundreds of bogus
-    # "removed entity" changes. Also protects the commit-role fallback below
-    # from parsing the whole file per prompt.
-    if base.count("\n") > 200:
+    # _cached_entity_diff performance guard, which caches None for bases
+    # over ENTITY_DIFF_MAX_BASE_LINES lines): when the base is still the
+    # whole file (no refinement recorded), the entity diff is meaningless
+    # AND the cache deliberately holds None — computing it live here would
+    # re-do exactly the work that guard exists to skip. Decline the block
+    # rather than render hundreds of bogus "removed entity" changes. Also
+    # protects the commit-role fallback below from parsing the whole file
+    # per prompt.
+    from capybase.conflict_extractor import ENTITY_DIFF_MAX_BASE_LINES
+    if base.count("\n") > ENTITY_DIFF_MAX_BASE_LINES:
         return ""
     try:
         # Read the cached entity diffs (computed once by conflict_features) so

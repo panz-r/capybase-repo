@@ -2216,7 +2216,7 @@ def _commit_change_type_of(
     # Performance guard: same as _cached_entity_diff. classify_commit_change
     # would compute its own semantic_diff (parsing 24K lines) when changes=None.
     base_line_count = (unit.base.text or "").count("\n")
-    if base_line_count > 200 and rep_changes is None:
+    if base_line_count > ENTITY_DIFF_MAX_BASE_LINES and rep_changes is None:
         return "unknown"
     try:
         from capybase.adapters import structural
@@ -2228,6 +2228,14 @@ def _commit_change_type_of(
         )
     except Exception:  # noqa: BLE001 - advisory feature
         return "unknown"
+
+
+# The whole-file-base cutoff for the entity diff: bases longer than this
+# many lines are whole-file marker units — the diff is meaningless and the
+# parse expensive. resolution_engine's entity-change block reads the same
+# cutoff so it never recomputes a diff this guard deliberately cached as
+# None.
+ENTITY_DIFF_MAX_BASE_LINES = 200
 
 
 def _cached_entity_diff(unit: ConflictUnit, side: str) -> list | None:
@@ -2260,7 +2268,7 @@ def _cached_entity_diff(unit: ConflictUnit, side: str) -> list | None:
     # units, adding 50+ seconds to extraction. The diff is meaningless anyway
     # (whole file vs 2-line hunk = everything deleted).
     base_line_count = (unit.base.text or "").count("\n")
-    if base_line_count > 200:
+    if base_line_count > ENTITY_DIFF_MAX_BASE_LINES:
         cache[side] = None
         return None
     try:
