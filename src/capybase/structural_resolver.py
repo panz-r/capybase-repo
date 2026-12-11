@@ -1374,16 +1374,19 @@ def _try_insertion_within_deletion(
         # the union: _binding_names for the ASSIGNMENT class + the
         # declaration keywords (the old six, plus the binding
         # keywords the report named — let/val/fn/type/enum/trait/
-        # interface/impl; class coverage _binding_names lacks). The
-        # blankers ride the unit's language: the no-language default
-        # is Family B (`#` comments), so on a C-family unit a
-        # declaration commented out in a /* */ block stayed readable
-        # and minted a phantom binding (over-declines only).
-        deleted_names = _binding_names(
-            _bc_p4(_bts_p4(deleted_block), lang)) | set(_re_p4.findall(
-            r"(?:def|class|function|struct|import|from|fn|let|val"
-            r"|type|enum|trait|interface|impl)\s+([A-Za-z_]\w*)",
-            deleted_block))
+        # interface/impl; class coverage _binding_names lacks). BOTH
+        # legs read the SAME blanked block — the blankers ride the
+        # unit's language (the no-language default is Family B, `#`
+        # comments), so on a C-family unit a declaration commented out
+        # in a /* */ block is not a binding for either leg. The regex
+        # on the RAW block minted the phantom name and over-declined
+        # the salvage.
+        _blanked_block = _bc_p4(_bts_p4(deleted_block), lang)
+        deleted_names = _binding_names(_blanked_block) | set(
+            _re_p4.findall(
+                r"(?:def|class|function|struct|import|from|fn|let|val"
+                r"|type|enum|trait|interface|impl)\s+([A-Za-z_]\w*)",
+                _blanked_block))
         # Only check names that were actually DELETED (not the survivors
         # the deleter kept — a reference to a surviving import is fine)
         surviving = set(dl_)  # lines the deleter kept

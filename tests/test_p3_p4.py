@@ -159,6 +159,45 @@ def test_commented_out_deleted_binding_does_not_decline_cpp():
         base2, deleter2, inserter2, lang="cpp") is None
 
 
+def test_commented_out_declaration_keyword_does_not_decline_cpp():
+    """The name union's second leg — the fallback declaration-keyword
+    regex — rides the SAME blanked deleted block the extractor gets.
+    The regex on the RAW block minted ``Widget`` from a declaration
+    commented out in a ``/* */`` block (the blankers only ever covered
+    the extractor leg), and an insertion referencing the name declined
+    as dependent on deleted content — over-decline only: the salvage
+    is self-contained, and the deflection is visible in the dispatch,
+    where the token rule owns the shape."""
+    base = "\n".join([
+        "render_frame();",
+        "/* class Widget {}; */",
+        "/* spare one */",
+        "/* spare two */",
+        "/* spare three */",
+        "/* spare four */",
+        "show_frame();",
+    ])
+    deleter = "render_frame();\nshow_frame();\n"
+    # a PURE insertion: every base line kept, the reference added
+    # strictly inside the deleted span (before the first survivor)
+    inserter = "\n".join([
+        "render_frame();",
+        "/* class Widget {}; */",
+        "/* spare one */",
+        "/* spare two */",
+        "/* spare three */",
+        "/* spare four */",
+        "Widget view;",
+        "show_frame();",
+    ]) + "\n"
+    out = _try_insertion_within_deletion(
+        base, deleter, inserter, lang="cpp")
+    assert out is not None, (
+        "a declaration inside a comment is not a binding — the insertion "
+        f"must not decline as dependent on deleted content: {out!r}")
+    assert "Widget view;" in out
+
+
 def test_no_deletion_declines():
     """No pure-deletion block on either side — decline."""
     base = "a\nb\nc\nd\ne\n"
