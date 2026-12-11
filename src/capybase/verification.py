@@ -12999,7 +12999,6 @@ class VerificationEngine:
 def _enabled_for(cfg: ValidationConfig, name: str) -> bool:
     table = {
         "no_conflict_markers": cfg.require_no_markers,
-        "whole_file_markers": cfg.require_no_markers,
         "exact_splice_scope": cfg.require_exact_splice_scope,
         "ast_preservation": cfg.require_ast_preservation,
         "preservation_heuristic": cfg.reject_if_copies_one_side,
@@ -13009,7 +13008,10 @@ def _enabled_for(cfg: ValidationConfig, name: str) -> bool:
         "obligation": cfg.reject_if_drops_obligation,
         "referenced_symbol_dropped": cfg.reject_if_drops_referenced_symbol,
         "needs_human": cfg.reject_if_model_needs_human,
-        "syntax": cfg.require_syntax_if_supported,
+        # No row for the syntax validators: their gates read
+        # require_syntax_if_supported at their own rungs (the whole-file
+        # gate's failures are tagged "syntax" but never route here — this
+        # table is consulted with a validator's name only).
         "verifier_model": getattr(cfg, "enable_verifier_model", True),
         "policy_gate": cfg.enable_policy_gate,
         "code_smell": cfg.enable_code_smell_checks,
