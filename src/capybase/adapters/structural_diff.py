@@ -183,7 +183,7 @@ class StructuralDiff3Way:
         modified it (TRIAL-R41 fix 7)."""
         return [a for a in self.aligned
                 if a.change_kind in _DELETE_MODIFY_KINDS
-                and a.kind != "module_stmt"]
+                and a.kind != KIND_MODULE_STMT]
 
     @property
     def required_units(self) -> list[str]:
@@ -215,7 +215,7 @@ class StructuralDiff3Way:
                 continue
             # Skip imports (MODULE_STMT) — they have their own Import-surface
             # block in the rendered context, not the Required-units list.
-            if a.kind == "module_stmt":
+            if a.kind == KIND_MODULE_STMT:
                 continue
             if a.change_kind == _CHANGE_KIND_ADDED_BOTH_CONFLICT:
                 # Both sides' names survive (divergent rename targets) —
