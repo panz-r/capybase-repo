@@ -8,12 +8,13 @@ intentionally inert in the MVP.
 
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 
 # The calibration-artifact default filename in the config dir, and the
@@ -22,6 +23,47 @@ from pydantic import BaseModel, Field, PrivateAttr, field_validator
 # configs are the canonical profile source).
 _CALIBRATION_FILENAME = "calibration.json"
 _REPO_DEFAULT_CALIBRATION_PATH = ".rebase-agent/memory/calibration.json"
+
+
+# Range law for the config classes' float knobs, {field: (lo, hi)}. FINITE
+# is the universal law and needs no row: pydantic admits `nan` and `inf` in
+# a bare float and TOML 1.0 has both literals, and every float knob feeds a
+# comparison (`x > nan` is never true, a deadline of `now + nan` never
+# expires) — a vacuous gate in one direction while the run looks
+# configured. A row adds the field's range on top of finite; a reader who
+# adds a float knob with a natural range adds a row, and one without still
+# gets the finite wall from _FloatWallBase (the R65-32 fix walled the one
+# field its pin named; this is the wall for the family — the rows below
+# are the retrieval floors' former hand-written validators, spelled as
+# data; tests/test_config_float_bounds.py pins the refusal field by field).
+_FLOAT_FIELD_BOUNDS: dict[str, tuple[float | None, float | None]] = {
+    # The retrieval floors' [0, 1] similarity law (RR55-18's note, above
+    # the embedding floor, carries the failure story).
+    "embedding_min_similarity": (0.0, 1.0),
+    "repair_retrieval_min_similarity": (0.0, 1.0),
+}
+
+
+class _FloatWallBase(BaseModel):
+    """Base of the config classes: every float field is refused at load
+    when it is not finite, plus its _FLOAT_FIELD_BOUNDS range, with the
+    field named in the error. The three pydantic `Field(ge=, le=)` seats
+    keep their own bounds; the wall here backs them with finite."""
+
+    @model_validator(mode="after")
+    def _float_knobs_finite(self) -> "_FloatWallBase":
+        for name, value in vars(self).items():
+            if not isinstance(value, float):
+                continue
+            lo, hi = _FLOAT_FIELD_BOUNDS.get(name, (None, None))
+            if (not math.isfinite(value)
+                    or (lo is not None and value < lo)
+                    or (hi is not None and value > hi)):
+                unit = ("" if lo is None and hi is None
+                        else f" in [{lo}, {hi}]")
+                raise ValueError(
+                    f"{name} must be a finite value{unit} (got {value!r})")
+        return self
 
 
 def default_config_dir() -> Path:
@@ -51,7 +93,7 @@ def default_data_dir() -> Path:
     return base / "capybase"
 
 
-class ModelConfig(BaseModel):
+class ModelConfig(_FloatWallBase):
     base_url: str = "http://127.0.0.1:8080/v1"
     api_key: str = "sk-local"
     model: str = "vibethink"
@@ -187,7 +229,7 @@ class ModelConfig(BaseModel):
     completion_reserve: int = 1024
 
 
-class PolicyConfig(BaseModel):
+class PolicyConfig(_FloatWallBase):
     # NOTE: conflict modes (UU/AA/AU/UA) are NOT configurable — the set is
     # fixed in capybase.policy.SUPPORTED_CONFLICT_MODES. A config pin here
     # once silently disabled add/add and modify/delete for config-file loads
@@ -319,7 +361,7 @@ class PolicyConfig(BaseModel):
     )
 
 
-class TestsConfig(BaseModel):
+class TestsConfig(_FloatWallBase):
     pre_continue: str | None = "pytest"
     final: str | None = "pytest"
     timeout_seconds: int = 300
@@ -349,7 +391,7 @@ class TestsConfig(BaseModel):
     suite_ok: str = ""
 
 
-class PolicyRule(BaseModel):
+class PolicyRule(_FloatWallBase):
     """One deterministic safety rule for the VeriGuard-style policy gate.
 
     The gate statically extracts import/call facts from a candidate patch's
@@ -369,7 +411,7 @@ class PolicyRule(BaseModel):
     reason: str = ""
 
 
-class ValidationConfig(BaseModel):
+class ValidationConfig(_FloatWallBase):
     require_no_markers: bool = True
     require_exact_splice_scope: bool = True
     require_syntax_if_supported: bool = True
@@ -639,7 +681,7 @@ class ValidationConfig(BaseModel):
     session_coverage_slo: float = 0.0
 
 
-class JournalConfig(BaseModel):
+class JournalConfig(_FloatWallBase):
     enabled: bool = True
     store_prompts: bool = True
     store_raw_responses: bool = True
@@ -652,7 +694,7 @@ class JournalConfig(BaseModel):
     write_accept_reports: bool = True
 
 
-class FutureConfig(BaseModel):
+class FutureConfig(_FloatWallBase):
     # S28-367/368 GRADUATION DOCTRINE: a pilot flag exists ONLY for the
     # differential-testing phase (the same build, on/off arms). A complete
     # mechanism carries its own trigger conditions — it fires only on its
@@ -983,7 +1025,7 @@ DEPRECATED_V1_KEYS = {
 }
 
 
-class StructuralConfig(BaseModel):
+class StructuralConfig(_FloatWallBase):
     """Tree-sitter AST parsing for structural context + preservation checks.
 
     When enabled and the ``structural`` optional deps are installed, the
@@ -1058,7 +1100,7 @@ class StructuralConfig(BaseModel):
 DEFAULT_EMBEDDING_MIN_SIMILARITY = 0.35
 
 
-class MemoryConfig(BaseModel):
+class MemoryConfig(_FloatWallBase):
     """RAG experience replay: retrieve past successful merges as few-shot.
 
     The journal already stores every prompt/response/candidate/validation
@@ -1116,16 +1158,6 @@ class MemoryConfig(BaseModel):
     # the measured-floor domain (0, 1].
     embedding_min_similarity: float = Field(default=DEFAULT_EMBEDDING_MIN_SIMILARITY)
 
-    @field_validator("embedding_min_similarity")
-    @classmethod
-    def _embedding_floor_finite_unit(cls, v: float) -> float:
-        import math as _math
-        if not _math.isfinite(v) or v < 0.0 or v > 1.0:
-            raise ValueError(
-                f"embedding_min_similarity must be a finite value in "
-                f"[0, 1] (got {v!r})")
-        return v
-
     # The full embeddings-calibration envelope (EmbeddingCalibration.to_dict()),
     # carried from the profile so the retriever can apply the isotonic score
     # transform and use the calibrated red_threshold floor. Empty
@@ -1157,21 +1189,6 @@ class MemoryConfig(BaseModel):
     # misleading example is higher when the model is already fixing a specific
     # error). Applied in addition to the per-retriever min_similarity.
     repair_retrieval_min_similarity: float = 0.55
-
-    @field_validator("repair_retrieval_min_similarity")
-    @classmethod
-    def _repair_retrieval_floor_finite_unit(cls, v: float) -> float:
-        # The embedding floor's wall, mirrored: pydantic admits `nan`/`inf`
-        # in a bare float and TOML 1.0 has both literals, but the floor
-        # rides a bare `score < min_score` gate — `nan` admits every
-        # candidate (the vacuous gate) and `inf` drops every one, both
-        # while appearing configured.
-        import math as _math
-        if not _math.isfinite(v) or v < 0.0 or v > 1.0:
-            raise ValueError(
-                f"repair_retrieval_min_similarity must be a finite value "
-                f"in [0, 1] (got {v!r})")
-        return v
     # Session-level drift detection (behavioral-regression redesign). Advisory
     # only — never blocks a merge. The first-gen detector embedded a prose
     # anchor and cosine-compared it to merged code; cross-modal comparison
@@ -1183,7 +1200,7 @@ class MemoryConfig(BaseModel):
     enable_drift_detection: bool = False
 
 
-class CalibrationConfig(BaseModel):
+class CalibrationConfig(_FloatWallBase):
     """Calibrated risk routing: replace the rules threshold with a learned one.
 
     Once the experience store accumulates enough labeled outcomes, a lightweight
@@ -1214,7 +1231,7 @@ class CalibrationConfig(BaseModel):
     entropy_escalate_threshold: float = 0.8
 
 
-class RoutingConfig(BaseModel):
+class RoutingConfig(_FloatWallBase):
     """Difficulty-aware routing (ICoT/RoutingGen pattern).
 
     Classifies a conflict as ``simple`` or ``complex`` *before* any LLM call
@@ -1236,7 +1253,7 @@ class RoutingConfig(BaseModel):
     min_balance_for_sbcr_accept: float = 0.15
 
 
-class FeaturesConfig(BaseModel):
+class FeaturesConfig(_FloatWallBase):
     """Section-level feature switches — ONE controlling key per feature.
 
     These are the only activation gates; the per-mechanism detail toggles
@@ -1286,7 +1303,7 @@ class FeaturesConfig(BaseModel):
     counterfactual_shadow: bool = False
 
 
-class CounterfactualConfig(BaseModel):
+class CounterfactualConfig(_FloatWallBase):
     """M10-13/14: the cheap counterfactual shadow's knobs
     (the enable flag lives in features.counterfactual_shadow
     — evaluation mode, default OFF)."""
@@ -1302,7 +1319,7 @@ class CounterfactualConfig(BaseModel):
     session_cap: "int | None" = None
 
 
-class BudgetConfig(BaseModel):
+class BudgetConfig(_FloatWallBase):
     """EF+ (the budget accounting): the session's resolution
     budget. v1 carries the WALL dimension only; ``wall_ms``
     None (the default) is UNBOUNDED — accounting without a
@@ -1320,7 +1337,7 @@ class BudgetConfig(BaseModel):
     validations: "int | None" = None
 
 
-class SystemOneConfig(BaseModel):
+class SystemOneConfig(_FloatWallBase):
     """The Decisions endpoint (M15-1; S30-196's schema): a structured-
     question service (SystemOne is the first implementation) mounted on
     the provider's /v1 root.
@@ -1359,7 +1376,7 @@ class SystemOneConfig(BaseModel):
         return bool(self.base_url and self.model)
 
 
-class Config(BaseModel):
+class Config(_FloatWallBase):
     features: FeaturesConfig = Field(default_factory=FeaturesConfig)
     model: ModelConfig = Field(default_factory=ModelConfig)
     policy: PolicyConfig = Field(default_factory=PolicyConfig)
