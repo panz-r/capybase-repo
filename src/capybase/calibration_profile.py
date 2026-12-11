@@ -603,11 +603,11 @@ class ModelProfile:
     @classmethod
     def load(cls, path: str | Path) -> "ModelProfile | None":
         """Load a profile from JSON. STRICT (user directive 2026-09-02):
-        an INVALID file raises ValueError with the concrete problem —
-        callers surface it as a fatal error with a clear message. Only
-        an ABSENT file returns None (the entry points then fail with
-        "no profile configured"). Silent degradation was the workaround
-        class this directive removes.
+        a readable but INVALID file raises ValueError with the concrete
+        problem — callers surface it as a fatal error with a clear
+        message. An ABSENT or UNREADABLE file returns None (the entry
+        points then fail with "no profile configured"). Silent
+        degradation was the workaround class this directive removes.
         """
         p = Path(path)
         if not p.is_file():
@@ -616,8 +616,9 @@ class ModelProfile:
             profile = cls.from_dict(json.loads(p.read_text(encoding="utf-8")))
         except OSError as exc:
             # RR37-47 (RR18-54): the is_file→read race and the
-            # permission arm — "only an ABSENT file returns None" was
-            # the docstring's promise, an unreadable one raised raw
+            # permission arm — an unreadable file is treated like an
+            # absent one (None, "no profile configured"); it used to
+            # raise raw, leaving the operator no message at all
             return None
         except json.JSONDecodeError as exc:
             raise ValueError(
