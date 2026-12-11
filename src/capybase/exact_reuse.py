@@ -1,9 +1,10 @@
 """Exact history reuse — replay a prior accepted resolution verbatim (#9 step 4).
 
 When capybase has resolved an *identical* conflict before (same normalized
-base/current/replayed shape, same language, same region key/structural hash, with
-a prior accepted outcome and validation evidence), there's no reason to spend an
-LLM call or re-run the structural resolver: replay the prior resolution verbatim.
+base/current/replayed shape and preimage, same language, same region kind, same
+file path, with a prior accepted outcome and validation evidence), there's no
+reason to spend an LLM call or re-run the structural resolver: replay the prior
+resolution verbatim.
 
 This is the conservative ``rerere++ exact`` mechanism — deliberately NOT fuzzy
 patch reuse. The trust conditions are strict (all required), so the matching
@@ -11,14 +12,19 @@ surface is small and safe:
 
   1. same normalized base/current/replayed conflict shape (exact, via
      :func:`capybase.memory.shape.conflict_shape_hash`),
-  2. same language,
-  3. same region key kind OR same structural hash,
-  4. prior outcome ``accepted`` (escalated outcomes are never reused — this is
+  1b. same conflict preimage — all three sides normalized-equal (rerere
+     semantics: the SAME conflict seen again, never a same-shaped stranger),
+  2. same language (strict: present on both sides, exact match),
+  3. same region kind (strict: present on both sides, exact match),
+  4. same file path (strict: present on both sides, exact repo-relative match
+     — the shape hash is content-independent, so this condition is
+     load-bearing),
+  5. prior outcome ``accepted`` (escalated outcomes are never reused — this is
      the "no human-correction recorded" gate in v1; a correction store would
      tighten it further),
-  5. the prior carries evidence of validation: tests passed OR future probe
+  6. the prior carries evidence of validation: tests passed OR future probe
      passed OR no recorded diagnostics (stored on the experience's features),
-  6. (hook) not a recorded human-correction/revert — vacuously true today.
+  7. (hook) not a recorded human-correction/revert — vacuously true today.
 
 **Always on, no flag** (per design): the reused candidate is built and returned,
 but the orchestrator runs it through the IDENTICAL validation gauntlet
@@ -108,7 +114,7 @@ class ReuseCandidate:
 
 
 def _validation_evidence(exp: "Experience") -> bool:
-    """Condition 5: the prior accepted carries validation evidence.
+    """Condition 6: the prior accepted carries validation evidence.
 
     An accepted experience with recorded test/probe success (or no recorded
     diagnostics) is trustworthy to reuse. We check the merged features for:
@@ -157,8 +163,9 @@ def find_exact_reuse(
     the live eval showed ``rust_port_test``'s ``port: 9090`` resolution replayed
     into ``rust_impl``'s ``src/config.rs`` hunk because both had the same shape.
     Path is matched on the repo-relative path both sides record (exact string
-    match, forward-slash normalized); when ``path`` is None/empty the check is
-    skipped (backward compat for callers that don't pass it).
+    match, forward-slash normalized); a path unknown on either side is a
+    near-miss (the strict gate), never a skip — a query with no path matches
+    nothing.
 
     Returns None when no store, or when there's nothing to reuse from. When the
     store has same-shape priors but none passed all conditions, returns a
@@ -264,17 +271,17 @@ def find_exact_reuse(
         if exp_path != target_path:
             near_misses.append(f"{exp.example.summary}: wrong path ({exp.path})")
             continue
-        # Condition 4: prior outcome accepted (store.accepted() already
+        # Condition 5: prior outcome accepted (store.accepted() already
         # filters to outcome == "accepted", so this is guaranteed; the check
         # is documented here for the contract).
         if exp.outcome != "accepted":
             near_misses.append(f"{exp.example.summary}: non-accepted outcome ({exp.outcome})")
             continue
-        # Condition 5: validation evidence.
+        # Condition 6: validation evidence.
         if not _validation_evidence(exp):
             near_misses.append(f"{exp.example.summary}: no validation evidence")
             continue
-        # Condition 6 (hook): no recorded human-correction/revert. None are
+        # Condition 7 (hook): no recorded human-correction/revert. None are
         # recorded today → vacuously true. A future correction store would
         # check it here.
         # RR24-65: an EMPTY resolved text is a legitimate
