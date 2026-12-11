@@ -19985,8 +19985,12 @@ attach_brief_advisory(
         win_end = min(len(lines), idx + 11)
         excerpt = lines[win_start:win_end]
         # Base context: the attributed unit's sides give the model the
-        # pre-merge ground truth for the contested region.
+        # pre-merge ground truth for the contested region. The seed is
+        # UNSET unless the scan SELECTED a unit: a completed loop (no
+        # unit's marker span contains the error index) must leave the
+        # consult seed None, not the last unit it happened to touch.
         base_ctx = ""
+        u = None
         for u, _c in reversed(accepted):
             if u.marker_span is not None and u.marker_span[0] <= idx <= u.marker_span[1]:
                 base_ctx = (
@@ -19996,6 +20000,8 @@ attach_brief_advisory(
                     f"--- replayed ---\n{u.replayed.text}\n"
                 )
                 break
+        else:
+            u = None
         prompt = (
             "Your merge of a C/C++ file is 99% correct but has a microscopic "
             "defect that breaks the build. Fix ONLY the defect — do not "
