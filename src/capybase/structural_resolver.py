@@ -5748,6 +5748,56 @@ def _statement_block_sides(base_ents, cur_ents, rep_ents,
 _ENTITY_MERGE_LANGUAGES = ("python", "rust", "c", "cpp", "c++")
 
 
+def _entity_merge_side_texts(
+        unit: ConflictUnit) -> tuple[str, str, str, str]:
+    """The side texts the entity family's walks run on, prepared: the
+    diff3-refined (hunk-scoped) triple when refinement recorded one,
+    each normalized through the one-line law, plus the file's own EOL
+    convention for the reassembly join. One preparation, two readers —
+    the family's preamble and the rename engagement probe, whose job
+    is to diagnose this gate on the inputs it actually sees.
+
+    RR-F-22: the entity enumeration runs on the HUNK-SCOPED triple
+    when diff3 refinement recorded one — the raw base is the WHOLE
+    stage-1 file for marker units, and a whole-file base_ents set
+    floods the merge walks (every unchanged FILE entity emitted into
+    a resolution spliced at the unit's hunk marker_span — the
+    multi-class file duplication) and permanently disables the
+    inner-container re-anchor below (its <=1-entity precondition
+    can never hold against a many-entity file).
+
+    RR57-34: ONE LINE LAW across enumeration, identity comparison,
+    and reassembly. The parser's entity spans on CRLF text attach
+    the next line's ``\\r\\n`` to each later entity's body
+    (``'\\r\\nint b;'``), so a CRLF side's entities compare
+    different from their LF twins, identities duplicate, and the
+    reassembly emits stray ``\\r`` cells with double terminators.
+    Normalize every text the entity path touches to content lines
+    (union_text.file_lines — endings stripped, phantom popped) and
+    carry the file's own convention (file_eol) for the reassembly
+    join: content bytes preserved exactly, the convention preserved
+    end to end, LF inputs byte-identical to the raw path (their
+    cells never carried ``\\r``).
+    """
+    from capybase.union_text import file_eol, file_lines, join_lines
+    _refined = unit.refined_sides
+    if _refined is not None:
+        base_text = _refined[1] or ""
+        cur_text = _refined[0] or ""
+        rep_text = _refined[2] or ""
+    else:
+        base_text = unit.base.text or ""
+        cur_text = unit.current.text or ""
+        rep_text = unit.replayed.text or ""
+    eol = file_eol(base_text, cur_text, rep_text)
+
+    def _one_law(t: str) -> str:
+        return join_lines(file_lines(t), "\n") if t else t
+
+    return (_one_law(base_text), _one_law(cur_text), _one_law(rep_text),
+            eol)
+
+
 def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     """The shared preamble for entity-level merge strategies.
 
@@ -5783,46 +5833,16 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         # metadata, when present, remains authoritative.
         enc_text = unit.current.text or ""
 
-    # RR-F-22: the entity enumeration runs on the HUNK-SCOPED triple
-    # when diff3 refinement recorded one — the raw base is the WHOLE
-    # stage-1 file for marker units, and a whole-file base_ents set
-    # floods the merge walks (every unchanged FILE entity emitted into
-    # a resolution spliced at the unit's hunk marker_span — the
-    # multi-class file duplication) and permanently disables the
-    # inner-container re-anchor below (its <=1-entity precondition
-    # can never hold against a many-entity file).
-    _refined = unit.refined_sides
-    if _refined is not None:
-        _base_text = _refined[1] or ""
-        _cur_text = _refined[0] or ""
-        _rep_text = _refined[2] or ""
-    else:
-        _base_text = unit.base.text or ""
-        _cur_text = unit.current.text or ""
-        _rep_text = unit.replayed.text or ""
-
-    # RR57-34: ONE LINE LAW across enumeration, identity comparison,
-    # and reassembly. The parser's entity spans on CRLF text attach
-    # the next line's ``\r\n`` to each later entity's body
-    # (``'\\r\\nint b;'``), so a CRLF side's entities compare
-    # different from their LF twins, identities duplicate, and the
-    # reassembly emits stray ``\\r`` cells with double terminators.
-    # Normalize every text the entity path touches to content lines
-    # (union_text.file_lines — endings stripped, phantom popped) and
-    # carry the file's own convention (file_eol) for the reassembly
-    # join: content bytes preserved exactly, the convention preserved
-    # end to end, LF inputs byte-identical to the raw path (their
-    # cells never carried ``\r``).
-    from capybase.union_text import file_eol, file_lines, join_lines
-    _eol = file_eol(_base_text, _cur_text, _rep_text)
-
-    def _one_law(t: str) -> str:
-        return join_lines(file_lines(t), "\n") if t else t
-
-    _base_text = _one_law(_base_text)
-    _cur_text = _one_law(_cur_text)
-    _rep_text = _one_law(_rep_text)
-    enc_text = _one_law(enc_text)
+    # The hunk-scoped triple (RR-F-22) and the one-line law (RR57-34)
+    # live in the shared preparation below — also the engagement
+    # probe's inputs, so the probe diagnoses what the family sees.
+    (_base_text, _cur_text, _rep_text,
+     _eol) = _entity_merge_side_texts(unit)
+    # RR57-34: the enclosure rides the same one-line law (its lines
+    # compare against the normalized sides').
+    from capybase.union_text import file_lines, join_lines
+    enc_text = join_lines(file_lines(enc_text), "\n") if enc_text \
+        else enc_text
 
     # RR-N-22: THE FRAMING EMISSION LAW. The merged entity bodies
     # return inside the container's framing (header + close) only
@@ -6762,9 +6782,10 @@ def _rename_engagement_probe(unit: ConflictUnit) -> dict | None:
     """
     lang = unit.language
     meta = getattr(unit, "structural_metadata", {}) or {}
-    base_t = unit.base.text or ""
-    cur_t = unit.current.text or ""
-    rep_t = unit.replayed.text or ""
+    # the family's own preparation (the refined hunk sides when diff3
+    # recorded one — the raw base is the WHOLE stage-1 file — and the
+    # one-line law): the probe diagnoses what the family actually sees
+    base_t, cur_t, rep_t, _eol = _entity_merge_side_texts(unit)
     cur_pairs = _identifier_only_pair_count(base_t, cur_t)
     rep_pairs = _identifier_only_pair_count(base_t, rep_t)
     if max(cur_pairs, rep_pairs) < 3:
