@@ -1167,6 +1167,20 @@ class MemoryConfig(_FloatWallBase):
     #. "rrf" (default, rank-only, scale-agnostic) or "dbsf"
     # (min-max normalized score sum). The profile may override this.
     fusion_method: str = "rrf"
+
+    @field_validator("fusion_method")
+    @classmethod
+    def _fusion_method_known_choice(cls, v: str) -> str:
+        # The hybrid retriever answers every value but "dbsf" with
+        # "rrf" — a typo ("dbfs") loaded clean and ranked by RRF with
+        # no word of the substitution. Refuse the unknown choice at
+        # load, like the retriever choice above (the unknown --task
+        # precedent).
+        if v not in ("rrf", "dbsf"):
+            raise ValueError(
+                f"memory.fusion_method must be one of 'rrf', 'dbsf' "
+                f"(got {v!r})")
+        return v
     # Persisted vector cache for the embedding retriever.
     # Without this, EmbeddingRetriever._build re-embeds every accepted experience
     # on every process start — a re-embed cliff as the corpus grows past hundreds.

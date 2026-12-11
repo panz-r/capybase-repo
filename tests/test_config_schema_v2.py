@@ -252,3 +252,27 @@ enabled = true
 retriever = "{good}"
 """)
         assert cfg.memory.retriever == good
+
+
+def test_unknown_fusion_method_value_is_refused_at_load(tmp_path):
+    """memory.fusion_method is the two-value knob under the retriever
+    ("rrf" | "dbsf", read only for the hybrid retriever); the hybrid
+    builder answered every OTHER value with "rrf", so a typo ("dbfs")
+    loaded clean and ranked by RRF with no word of it. The unknown
+    choice is refused at load, spelled like the retriever validator
+    above it, and both real values still load."""
+    with pytest.raises(ValueError, match="memory.fusion_method"):
+        _write_and_load(tmp_path, """
+[memory]
+enabled = true
+retriever = "hybrid"
+fusion_method = "dbfs"
+""")
+    for good in ("rrf", "dbsf"):
+        cfg = _write_and_load(tmp_path, f"""
+[memory]
+enabled = true
+retriever = "hybrid"
+fusion_method = "{good}"
+""")
+        assert cfg.memory.fusion_method == good
