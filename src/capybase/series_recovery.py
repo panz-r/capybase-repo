@@ -11,6 +11,12 @@ from pathlib import Path
 from capybase.adoption import ADOPTED
 from capybase.journal import exc_text
 
+#: THE speculation worktree root, one name for every seat that mints
+#: or sweeps it: the cross-restart sweep matches, by string identity,
+#: the roots the fork and the counterfactual probe created — a
+#: literal renamed at one site would leak every leftover worktree.
+SPEC_WORKTREES_DIR = "spec-worktrees"
+
 
 def series_store_path(orch) -> Path:
     """RP17: the series store at the REPO-LEVEL state root —
@@ -181,7 +187,7 @@ def speculation_journal(orch):
             ).decode("utf-8", "replace").split()
             _swept = 0
             _wts = 0
-            _wt_root = orch.paths.root / "spec-worktrees"
+            _wt_root = orch.paths.root / SPEC_WORKTREES_DIR
             for _name in _names:
                 try:
                     orch.git._run_raw(
@@ -228,7 +234,7 @@ def open_speculative_branch(orch, origin_oid: str):
     )
     return open_speculative_branch(
         orch.git.repo, orch._speculation_journal(), origin_oid,
-        orch.paths.root / "spec-worktrees")
+        orch.paths.root / SPEC_WORKTREES_DIR)
 
 
 def close_speculative_branch(orch, branch, *,
@@ -586,7 +592,7 @@ def maybe_run_counterfactual(orch, plan, position, st,
             path=path, alternative_text=alt.material,
             authoritative_state=st,
             authoritative_counts=counts,
-            worktree_root=orch.paths.root / "spec-worktrees")
+            worktree_root=orch.paths.root / SPEC_WORKTREES_DIR)
         upgraded = ""
         if out.outcome:
             from capybase.attribution import (
