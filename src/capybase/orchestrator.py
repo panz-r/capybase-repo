@@ -27186,12 +27186,37 @@ attach_brief_advisory(prompt, _brief, _window)
                 return None
         except Exception:  # noqa: BLE001
             return None
+        # The write→verify window must never LEAK the unverified
+        # candidate (the restore contract the model-merge seat and the
+        # true-side portfolio carry): on every post-write decline the
+        # pre-probe disk text goes back. The staging tail rewrites the
+        # file only when the arm SUCCEEDS, and the side-collapse
+        # adjudication's escalation exit returns with no rewrite at
+        # all — a declined candidate left on disk is what the stopped
+        # rebase presents while the escalation reason describes the
+        # spliced buffer. Capture is DISK-truth; the recorded worktree
+        # text is the read's fallback.
+        _pre_path = Path(str(self.git.repo)) / path
+        try:
+            _pre_probe = _pre_path.read_text(
+                encoding="utf-8", errors="surrogateescape")
+        except Exception:  # noqa: BLE001 — restore fallback only
+            _pre_probe = units[0].original_worktree_text or base_text
+
+        def _restore_pre_probe() -> None:
+            try:
+                self._write_worktree_only(
+                    path, _pre_probe, accepted=None)
+            except Exception:  # noqa: BLE001
+                pass
+
         self._write_worktree_only(path, cur, accepted=None)
         val = self.verification.verify_file(
             path, language, units[0].original_worktree_text or base_text, [],
             repo_root=str(self.git.repo), whole_text=cur,
             whole_is_pristine_side=True)
         if not val.passed:
+            _restore_pre_probe()
             return None
         # R1 (s22): the rung may have repaired the swapped-in text — write
         # and carry the repaired version (what was validated).
@@ -27205,6 +27230,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # breaks a passing buffer).
         if not self._deletion_respect_build_adjudication(
                 path, buffer, cur):
+            _restore_pre_probe()
             return None
         from capybase.conflict_model import (
             CandidateResolution as _DRS_CR,
@@ -27402,12 +27428,31 @@ attach_brief_advisory(prompt, _brief, _window)
                 return None
         except Exception:  # noqa: BLE001
             return None
+        # The same restore contract as the swap arm: the pruned
+        # candidate is written before its whole-file verify, and every
+        # post-write decline must leave the pre-probe disk text, not
+        # the text the gate rejected.
+        _pre_path = Path(str(self.git.repo)) / path
+        try:
+            _pre_probe = _pre_path.read_text(
+                encoding="utf-8", errors="surrogateescape")
+        except Exception:  # noqa: BLE001 — restore fallback only
+            _pre_probe = units[0].original_worktree_text or base_text
+
+        def _restore_pre_probe() -> None:
+            try:
+                self._write_worktree_only(
+                    path, _pre_probe, accepted=None)
+            except Exception:  # noqa: BLE001
+                pass
+
         self._write_worktree_only(path, pruned, accepted=None)
         val = self.verification.verify_file(
             path, language, units[0].original_worktree_text or base_text, [],
             repo_root=str(self.git.repo), whole_text=pruned)
         if not val.passed:
             _decline("verify_failed")
+            _restore_pre_probe()
             return None
         _rt = getattr(val, "resolved_text", None)
         if _rt is not None:
@@ -27417,6 +27462,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # never breaks a buffer that passed the session's targeted build.
         if not self._deletion_respect_build_adjudication(
                 path, buffer, pruned):
+            _restore_pre_probe()
             return None
         unit, cand = self._deletion_respect_candidate(
             path, units, base_text, sides.get("current", "") or "", rep,

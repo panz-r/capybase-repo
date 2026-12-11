@@ -1237,3 +1237,87 @@ def test_rr24_52_two_resurrected_blocks_prune_without_drift(tmp_path):
         assert f"tail_{i} = {i}" in text, f"tail_{i} lost: {text!r}"
     # the replayed edit survives
     assert "live1_0 = 42" in text
+
+
+class _FailedVerdict:
+    """A verifier verdict that fails, with no repair text: forces the
+    arms' post-write decline legs (the write already happened)."""
+
+    passed = False
+    resolved_text = None
+    hard_failures: list = []
+
+
+def test_swap_decline_restores_the_pre_probe_worktree(tmp_path: Path):
+    """The swap's write→verify window must never LEAK the unverified
+    candidate: the arm writes `cur` to the worktree BEFORE verifying,
+    and on the verify-failed decline the pre-probe disk text (the
+    marker worktree) goes back. The staging tail rewrites the file
+    only when the arm SUCCEEDS, and the side-collapse adjudication's
+    escalation exit returns with no rewrite at all — a declined
+    candidate left on disk is what the stopped rebase presents while
+    the escalation reason describes the spliced buffer."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    pre = (repo / "app.py").read_text()
+    orch.verification.verify_file = lambda *a, **k: _FailedVerdict()
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], PURE)
+    assert out is None
+    assert (repo / "app.py").read_text() == pre, (
+        "the verify-failed swap candidate must not stay in the worktree")
+
+
+def test_prune_decline_restores_the_pre_probe_worktree(tmp_path: Path):
+    """The prune arm's mirror of the same leak: the pruned candidate
+    is written to the worktree before its whole-file verify, and the
+    verify-failed decline must restore the pre-probe bytes (the
+    marker worktree), not leave the gate-rejected text standing."""
+    from capybase.merge_intent import detect_resurrection
+
+    live = "\n".join(f"live_{i} = {i}" for i in range(30))
+    dead = "\n".join(f"def dead_{i}():\n    return {i}" for i in range(4))
+    base = f"{live}\n\n{dead}\n\ntail = 1\n"
+    cur = f"{live}\n\ntail = 1\n"                     # upstream deleted it
+    rep = base.replace("tail = 1", "tail = 2")        # replayed kept it
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    build_multistep_rebase(
+        repo,
+        base_files={"app.py": base},
+        feat_commits=[CommitEdit("feat: keep block + edit tail",
+                                 {"app.py": rep})],
+        main_commits=[CommitEdit("main: delete dead block",
+                                 {"app.py": cur})],
+        stop_early=True,
+    )
+    worktree = (repo / "app.py").read_text()
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="app.py", language="python",
+        conflict_type="UU", unit_id="app.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=worktree, marker_span=(2, 4),
+    )
+    orch = _orch(repo)
+    res = detect_resurrection(base, cur, rep)
+    assert res and all(
+        f.block_line_count for f in res)
+    orch.verification.verify_file = lambda *a, **k: _FailedVerdict()
+    out = orch._try_deletion_respect_prune(
+        "app.py", "python", [unit], rep, res,
+        {"base": base, "current": cur, "replayed": rep}, base)
+    assert out is None
+    declined = [p.get("declined") for p in
+                [e.payload for e in orch.journal.read_events()
+                 if e.event_type == "deletion_respect_prune"]
+                if p.get("declined")]
+    assert declined == ["verify_failed"], declined
+    assert (repo / "app.py").read_text() == worktree, (
+        "the verify-failed prune candidate must not stay in the worktree")
