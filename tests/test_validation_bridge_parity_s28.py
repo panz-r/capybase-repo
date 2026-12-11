@@ -49,10 +49,6 @@ ALLOWED_BRIDGE_DROPS = {
     "enable_evolution_audit": "consumed pydantic-side",
     "session_coverage_slo": "consumed pydantic-side",
     "cc_phase2_full_build_fallback": "consumed pydantic-side",
-    # Read via getattr(..., default) with matching defaults on both sides;
-    # a non-default value would be silently ignored (latent suppression
-    # hazard, recorded in the ledger) — twin it when it first matters.
-    "preservation_deletion_carveout": "default-aligned getattr read",
 }
 
 
@@ -76,6 +72,16 @@ def test_allowlist_stays_minimal():
         "allowlist entries whose field now has a twin (delete them): "
         f"{sorted(stale)}"
     )
+
+
+def test_preservation_deletion_carveout_false_survives_the_bridge():
+    """The carveout gate reads ``getattr(twin, name, True)`` — a configured
+    False must reach the dataclass twin, or the gate is stuck open for
+    every configuration (a verbatim copy of one side keeps passing on a
+    deletion-only loser that the operator asked to retry)."""
+    pyd = PydanticValidationConfig(preservation_deletion_carveout=False)
+    bridged = DataclassValidationConfig.from_dict(pyd.model_dump())
+    assert getattr(bridged, "preservation_deletion_carveout", True) is False
 
 
 def test_shared_fields_round_trip_non_default_values():

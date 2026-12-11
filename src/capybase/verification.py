@@ -147,6 +147,10 @@ class ValidationConfig:
     require_exact_splice_scope: bool = True
     require_syntax_if_supported: bool = True
     reject_if_copies_one_side: bool = True
+    # Sprint-19 P2 churn-aware preservation heuristic (mirrors
+    # config.ValidationConfig; the gate's getattr default kept a configured
+    # False from ever reaching it).
+    preservation_deletion_carveout: bool = True
     # Both-sides-represented: flag a
     # candidate that drops a side's additions entirely. Companion to
     # reject_if_copies_one_side — that catches verbatim copies; this catches
