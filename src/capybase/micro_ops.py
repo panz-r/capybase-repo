@@ -36,25 +36,30 @@ def _micro_extract_brace_block(
     """(start_idx, end_idx) 0-based inclusive span of the brace-delimited
     block whose definition sits at/near ``anchor_line`` (1-based).
 
-    Walks forward to the first '{' (the error line usually sits at the
-    signature or just inside the body), matches braces to the closer, and
-    extends the start backward over the declaration header (continuation
-    lines that don't close a statement and aren't preprocessor/comment).
+    Walks forward to the first code '{' (on the masked lines — the error
+    line usually sits at the signature or just inside the body), matches
+    braces to the closer, and extends the start backward over the
+    declaration header (continuation lines that don't close a statement
+    and aren't preprocessor/comment).
     """
     n = len(lines)
+    # RR40-37: the opener AND the depth walk read the MASKED lines — a
+    # `// {` comment or a brace in a string literal is not code. The
+    # opener alone on the raw lines was enough to break it: a comment's
+    # brace as the first raw `{` in the window bound the opener to the
+    # comment line, the masked depth was zero on the first iteration,
+    # the block closed at once, and the header walk extended the span
+    # over the signature lines (the delete then removed the header
+    # while the body stayed).
+    from capybase.verification import _mask_strings_and_comments
+    _masked = _mask_strings_and_comments("\n".join(lines), "c").split("\n")
     open_idx = None
     for j in range(max(0, anchor_line - 1), min(n, anchor_line - 1 + lookahead)):
-        if "{" in lines[j]:
+        if "{" in _masked[j]:
             open_idx = j
             break
     if open_idx is None:
         return None
-    # RR40-37: the depth walk counts MASKED braces — a `// {` comment
-    # or a brace in a string literal held depth above zero past the
-    # block's own closer and the span swallowed the functions below
-    # (the delete then excised them).
-    from capybase.verification import _mask_strings_and_comments
-    _masked = _mask_strings_and_comments("\n".join(lines), "c").split("\n")
     depth = 0
     close_idx = None
     for j in range(open_idx, n):
