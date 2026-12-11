@@ -240,8 +240,7 @@ class ReplayPlan:
         # wave; the plan's IDENTITY (the experience store's dedup
         # key) must compute for the carrier class or no carrier
         # plan is ever learned.
-        return f"replay-{hashlib.sha256(blob.encode(
-            "utf-8", "surrogatepass")).hexdigest()[:12]}"
+        return f"replay-{hashlib.sha256(blob.encode('utf-8', 'surrogatepass')).hexdigest()[:12]}"
 
 
 def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
@@ -406,8 +405,7 @@ def verify_replay_plan(plan: ReplayPlan, obligations) -> list[str]:
                 ReplayObligationState.UNSUPPORTED):
             reasons.append(
                 f"{rid}: residual entry for a "
-                f"{accounted.get(rid).value if rid in accounted
-                  else 'missing'} state")
+                f"{accounted.get(rid).value if rid in accounted else 'missing'} state")
     for oid, state in accounted.items():
         if state is ReplayObligationState.OBSOLETE_WITH_PROOF:
             if not meets_obsolete_bar(

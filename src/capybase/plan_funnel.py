@@ -353,8 +353,7 @@ def _first_tally(seen: set, payload: dict) -> bool:
     if commit:
         key = commit
     else:
-        key = f"?hash:{hash(frozenset(
-            (k, str(v)) for k, v in payload.items()))}"
+        key = f"?hash:{hash(frozenset((k, str(v)) for k, v in payload.items()))}"
     if key in seen:
         return False
     seen.add(key)

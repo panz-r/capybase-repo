@@ -170,8 +170,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
                 subjects=(uref,),
                 assertion=(f"the {oe.oracle} oracle "
                            f"({oe.scope}-scope) "
-                           f"{'passed' if oe.outcome == 'pass'
-                             else 'FAILED'} the unit"),
+                           f"{'passed' if oe.outcome == 'pass' else 'FAILED'} the unit"),
                 polarity=(POLARITY_SUPPORT
                           if oe.outcome == "pass"
                           else POLARITY_CONTRADICT),
