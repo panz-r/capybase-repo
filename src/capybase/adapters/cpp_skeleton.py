@@ -406,15 +406,6 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
                     if template_angle_depth <= 0:
                         in_template_prefix = False
                         template_angle_depth = 0
-                # ``>>`` can close two levels (e.g. vector<vector<int>>).
-                elif tok.text == ">>" and template_angle_depth >= 2:
-                    template_angle_depth -= 2
-                elif tok.text == ">=":
-                    if template_angle_depth >= 1:
-                        template_angle_depth -= 1
-                        if template_angle_depth <= 0:
-                            in_template_prefix = False
-                            template_angle_depth = 0
             i += 1
             continue
 
@@ -727,7 +718,6 @@ def _classify_cpp_buffer(
     # ``using`` declarations.
     if idents[0].text == "using":
         # using namespace std;  /  using std::vector;
-        parts = [t.text for t in buf_tokens if t.kind in ("ident",)]
         # Reconstruct: using namespace X / using X::Y
         name_parts: list[str] = []
         for t in buf_tokens[1:]:  # skip 'using'
