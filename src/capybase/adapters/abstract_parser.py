@@ -1770,8 +1770,10 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
     bare ``{`` (object literal, closure body) without a keyword prefix is
     expression-level and only increments depth (its contents are abstracted
     away). Methods are FUNCTION units nested inside a CLASS. ``use``/``import``
-    /``#include`` at depth 0 are MODULE_STMT. Conflict markers close all open
-    scopes. ``#define``/macros → MODULE_STMT (no scope detection inside).
+    /``#include`` at depth 0 are MODULE_STMT. A top-level conflict marker
+    resets the statement state — no unit can be open at brace depth 0, so
+    nothing closes (a marker inside a body is content).
+    ``#define``/macros → MODULE_STMT (no scope detection inside).
     Never raises.
     """
     src = source
