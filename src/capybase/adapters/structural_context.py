@@ -295,10 +295,12 @@ def render_structural_context(
             lines.append(f"  {a.kind.upper()} {a.name}: {label}")
 
     # Structural conflicts: units both sides modified OR both added with divergent
-    # bodies. Sub-classify the summary label: ADDED_BOTH_CONFLICT is "added by both
-    # sides (different bodies)", MODIFIED_BOTH is "modified by both sides". Lumping
-    # them together (the prior code always said "modified") mislabeled an addition
-    # conflict as a modification, potentially misleading the LLM's reconciliation.
+    # bodies. The summary counts each kind by name: ADDED_BOTH_CONFLICT is
+    # "added by both sides (different bodies)", MODIFIED_BOTH is "modified by
+    # both sides". Collapsing a MIXED set to one of the two labels (the prior
+    # code's all-added test) brought back the lumping this block was written
+    # to stop — one modified unit in the set described an addition conflict as
+    # a modification, one line below the per-unit lines that said "added".
     conflicts = diff.structural_conflicts
     if conflicts:
         names = ", ".join(
@@ -307,10 +309,18 @@ def render_structural_context(
             else c.name
             for c in conflicts
         )
-        all_added = all(c.change_kind == _CHANGE_KIND_ADDED_BOTH_CONFLICT for c in conflicts)
-        kind_label = "added by both sides (different bodies)" if all_added else "modified by both sides"
+        _added = sum(
+            1 for c in conflicts
+            if c.change_kind == _CHANGE_KIND_ADDED_BOTH_CONFLICT)
+        kind_parts = []
+        if len(conflicts) - _added:
+            kind_parts.append(
+                f"{len(conflicts) - _added} modified by both sides")
+        if _added:
+            kind_parts.append(
+                f"{_added} added by both sides (different bodies)")
         lines.append(
-            f"Structural conflicts: {len(conflicts)} unit(s) {kind_label} ({names}) — "
+            f"Structural conflicts: {', '.join(kind_parts)} ({names}) — "
             "synthesize both changes."
         )
     elif not diff.delete_modify_conflicts:
