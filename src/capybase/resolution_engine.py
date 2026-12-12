@@ -6496,6 +6496,21 @@ class ResolutionEngine:
                 choices = meta.get("choices") or []
                 if choices:
                     finish = choices[0].get("finish_reason") or ""
+        # The streaming reader COUNTS corrupt chunks (never silently drops
+        # them) and stamps the count on `_accumulated` so the response says
+        # what happened — but the seats reading `_accumulated` read only
+        # finish_reason, so a stream that dropped chunks and still
+        # assembled a parseable answer was classified, costed and accepted
+        # exactly like a clean one. Carry the count onto the candidate's
+        # parse warnings (report-only); whether a dropped chunk should ever
+        # downgrade a verdict is the owner's call.
+        _dropped_chunks = 0
+        if isinstance(meta, dict):
+            _acc = meta.get("_accumulated")
+            if isinstance(_acc, dict):
+                _dc = _acc.get("dropped_chunks")
+                if isinstance(_dc, int) and _dc > 0:
+                    _dropped_chunks = _dc
         # P1 (sprint-23 batch E): parser-level empty/refusal distinction.
         # Zero bytes returned is a TRANSPORT failure, not a considered
         # refusal. The old path let empty text fall through to JSON
@@ -6730,6 +6745,11 @@ class ResolutionEngine:
                     failure_kind="parse_failed",
                     finish_reason=getattr(resp, "finish_reason", None),
                 )
+
+        if _dropped_chunks:
+            warnings.append(
+                f"stream dropped {_dropped_chunks} corrupt chunk(s) "
+                "(the answer text may be missing pieces)")
 
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:{uuid.uuid4().hex[:6]}",
