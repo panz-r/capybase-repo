@@ -64,7 +64,6 @@ _MACHINE_COMMENT_PATTERNS = [
     # a commented-out directive is inert prose.
     re.compile(r"^\s*(?://|/\*)\s*(?:noinspection|eslint-disable|ts-ignore|spelling-disable)", re.IGNORECASE),
     re.compile(r"^\s*#\s*pragma\b", re.IGNORECASE),
-    re.compile(r"^\s*//\s*noinspection\b", re.IGNORECASE),
     re.compile(r"^\s*#\s*type:\s*ignore", re.IGNORECASE),  # mypy: # type: ignore
     # RR20-28: the PYTHON suppression family - noqa (flake8/ruff),
     # pylint directives, and black's fmt control ride the same
