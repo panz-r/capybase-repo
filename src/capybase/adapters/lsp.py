@@ -347,9 +347,6 @@ def _span_file_matches(span_file: str, target: str) -> bool:
 
 
 def _parse_cargo_messages(stdout: str, path: str) -> tuple[list[Diagnostic], int]:
-    """RR46-20: the return is a (diagnostics, torn_fragments) TUPLE since
-    RR43-34 — the stale `list[Diagnostic]` annotation was the trap that
-    made the corpus caller's miss silent."""
     """Parse cargo's ``--message-format=json`` lines into diagnostics.
 
     cargo emits one JSON object per line; compiler messages have
@@ -362,6 +359,10 @@ def _parse_cargo_messages(stdout: str, path: str) -> tuple[list[Diagnostic], int
     (the multi-crate shape: resolve crates/core, cargo reports
     crates/server's break, core's candidate dies). Span-less messages
     (linker/summary text) are file-agnostic and kept.
+
+    Returns ``(diagnostics, torn_fragments)`` — a TUPLE since RR43-34
+    (RR46-20: the stale ``list[Diagnostic]`` annotation was the trap that
+    made the corpus caller's miss silent).
     """
     diags: list[Diagnostic] = []
     # RR43-34 (RF-899): split on "\n" ONLY — splitlines() also tears at

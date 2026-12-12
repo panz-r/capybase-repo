@@ -914,9 +914,8 @@ def _walk_string_comment_states(
 
     EXTEND-94c collapsed the two drifted copies of this walk
     (enumerate_comment_spans' full version and multiline_string_line_mask's
-    "simplified" one — which lacked Rust nested-block-comment depth and
-    f-string interpolation tracking, so it could mis-scan after a nested
-    ``*/`` or inside ``f"{...}"`` braces). Both views are now collectors over
+    "simplified" one — which lacked Rust nested-block-comment depth, so it
+    could mis-scan after a nested ``*/``). Both views are now collectors over
     this walk:
 
     - ``on_comment_span(start, end_exclusive)`` fires for every completed
@@ -1288,9 +1287,8 @@ def multiline_string_line_mask(text: str, lang: str | None = None) -> list[bool]
     Computed as a collector over the ONE canonical walk
     (:func:`_walk_string_comment_states`) — previously this was a second,
     "simplified" copy of the state machine that had drifted from the comment-
-    span walk (no Rust nested-block-comment depth, no f-string interpolation),
-    so a line after a nested ``*/`` or inside ``f"{...}"`` braces could be
-    mis-masked.
+    span walk (no Rust nested-block-comment depth), so a line after a
+    nested ``*/`` could be mis-masked.
     """
     lines = text.split("\n")
     mask = [False] * len(lines)
