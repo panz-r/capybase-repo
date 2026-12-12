@@ -12740,15 +12740,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # exhaustion ship both operate on the better text.
                     # Journaled so the census can audit reverts.
                     if not file_validation.passed:
+                        # FU-RR45R-c: the round's severity — a failed
+                        # build counts its errors
+                        _severity = _BetterBufferTracker.severity(file_validation)
                         _carry = _better_wf.observe(
-                            buffer, len(file_validation.hard_failures),
-                            accepted, file_validation)
+                            buffer, _severity, accepted, file_validation)
                         if _carry is not None:
                             self.journal.emit(
                                 "wf_repair_reverted_worse",
                                 {"best_failures": _better_wf.best_count,
-                                 "this_failures": len(
-                                     file_validation.hard_failures),
+                                 "this_failures": _severity,
                                  "wf_retry": wf_retries},
                                 step_index=self.step, path=path,
                             )

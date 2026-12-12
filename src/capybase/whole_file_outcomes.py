@@ -33,7 +33,11 @@ class _BetterBufferTracker:
     beside the discarded round's pairs and validation, and the door after
     it was asked to repair a diagnostic of a buffer nobody held. Only
     what leaves the loop is made whole; inside it the doors after a
-    revert still start from the discarded round's pairs."""
+    revert still start from the discarded round's pairs.
+
+    A round fails harder when the gate found more faults in it
+    (:meth:`severity`): the build's errors count, not the one failure the
+    gate reports a failed build as (php-history-0028 again, 15:51)."""
 
     def __init__(self) -> None:
         self.best_buffer: str | None = None
@@ -42,11 +46,39 @@ class _BetterBufferTracker:
         self.best_validation = None
         self._discarded = None
 
+    @staticmethod
+    def severity(file_validation) -> int:
+        """How hard a failing round fails: one for each of its hard
+        failures, except the whole-file build's, which counts the
+        compiler's errors.
+
+        The gate reports a failed build as ONE failure that carries the
+        first errors in its detail and records their number as
+        ``build_error_count``. Read by its failures alone such a round is
+        as hard as any other. php-history-0028 (2026-12-12, 15:51): a
+        round whose answer took the build from two errors to seven, adding
+        a fault at another call, read as one failure before and one after
+        and was kept; the surgical ask's right answer was then spliced into
+        that buffer and declined for the fault the kept round had added.
+        Without their number the build's errors are one."""
+        failures = getattr(file_validation, "hard_failures", None) or []
+        builds = [
+            failure for failure in failures
+            if isinstance(getattr(failure, "detail", None), dict)
+            and failure.detail.get("source") == "whole_file_build"]
+        count = len(failures) - len(builds)
+        if builds:
+            errors = (getattr(file_validation, "features", None) or {}).get(
+                "build_error_count")
+            count += errors or len(builds)
+        return count
+
     def observe(self, buffer: str, fail_count: int, accepted=None,
                 file_validation=None) -> str | None:
         """Feed one FAILING round; returns the buffer to CARRY (None =
         keep the given one). A strictly-better count adopts the given
-        buffer; a strictly-worse count returns the remembered best."""
+        buffer; a strictly-worse count returns the remembered best.
+        ``fail_count`` is the round's :meth:`severity`."""
         self._discarded = None
         if self.best_buffer is None or fail_count < self.best_count:
             self.best_buffer = buffer
