@@ -777,6 +777,8 @@ def _import_codec():
             for ob in obligations or []:
                 if getattr(ob, "operation", "") != "added":
                     continue
+                if getattr(ob, "status", "") != "MISSING":
+                    continue
                 if getattr(ob, "exclusive", False):
                     continue
                 line = getattr(ob, "line", "") or ""

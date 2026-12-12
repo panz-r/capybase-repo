@@ -10,10 +10,10 @@ its codec does internally —
   - deterministic: identical inputs → identical results;
   - idempotent re-entry: applying to the already-edited text is a
     no-op (no double application);
-  - filter contract: only added + non-exclusive obligations are ever
-    acted on (status-checking is universal EXCEPT the import
-    primitive, whose original filter predates the status field — see
-    the deviation note at STATUS_CHECKING);
+  - filter contract: only added, non-exclusive, MISSING-status
+    obligations are ever acted on (status-checking is universal —
+    the import primitive, whose original filter predated the status
+    field, now carries the same leg as its siblings);
   - the APPLIED certificate carries the contract keys (primitive id,
     risk_tier A, before/after hashes);
   - transactional honesty: any non-APPLIED status returns the input
@@ -192,14 +192,13 @@ class TestUniversalCodecContract:
         assert str(r.status) == "NOT_APPLICABLE"
         assert r.text == text
 
-    # Documented deviation: the import primitive's ORIGINAL filter (kept
-    # byte-for-byte at the switch) never checked status == "MISSING" —
-    # only operation + exclusive. Production obligations always carry
-    # MISSING status (derive_missing_obligations), so the asymmetry is
-    # unobservable live. Harmonizing (adding the status check) is a
-    # deliberate behavior change for AFTER the harvest, not a silent
-    # side effect of a refactor.
-    STATUS_CHECKING = [p for p in IDS if p != "import"]
+    # The import primitive's original filter (kept byte-for-byte at
+    # the switch) predated the status field and checked only operation
+    # + exclusive; the asymmetry was unobservable live (production
+    # obligations always carry MISSING status via
+    # derive_missing_obligations). It now carries the same status leg
+    # as its siblings, so the whole table is status-checked here.
+    STATUS_CHECKING = IDS
 
     @pytest.mark.parametrize("pid", STATUS_CHECKING)
     def test_present_status_is_inert(self, pid):
