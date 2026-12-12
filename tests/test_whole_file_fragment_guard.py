@@ -44,10 +44,16 @@ class _FakeOrch:
         self.repo = Path(".")
         self.git = _Git(self.repo)
         self._sides = sides
+        # the guard's decline routes through the stop-decision consult;
+        # the fake records the rows it is asked for
+        self.stop_rows: list[dict] = []
         self._whole_file_scale_lines = (
             Orchestrator._whole_file_scale_lines.__get__(self))
         self._synthetic_unit_mechanism = (
             Orchestrator._synthetic_unit_mechanism.__get__(self))
+
+    def _stop_decision(self, unit, **facts):
+        self.stop_rows.append({"unit": unit.unit_id, **facts})
 
 
 def _unit(*, marker_span=None, sides=None) -> ConflictUnit:
