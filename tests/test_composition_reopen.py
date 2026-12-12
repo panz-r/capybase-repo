@@ -152,7 +152,12 @@ class _FakeOrch:
                  on_disk: str | None = None):
         self.step = 1
         self.journal = _Journal()
-        self.git = NS(repo=str(tmp))
+        # the landing writes a resolved file through the git backend's
+        # write_worktree_file; the fake answers it with a plain write under
+        # the repo — a Path.write_bytes, so a test can still make it fail
+        self.git = NS(repo=str(tmp),
+                      write_worktree_file=lambda path, data:
+                      (tmp / path).write_bytes(data))
         self.verification = NS(verify_file=self._verify)
         self.resolution_engine = engine or _engine({"resolved_text": MERGED})
         self.context_builder = NS(
