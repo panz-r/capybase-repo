@@ -139,7 +139,12 @@ def _line(tmp_path, *, gate=(True,), verify=None):
         emit=lambda et, payload, **kw: events.append((et, payload, kw)),
         store_validation=lambda *a, **kw: None)
     orch.step = 0
-    orch.git = SimpleNamespace(repo=str(tmp_path))
+    # the answer's landing writes through the git backend's
+    # write_worktree_file; the fake answers it with a plain write
+    orch.git = SimpleNamespace(
+        repo=str(tmp_path),
+        write_worktree_file=lambda path, data:
+        (tmp_path / path).write_bytes(data))
     orch.verdicts = list(verify or [])
     orch.verification = SimpleNamespace(
         verify=lambda unit, cand: _verdict(True, "x"),
