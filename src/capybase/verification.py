@@ -5298,7 +5298,6 @@ def _try_cross_file_use(whole: str, error_msg: str,
     if not sym:
         return None
     from capybase.member_lookup import (
-        ROLE_DEFINITION,
         apply_use_line,
         locate_member,
         resolve_use_line,

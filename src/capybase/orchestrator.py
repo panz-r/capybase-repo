@@ -5945,8 +5945,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         fully-verified bar). Unguarded since the zero-flags purge
         (the env A/B is gone; the planner is True). Subordinate to
         the patch-map coarse switch: the planner consumes the bundle."""
-        import os
-
         if not self._patch_map_enabled():
             return False
         # graduated (the zero-flags purge): the env A/B and the
@@ -10082,8 +10080,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         that DIED on a missing object, in which case the missing
         count reads 0 with the status carrying the truth); NEVER
         BLOCKS the recovery stages."""
-        import subprocess as _sp
-        from pathlib import Path as _Path
         from capybase.lookahead import plumbing_env
         from capybase.sibling_runtime import TRAJECTORY_MINING_MAX
         adv = getattr(self, "_scheduler_advisory", None)

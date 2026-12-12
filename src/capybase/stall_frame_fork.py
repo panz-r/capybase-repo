@@ -434,7 +434,6 @@ def try_stall_frame_fork(orch, result) -> bool:
             step_index=orch.step, path=path)
 
     def _evidence() -> dict:
-        import difflib as _dl
         _n = lambda t: {" ".join(l.split())
                         for l in (t or "").splitlines() if l.strip()}
         cur_l, rep_l = _n(cur_text), _n(rep_text)
@@ -546,7 +545,6 @@ def try_stall_frame_fork(orch, result) -> bool:
     cur_opt = orch._STALL_FRAME_CURRENT
     rep_opt = orch._STALL_FRAME_REPLAYED
     chosen = None
-    outcome = None
     wire_error = None
     question = None
     try:
