@@ -9,6 +9,10 @@ NON-brace statement (the common Rust prefix ``#[cfg(...)]`` + ``use ...;``)
 was inherited by the next unrelated braced declaration, whose span then
 covered rows it never owned. A ``#!`` shebang line also set the row without
 being consumed, so the first declaration's body carried the shebang text.
+
+The same law covers every other ``#`` line the parser consumes as a
+complete statement (a stray ``#!`` inner attribute, merge residue): the
+row must die there too.
 """
 
 import capybase.adapters.abstract_parser as ap
@@ -44,6 +48,35 @@ def test_attribute_directly_before_a_decl_still_attaches():
     pair = next((u for u in flat if u.name == "Pair"), None)
     assert pair is not None and pair.span[0] == 0, pair.span if pair else "missing"
     assert "#[derive(Debug)]" in pair.body
+
+
+def test_attribute_row_dies_at_a_consumed_hash_statement():
+    """A stray ``#`` line consumed as a complete statement is a statement
+    boundary like ``;``/``}``/marker/import: a pending attribute row must
+    not survive it and attach to the next unrelated braced declaration.
+
+    The shape is the three-line sequence: a one-line attribute, a stray
+    ``#`` line (merge residue, an inner attribute), then a struct. In this
+    spelling the stale row is visible in the struct's span through the
+    statement-start floor the parser applies for go; in the rust spelling
+    the same stale row rides the declaration-start walk-back instead, and
+    the boundary clearing shows up in the span only here."""
+    src = (
+        "#[derive(Debug)]\n"
+        "# stray residue\n"
+        "struct S {\n"
+        "    x: i32,\n"
+        "}\n"
+    )
+    ir = ap.parse_family_a(src, language="go")
+    flat = ap.all_units_flat(ir)
+    s = next((u for u in flat if u.name == "S"), None)
+    assert s is not None, "S must be detected"
+    assert s.span[0] == 2, (
+        f"S's span must start at its own row (2), not at the attribute that "
+        f"preceded the consumed ``#`` statement line; got span={s.span}"
+    )
+    assert "# stray residue" not in s.body, s.body
 
 
 def test_shebang_is_consumed_as_its_own_statement():
