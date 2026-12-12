@@ -366,7 +366,14 @@ class _BraceLangAdapter(_BaseAdapter):
 
     def __init__(self, name: str) -> None:
         patterns = _BRACE_LANG_DEFINITION_PATTERNS.get(name, ())
-        ext = _BRACE_LANG_EXTENSIONS.get(name, "")
+        # The extension table's own promise: fall back to the reverse of
+        # EXTENSION_TO_LANGUAGE when a language isn't listed (the table's
+        # key set and the patterns dict's are kept equal by hand today, so
+        # the fallback only fires for a language added to one table and
+        # missed by the other). The table's entry wins when both hold it.
+        ext = _BRACE_LANG_EXTENSIONS.get(name) or next(
+            (e for e, lang in EXTENSION_TO_LANGUAGE.items()
+             if lang == name), "")
         super().__init__(
             name=name,
             comment_prefix="//",
