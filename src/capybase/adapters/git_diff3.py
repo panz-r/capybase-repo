@@ -179,8 +179,10 @@ def merge_file_diff3(
 
     Returns the list of minimal conflict blocks, or ``None`` if git is
     unavailable or the command fails. An empty list means git successfully
-    merged the blobs with no conflicts (the sides are compatible) — in that
-    case the caller should use the merged result directly.
+    merged the blobs with no conflicts (the sides are compatible); this
+    seat discards the merged text — a caller that needs it uses
+    :func:`merge_file_diff3_with_skeleton`, whose skeleton is the merged
+    output.
 
     ``diff_algorithm`` selects the xdiff backend: one of
     ``DIFF_ALGORITHMS`` (default histogram). It is passed via ``-c
