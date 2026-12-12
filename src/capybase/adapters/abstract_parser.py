@@ -486,7 +486,9 @@ def _is_conflict_marker_line(line: str) -> bool:
     """True for conflict marker lines, diff3 ``|||||||`` included.
 
     Leading whitespace is tolerated (markers are scope-boundary signals:
-    close any open unit and treat the region as UNKNOWN_BLOCK; never crash).
+    Family B closes any open unit at a marker; Family A resets its statement
+    state at a top-level marker, where no unit can be open — no seat in the
+    tree constructs an UNKNOWN_BLOCK unit; never crash).
     The diff3 base marker MUST count — in a diff3-materialized worktree the
     ``|||||||`` section is a third copy of the region and must not parse as
     code (the EXTEND-90 leak family). The canonical marker set lives in
