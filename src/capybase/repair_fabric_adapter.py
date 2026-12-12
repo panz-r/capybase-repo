@@ -34,6 +34,7 @@ from capybase.evidence_fabric import (
     CLASS_PROOF,
     POLARITY_CONTRADICT,
     POLARITY_SUPPORT,
+    ClaimState,
     EntityRef,
     EvidenceRecord,
     Fabric,
@@ -168,7 +169,8 @@ def shadow_parity(plan, fabric: Fabric, *,
     if cand is None:
         return False, ["candidate_ref unparseable"]
     plan_reasons = list(plan_reasons or [])
-    expected = "ESTABLISHED" if not plan_reasons else "REFUTED"
+    expected = (ClaimState.ESTABLISHED if not plan_reasons
+                else ClaimState.REFUTED)
     discrepancies: list[str] = []
     for key in plan_claim_keys(plan, cand):
         state = fabric.claim_state(key, current=current)

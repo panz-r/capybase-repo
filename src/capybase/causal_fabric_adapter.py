@@ -36,6 +36,7 @@ from capybase.causal_validation import Relation
 from capybase.evidence_fabric import (
     CLASS_PROOF,
     POLARITY_SUPPORT,
+    ClaimState,
     EntityRef,
     EvidenceRecord,
     Fabric,
@@ -213,7 +214,7 @@ def shadow_parity(delta_report, fabric: Fabric, *,
     for d in asserted_deltas(delta_report):
         key = delta_claim_key(d.relation, d.fingerprint, cand)
         state = fabric.claim_state(key)
-        if state != "ESTABLISHED":
+        if state != ClaimState.ESTABLISHED:
             discrepancies.append(
                 f"{d.fingerprint.symbol or d.fingerprint.path}: "
                 f"fabric {state} != legacy ESTABLISHED "

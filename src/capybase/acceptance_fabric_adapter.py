@@ -47,6 +47,7 @@ from capybase.evidence_fabric import (
     CLASS_PROOF,
     POLARITY_CONTRADICT,
     POLARITY_SUPPORT,
+    ClaimState,
     EntityRef,
     EvidenceRecord,
     Fabric,
@@ -288,7 +289,7 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
     for u in unit_ids:
         key = unit_claim_key(u, candidate_ref)
         state = fabric.claim_state(key)
-        if state in ("REFUTED", "CONTESTED"):
+        if state in (ClaimState.REFUTED, ClaimState.CONTESTED):
             return TIER_C, TIER_DECISIONS[TIER_C]
         if any(r.polarity == POLARITY_CONTRADICT
                for r in fabric.evidence_for(key)):
@@ -305,7 +306,7 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
         tier_a = True
         for u in unit_ids:
             key = unit_claim_key(u, candidate_ref)
-            if fabric.claim_state(key) != "ESTABLISHED":
+            if fabric.claim_state(key) != ClaimState.ESTABLISHED:
                 tier_a = False
                 break
             class_rec = next(

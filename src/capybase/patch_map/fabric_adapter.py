@@ -28,6 +28,7 @@ from capybase.evidence_fabric import (
     CLASS_DIRECT_OBSERVATION,
     CLASS_PROOF,
     POLARITY_SUPPORT,
+    ClaimState,
     EntityRef,
     EvidenceRecord,
     Fabric,
@@ -171,7 +172,7 @@ def shadow_parity(ledger, fabric: Fabric, *,
     for o in ledger:
         key = obligation_claim_key(o, cand)
         state = fabric.claim_state(key)
-        expected = "ESTABLISHED" if verify_ok else "UNKNOWN"
+        expected = ClaimState.ESTABLISHED if verify_ok else ClaimState.UNKNOWN
         if state != expected:
             discrepancies.append(
                 f"{o.obligation_id}: fabric {state} != "

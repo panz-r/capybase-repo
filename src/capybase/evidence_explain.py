@@ -25,6 +25,7 @@ from __future__ import annotations
 from capybase.evidence_fabric import (
     CLASS_MODEL_PROPOSAL,
     POLARITY_CONTRADICT,
+    ClaimState,
     Decision,
     Fabric,
     ESTABLISHING_CLASSES,
@@ -131,7 +132,7 @@ def explain_session(path, *, current: dict | None = None) -> str:
                     out.append(
                         "    nothing deterministic established this "
                         "claim (a proposal, not a fact)")
-                elif state == "ESTABLISHED":
+                elif state == ClaimState.ESTABLISHED:
                     # RR30-38: only ESTABLISHING-CLASS records credit
                     # the establishment — `beside` is every
                     # non-proposal non-contrad record (HEURISTIC and

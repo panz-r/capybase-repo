@@ -32,6 +32,7 @@ from __future__ import annotations
 from capybase.journal import exc_text
 from capybase.evidence_fabric import (
     POLARITY_SUPPORT,
+    ClaimState,
     Decision,
 )
 from capybase.replay_plan import ReplayObligationState
@@ -102,11 +103,11 @@ class RepairPolicy(DomainPolicy):
                                   "v1:no-claims")
         states = [(k, fabric.claim_state(k, current=current))
                   for k in keys]
-        if any(s == "REFUTED" for _k, s in states):
+        if any(s == ClaimState.REFUTED for _k, s in states):
             return self._decision("DECLINED", keys,
                                   _records(fabric, keys),
                                   "v1:any-refuted")
-        if states and all(s == "ESTABLISHED" for _k, s in states):
+        if states and all(s == ClaimState.ESTABLISHED for _k, s in states):
             return self._decision("VERIFIED_APPLY", keys,
                                   _records(fabric, keys),
                                   "v1:all-established")
@@ -144,11 +145,11 @@ class ObligationPolicy(DomainPolicy):
                                   "v1:no-obligations")
         states = [(k, fabric.claim_state(k, current=current))
                   for k in keys]
-        if states and all(s == "ESTABLISHED" for _k, s in states):
+        if states and all(s == ClaimState.ESTABLISHED for _k, s in states):
             return self._decision("PARTIAL_TRANSPORT_ALLOWED", keys,
                                   _records(fabric, keys),
                                   "v1:all-accounted")
-        if any(s == "REFUTED" for _k, s in states):
+        if any(s == ClaimState.REFUTED for _k, s in states):
             return self._decision("DECLINED", keys,
                                   _records(fabric, keys),
                                   "v1:any-refuted")
@@ -187,7 +188,7 @@ class CausalPolicy(DomainPolicy):
                                   "v1:no-assertions")
         states = [(k, fabric.claim_state(k, current=current))
                   for k in keys]
-        if all(s == "ESTABLISHED" for _k, s in states):
+        if all(s == ClaimState.ESTABLISHED for _k, s in states):
             result = "ASSERTIONS_STAND"
             rule = "v1:all-established"
         else:
@@ -313,7 +314,7 @@ class PlannerPolicy(DomainPolicy):
                                   "v1:no-obligations")
         states = [(k, fabric.claim_state(k, current=current))
                   for k in keys]
-        if any(s == "REFUTED" for _k, s in states):
+        if any(s == ClaimState.REFUTED for _k, s in states):
             return self._decision("RESCUE_DECLINED", keys,
                                   _records(fabric, keys),
                                   "v1:any-refuted")
@@ -321,7 +322,7 @@ class PlannerPolicy(DomainPolicy):
             return self._decision("DEFERRED_TO_RESOLVER", keys,
                                   _records(fabric, keys),
                                   "v1:has-residual-or-unsupported")
-        if (states and all(s == "ESTABLISHED" for _k, s in states)
+        if (states and all(s == ClaimState.ESTABLISHED for _k, s in states)
                 and all(k[0] in rescue_predicates
                         for k, _s in states)):
             return self._decision("RESCUE_ALLOWED", keys,
