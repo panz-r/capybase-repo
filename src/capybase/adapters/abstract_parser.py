@@ -50,9 +50,9 @@ from bisect import bisect_right
 from dataclasses import dataclass, field
 
 # ``char_ratio`` is a leaf dependency (capybase.diff imports nothing from the
-# parser), so this creates no cycle. Used by the canonical rename-pairing core
-# (consolidation #2): one name-similarity measure, shared by the 3-way diff,
-# the structural resolver, and ``semantic_diff`` — previously each had its own.
+# parser), so this creates no cycle. One name-similarity measure behind
+# :func:`name_similarity` (below); its live caller is the embedding matcher's
+# mid-band rename corroboration in ``adapters/structural.py``.
 from capybase.diff import char_ratio as _char_ratio
 
 # Single source of truth for extension → language AND language → family.
@@ -4341,12 +4341,13 @@ def units_in_container(ir: FileIR, span: tuple[int, int]) -> list[StructuralUnit
 # ---------------------------------------------------------------------------
 #
 # Canonical rename detection. The rule: a base entity whose body reappears
-# under a NEW similar name on a side, with the old name gone, is a rename —
+# under a new name on a side, with the old name gone, is a rename —
 # not a base-kept + side-added pair. The body signal is header-stripped and
-# normalized (``entity_body_content``); name similarity uses ``_char_ratio``.
+# normalized (``entity_body_content``); the pairing is confirmed by the
+# substantial-body threshold alone — no name check separates them.
 #
-# One body signal, one name-similarity measure, one threshold — shared by all
-# callers (the 3-way diff, the structural resolver, and ``semantic_diff``).
+# One body signal, one substantial-body threshold — shared by all callers
+# (``match_entities``, the structural resolver, and ``semantic_diff``).
 
 #: A body-content signal must be at least this long to count as "substantial"
 #: enough to confirm a rename without name similarity (mirrors the prior
@@ -4618,8 +4619,11 @@ def name_similarity(a: str | None, b: str | None) -> float:
     """Character-level similarity ratio of two names in ``[0, 1]``.
 
     Uses :func:`capybase.diff.char_ratio` (LCS-based, C-accelerated). 1.0 = same
-    name; →0 = unrelated. The canonical measure for the rename name-guard
-    (consolidation #2).
+    name; →0 = unrelated. The canonical name-similarity measure (consolidation
+    #2); its live caller is the embedding matcher's mid-band rename
+    corroboration in ``adapters/structural.py`` — the rename pairing core
+    itself confirms on the substantial-body threshold alone, with no name
+    check.
     """
     if not a or not b:
         return 0.0

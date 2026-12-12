@@ -5607,8 +5607,8 @@ def _detect_renames(
     Thin delegate to the canonical :func:`abstract_parser.detect_renames_2way`
     (consolidation #2). The 2-way rename algorithm — index base by body-content,
     find side entities whose old name is gone but whose body matches, apply the
-    name-similarity/substantial-body guard — now lives in ONE place
-    (``abstract_parser``), shared by this resolver, the 3-way diff, and
+    substantial-body guard — now lives in ONE place
+    (``abstract_parser``), shared by this resolver, ``match_entities``, and
     ``semantic_diff``. Returns ``(renames, base_ids_removed)`` unchanged.
 
     ``lang`` is forwarded so the body-content match strips the RIGHT comment
@@ -5941,7 +5941,7 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
 
     base_by_id = {e.identity: e for e in base_ents}
     # Rename detection per side (s3m rename handler, a base entity
-    # whose body reappears under a NEW similar name on a side, with the old name
+    # whose body reappears under a new name on a side, with the old name
     # gone, is a RENAME — not a base-kept + side-added pair.
     cur_renames, cur_removed = _detect_renames(cur_ents, base_ents, lang)
     rep_renames, rep_removed = _detect_renames(rep_ents, base_ents, lang)

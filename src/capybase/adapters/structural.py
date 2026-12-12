@@ -642,8 +642,8 @@ def match_entities(
     out: list[EntityMatch] = []
     # Compute the rename map ONCE via the canonical detect_renames_2way core
     # (targets = base, sources = side). This centralizes ALL rename guards
-    # (identity_matched, consumed_base_ids, substantial-body, name-similarity,
-    # Jaccard fallback) in one place — the prior inline reimplementation drifted
+    # (identity_matched, consumed_base_ids, substantial-body, Jaccard fallback)
+    # in one place — the prior inline reimplementation drifted
     # from the canonical core (rounds 27→46→47 ported fixes one-directionally).
     # detect_renames_2way returns {side_identity: base_identity} = {source → target}.
     from capybase.adapters.abstract_parser import detect_renames_2way
@@ -1150,10 +1150,9 @@ def fingerprint_region(
 # near-equal bodies. Tuned conservatively — too low conflates distinct entities.
 _RENAME_BODY_JACCARD_THRESHOLD = 0.80
 
-# When body-content equality pairs an old→new entity across DIFFERENT names, also
-# require either name similarity above this floor OR a non-trivial body — mirrors
-# structural_resolver._detect_renames' guard so two distinct entities that happen
-# to share a trivial body (``pass`` / ``return 1``) aren't misread as a rename.
+# Mid-band embedding similarity needs a corroborating signal: a body Jaccard
+# above ``_RENAME_BODY_JACCARD_THRESHOLD`` OR a name similarity above this
+# floor turns it into a possible-rename match instead of a skip.
 _RENAME_NAME_SIMILARITY_THRESHOLD = 0.6
 
 
@@ -1161,8 +1160,8 @@ def _name_similarity(a: str, b: str) -> float:
     """String similarity ratio in [0, 1] via character-level LCS.
 
     Thin delegate to the canonical :func:`abstract_parser.name_similarity`
-    (consolidation #2) — one name-similarity measure, shared with the resolver
-    and the rename-detection core. Accepts ``None`` (returns 0.0).
+    (consolidation #2) — one name-similarity measure; its live caller is this
+    module's embedding matcher. Accepts ``None`` (returns 0.0).
     """
     from capybase.adapters.abstract_parser import name_similarity
     return name_similarity(a, b)
@@ -1323,9 +1322,9 @@ def semantic_diff(
     new_by_name: dict[tuple[str, str], Entity] = {(e.kind, e.name): e for e in new_ents}
 
     # Rename pairing is delegated to the canonical core
-    # (``abstract_parser.detect_renames_2way``) so the body signal, the
-    # name-similarity guard, and the Jaccard fallback live in ONE place —
-    # shared with the structural resolver and the 3-way diff. Previously this
+    # (``abstract_parser.detect_renames_2way``) so the body signal and the
+    # Jaccard fallback live in ONE place — shared with the structural resolver
+    # and ``match_entities``. Previously this
     # was re-implemented here with its own body-fingerprint (indent-sensitive,
     # comment/string-preserving) that could silently diverge from the others.
     # The fuzzy threshold enables the "rename + small body edit" fallback.
