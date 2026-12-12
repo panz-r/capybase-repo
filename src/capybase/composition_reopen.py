@@ -376,8 +376,7 @@ def _mirror_of(unit, cand, sides: dict):
     — and the shipped text is a union of two additions."""
     from capybase.composition_guard import region_base_texts
     try:
-        base_file = ((sides or {}).get("base")
-                     or getattr(getattr(unit, "base", None), "text", "") or "")
+        base_file = (getattr(getattr(unit, "base", None), "text", "") or "")
         (base,) = region_base_texts([unit], base_file, sides or None)
     except Exception:  # noqa: BLE001 — an underivable base derives nothing
         return None

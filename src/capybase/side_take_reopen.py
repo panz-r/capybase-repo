@@ -491,8 +491,7 @@ def _reopen_path(orch, result, path, taken, failing,
     taken_arms = [(unit, side) for _ou, unit, _c, side in here]
     from capybase.orchestrator import round_complete
     _weave_units = [unit.unit_id for unit, _side in taken_arms]
-    base_file = (sides.get("base")
-                 or getattr(getattr(taken_arms[0][0], "base", None), "text", "")
+    base_file = (getattr(getattr(taken_arms[0][0], "base", None), "text", "")
                  or "")
     if not base_file and hasattr(orch.git, "read_blob"):
         try:
