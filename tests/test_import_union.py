@@ -558,10 +558,13 @@ class TestRobustness:
         # the tolerant `in (NOT_APPLICABLE, BLOCKED)` passed on the
         # filtered path. A hostile object that RAISES on attribute
         # access (the engine's never-crash except maps it) pins the
-        # real BLOCKED (probed).
+        # real BLOCKED (probed). The status is a real MISSING one: an
+        # object without it is waved through by the filter's status leg
+        # before its hostile line is ever read.
         class Bad2:
             channel = "executable"
             operation = "added"
+            status = "MISSING"
             exclusive = False
             @property
             def line(self):
