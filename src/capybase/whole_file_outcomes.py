@@ -25,23 +25,57 @@ class _BetterBufferTracker:
     counts. The tracker remembers the lowest-failure buffer; a round
     that fails harder than the best known reverts to it, so the next
     repair round and the exhaustion ship both operate on the better
-    text. Pure: the caller owns the journal emit."""
+    text. Pure: the caller owns the journal emit.
+
+    The best round is remembered WHOLE — its unit pairs and the
+    validation that judged it ride with its text (``state_to_carry``):
+    php-history-0028 (2026-12-12) left the loop with the reverted text
+    beside the discarded round's pairs and validation, and the door after
+    it was asked to repair a diagnostic of a buffer nobody held. Only
+    what leaves the loop is made whole; inside it the doors after a
+    revert still start from the discarded round's pairs."""
 
     def __init__(self) -> None:
         self.best_buffer: str | None = None
         self.best_count: int = 0
+        self.best_accepted = None
+        self.best_validation = None
+        self._discarded = None
 
-    def observe(self, buffer: str, fail_count: int) -> str | None:
+    def observe(self, buffer: str, fail_count: int, accepted=None,
+                file_validation=None) -> str | None:
         """Feed one FAILING round; returns the buffer to CARRY (None =
         keep the given one). A strictly-better count adopts the given
         buffer; a strictly-worse count returns the remembered best."""
+        self._discarded = None
         if self.best_buffer is None or fail_count < self.best_count:
             self.best_buffer = buffer
             self.best_count = fail_count
+            self.best_accepted = accepted
+            self.best_validation = file_validation
             return None
         if fail_count > self.best_count and buffer != self.best_buffer:
+            self._discarded = (accepted, file_validation)
             return self.best_buffer
         return None
+
+    def state_to_carry(self, buffer: str, accepted, file_validation):
+        """``(accepted, file_validation)`` for the loop to hand on, or None
+        when what it holds is one round's own.
+
+        The loop's last round was reverted: its text went back, while the
+        pairs and the validation in the loop's hands may still be the
+        discarded round's. The pairs go back with the text while they are
+        still that round's, and the validation with them; a newer one
+        describes the text on hand and stays. Nothing is replaced once the
+        text or the pairs have moved on."""
+        if self._discarded is None or buffer != self.best_buffer:
+            return None
+        if accepted is not self._discarded[0]:
+            return None
+        return (self.best_accepted,
+                self.best_validation
+                if file_validation is self._discarded[1] else file_validation)
 
 # RR40-17: tempfile's default naming ("tmp" + 8 chars of its random
 # alphabet) under the temp roots — what NamedTemporaryFile/mkdtemp

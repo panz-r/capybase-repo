@@ -12741,7 +12741,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # Journaled so the census can audit reverts.
                     if not file_validation.passed:
                         _carry = _better_wf.observe(
-                            buffer, len(file_validation.hard_failures))
+                            buffer, len(file_validation.hard_failures),
+                            accepted, file_validation)
                         if _carry is not None:
                             self.journal.emit(
                                 "wf_repair_reverted_worse",
@@ -13771,6 +13772,30 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # keeps only the cross-method refresh of the local
                     # from the mirror (RR29-46's four getattr readers).
                     _osc.record(accepted, _osc_sig)
+                # The loop's last round was reverted: its text went back.
+                # The pairs and the validation in hand may still be the
+                # discarded round's, and every door below would read one
+                # text and be handed another's diagnostics — the final
+                # repair composed from the discarded pairs, and the surgical
+                # ask for a miscounted call declined without asking on a
+                # diagnostic of a buffer nobody held (php-history-0028). What
+                # leaves the loop is one round.
+                _carry_state = _better_wf.state_to_carry(
+                    buffer, accepted, file_validation)
+                if _carry_state is not None:
+                    accepted, file_validation = _carry_state
+                    accepted_by_path[path] = accepted
+                    spans_and_texts = [
+                        (unit.marker_span, cand.resolved_text)
+                        for unit, cand in accepted]
+                    if hasattr(self, "_wf_last_features"):
+                        self._wf_last_features[path] = dict(
+                            file_validation.features or {}
+                            if file_validation is not None else {})
+                    self.journal.emit(
+                        "wf_revert_made_whole",
+                        {"best_failures": _better_wf.best_count},
+                        step_index=self.step, path=path)
                 if file_validation is None or not file_validation.passed:
                     # Final deterministic repair attempt: the cheap O(n)
                     # repairs inside _whole_file_repair are starved when
