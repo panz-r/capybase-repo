@@ -1,9 +1,11 @@
 """Test-command runner.
 
 Runs the configured pre-continue / final test command (e.g. ``pytest``) in
-the repo, with a timeout, and reports whether the worktree changed in
-*unrelated* files (a guard against tests that mutate the tree). Returns
-structured output the orchestrator journals and feeds to risk policy.
+the repo, with a timeout, and answers with a structured result — never
+raises: no launcher failure escapes ``run()`` (an unparseable command, an
+empty command, a missing binary, a spawn refusal and a timeout all come
+back as a structured ``TestRunResult`` the orchestrator journals and
+feeds to risk policy).
 
 The result carries a parsed :class:`~capybase.test_output.TestVerdict` so the
 orchestrator can act on *what happened* (transient lock contention vs. a real
