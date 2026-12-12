@@ -1033,10 +1033,9 @@ def fold_paired_intersection(s29_rows, corpus_dir) -> dict:
     # the case-shape guard (S30-125b): only <dataset>-<digits>
     # stems count — a stray index/manifest json in the corpus dir
     # must never inflate the v2 denominator
-    import re as _re
     v2 = sorted(
         p.stem for p in Path(corpus_dir).glob("*.json")
-        if _re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*-\d+", p.stem))
+        if _re_dist.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*-\d+", p.stem))
     inter = sorted(set(s29) & set(v2))
     s29_only = sorted(set(s29) - set(v2))
     first_exposure = sorted(set(v2) - set(s29))

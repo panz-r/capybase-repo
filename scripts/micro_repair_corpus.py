@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -897,13 +898,12 @@ def minimize_beam_entry(entry: dict, session_dir: Path) -> dict:
                 "verdict": "not_reproducing",
                 "replay": base["verdict"]}
 
-    import re as _re_bm
     lines = substrate[0][0].original_worktree_text.split("\n")
     defect = set()
     for a in entry["attempts"]:
         if a["rung"] == "assembly_pass" and a.get("failures"):
             for _v, msg in a["failures"]:
-                m = _re_bm.search(r"line (\d+)", str(msg))
+                m = re.search(r"line (\d+)", str(msg))
                 if m:
                     defect.add(int(m.group(1)) - 1)
     if not defect:

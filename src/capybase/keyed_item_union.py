@@ -252,7 +252,7 @@ def _item_codec():
             base = ""
             for ln in sub_lines:
                 if ln.strip():
-                    bm = __import__("re").match(r"^[ \t]*", ln)
+                    bm = re.match(r"^[ \t]*", ln)
                     base = bm.group(0) if bm else ""
                     break
             if indent or base:
@@ -466,7 +466,7 @@ def _find_destination_container(
         if not cand_lines:
             return None
         indent = ""
-        m = __import__("re").match(r"^[ \t]*", other_lines[item_line_idx])
+        m = re.match(r"^[ \t]*", other_lines[item_line_idx])
         if m:
             indent = m.group(0)
         # EOF destination: AFTER the last line (len, not len-1 — the
@@ -518,7 +518,7 @@ def _find_destination_container(
     # (a mod whose first content is a nested impl gave its members' indent
     # to a mod-level transplant) and returned "" for empty containers.
     indent = ""
-    m = __import__("re").match(r"^[ \t]*", other_lines[item_line_idx])
+    m = re.match(r"^[ \t]*", other_lines[item_line_idx])
     if m:
         indent = m.group(0)
 

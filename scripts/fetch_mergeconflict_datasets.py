@@ -46,6 +46,7 @@ import argparse
 import hashlib
 import inspect
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -62,7 +63,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DATA_ROOT = Path(__import__("os").environ.get("DATA_ROOT", REPO_ROOT))
+DATA_ROOT = Path(os.environ.get("DATA_ROOT", REPO_ROOT))
 DOWNLOADS = DATA_ROOT / "downloads"
 EXTERNAL = DATA_ROOT / "external-datasets"
 TESTDATA = DATA_ROOT / "extracted-testdata" / "realworld"

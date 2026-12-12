@@ -40,6 +40,7 @@ from capybase.config import (
     embeddings_client_config,
 )
 from capybase.orchestrator import Orchestrator
+import pydantic
 from pydantic import ValidationError
 
 # RR51-09: a retired repo-local write default, now help-text-only — the
@@ -1406,7 +1407,7 @@ def _config_key_index() -> dict[str, tuple[str, str]]:
 def _field_default(config: "Config", section: str, field: str):
     """The built-in default for section.field (from the pydantic model)."""
     info = type(getattr(config, section)).model_fields[field]
-    if info.default is not __import__("pydantic").fields.PydanticUndefined:
+    if info.default is not pydantic.fields.PydanticUndefined:
         return info.default
     if info.default_factory is not None:
         return info.default_factory()

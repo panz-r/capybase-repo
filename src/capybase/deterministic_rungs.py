@@ -543,7 +543,6 @@ def _try_deterministic_pystring_repair(
                 spliced, getattr(_sg_exc, "lineno", None) or 1):
             return None, "seam_shaped"
     detected = None
-    import re as _re
     for f in failures:
         m = re.search(r"detected at line (\d+)",
                        getattr(f, "message", "") or "")
@@ -1097,11 +1096,10 @@ def _try_deterministic_cc_repair(
         # removes only the character gcc identified as stray, preserving all
         # other content. Safe because the stray char is in CODE context (gcc
         # doesn't flag chars inside properly-terminated string literals).
-        import re as _re_stray
         # Normalize Unicode curly quotes (gcc uses U+2018/U+2019) to ASCII
         # so the regex matches regardless of locale/terminal settings.
         _msg_norm = msg.replace("\u2018", "'").replace("\u2019", "'")
-        _stray_match = _re_stray.search(r"stray '(.+?)' in program", _msg_norm)
+        _stray_match = re.search(r"stray '(.+?)' in program", _msg_norm)
         if _stray_match and target_idx < len(lines):
             stray_raw = _stray_match.group(1)
             # Handle octal escapes: gcc emits e.g. '\200' for byte 0x80
@@ -1204,7 +1202,6 @@ def _dup_eradication_regions(lines: list[str], name: str) -> list[tuple[int, int
     references — call statements, ``x = name(...)``, member access — do not
     start regions. Returns (start, end) line-index pairs, 0-based, inclusive.
     """
-    import re as _re_dr
     from capybase.verification import _mask_strings_and_comments
 
     # The plan's symbol boundary: a name that ends in an operator
@@ -1230,14 +1227,14 @@ def _dup_eradication_regions(lines: list[str], name: str) -> list[tuple[int, int
         #   <type-or-qualifiers> name ( ... )   — function/method/ctor
         #   (class|struct) name                 — type definition
         #   <type> name (=|[|;)                 — variable definition
-        is_fn_def = bool(_re_dr.search(
-            rf"^[A-Za-z_][\w:<>~,&*\s]*\b{_re_dr.escape(name)}\s*\(", stripped))
-        is_type_def = bool(_re_dr.match(
-            rf"(?:class|struct)\s+{_re_dr.escape(name)}\b", stripped))
-        is_var_def = bool(_re_dr.match(
+        is_fn_def = bool(re.search(
+            rf"^[A-Za-z_][\w:<>~,&*\s]*\b{re.escape(name)}\s*\(", stripped))
+        is_type_def = bool(re.match(
+            rf"(?:class|struct)\s+{re.escape(name)}\b", stripped))
+        is_var_def = bool(re.match(
             rf"(?:[A-Za-z_][\w:<>]*[\s*\[\]]+)+"
             rf"(?:const\s+|static\s+|constexpr\s+|inline\s+|extern\s+)*"
-            rf"{_re_dr.escape(name)}\s*(?:=|\[|;)", stripped))
+            rf"{re.escape(name)}\s*(?:=|\[|;)", stripped))
         if is_fn_def or is_type_def:
             if stripped.endswith(";"):
                 i += 1
@@ -1501,8 +1498,6 @@ def _try_duplicate_eradication_repair(
     # Entity name from the diagnostic: gcc/clang quote it after
     # "redefinition of" (possibly with return type / params — take the
     # identifier before any '(' and drop type tokens).
-    import re as _re_dup
-
     name = None
     kind = None
     for f in failures:
@@ -1514,7 +1509,7 @@ def _try_duplicate_eradication_repair(
         # phrasing ("method 'custom_options' defined more than once")
         # declined no_name_in_diagnostic while the adjudication was
         # asking for exactly this eradication.
-        _pm = _re_dup.search(
+        _pm = re.search(
             r"\b(variable|function|class|method)\s+[`']([A-Za-z_]\w*)`?", msg)
         if _pm:
             kind = _pm.group(1)
@@ -1530,13 +1525,13 @@ def _try_duplicate_eradication_repair(
         # pattern, and the rung declined no_name_in_diagnostic on the
         # one error class it exists to fix, on a buffer that was the
         # oracle at sim 1.00. Both verbs share one alternation.
-        m = (_re_dup.search(
+        m = (re.search(
              r"re(?:definition|declaration) of\s+"
              r"['\u2018\u201c]([^'\u2019\u201d]+)['\u2019\u201d]",
              msg)
-             or _re_dup.search(
+             or re.search(
                  r"re(?:definition|declaration) of\s+'([^']+)'", msg)
-             or _re_dup.search(
+             or re.search(
                  r"re(?:definition|declaration) of\s+([A-Za-z_][\w:]*)",
                  msg))
         if m:
@@ -1708,20 +1703,19 @@ def _is_modification_duplicate(line: str, base_lines: set[str],
                               cand_lines: set[str]) -> bool:
     """True if `line` is a modified version of a base line that the
     candidate already has a DIFFERENT modified version of."""
-    import re as _re_md
     # Extract the assignment target: "B = 200" → "B", "int x = 1;" → "x"
     # Try simple pattern: IDENT = ... (variable assignment)
-    m = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', line)
+    m = re.match(r'\s*(?:\w+\s+)*(\w+)\s*=', line)
     if not m:
         return False  # not an assignment — can't be a modification duplicate
     var_name = m.group(1)
     # Check if base has a line assigning to the same variable
     for bl in base_lines:
-        bm = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', bl)
+        bm = re.match(r'\s*(?:\w+\s+)*(\w+)\s*=', bl)
         if bm and bm.group(1) == var_name:
             # Base has this variable. Check if candidate already has it.
             for cl in cand_lines:
-                cm = _re_md.match(r'\s*(?:\w+\s+)*(\w+)\s*=', cl)
+                cm = re.match(r'\s*(?:\w+\s+)*(\w+)\s*=', cl)
                 if cm and cm.group(1) == var_name:
                     return True  # candidate already has a version → don't restore
     return False
@@ -2666,7 +2660,6 @@ def _parameter_coherence_decline_reason(
     """IC22: the decline reason for the journal (the house law — a
     silent decline is an unattributable band). Returns None when the
     rung SHOULD fire (the caller proceeds)."""
-    import re as _re_ic22d
     msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
     # RR57-61: BOTH trigger classes — the member twin ('X' is not a
     # member of 'Y', 0121's second coherence error) is in-scope for
@@ -2674,16 +2667,16 @@ def _parameter_coherence_decline_reason(
     # not_the_not_declared_class for a class the try FIRES on, and a
     # real decline (sym-present, both-declare) journaled the wrong
     # band.
-    m = (_re_ic22d.search(
+    m = (re.search(
         r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?"
         r"\s+was not declared in this scope", msgs)
-        or _re_ic22d.search(
+        or re.search(
         r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?"
         r"\s+is not a member of", msgs))
     if not m:
         return "not_the_not_declared_class"
     sym = m.group(1)
-    decl_re = _re_ic22d.compile(
+    decl_re = re.compile(
         rf"\(\s*[^;{{}}]*\b\w+(?:\s+[&*]+|\s+)\**{sym}\b\s*(?:,|\))")
     hit = False
     for unit, cand in accepted:
@@ -2696,8 +2689,8 @@ def _parameter_coherence_decline_reason(
         # RR56-06: word boundaries — the bare substring matched short
         # parameter names ('id' inside 'void'/'valid', 'n' inside
         # 'int'/'return') and falsely skipped the unit
-        if _re_ic22d.search(rf"\b{_re_ic22d.escape(sym)}\b",
-                            cand.resolved_text or ""):
+        if re.search(rf"\b{re.escape(sym)}\b",
+                     cand.resolved_text or ""):
             return f"symbol_present_in_resolved:{unit.unit_id}"
         hit = True
     return None if hit else "no_side_declares_the_symbol"
@@ -2727,16 +2720,15 @@ def _try_parameter_coherence_repair(
     resolution. Diagnostic-driven (the compiler names X); the rung
     gate re-validates the composed buffer like every rung.
     """
-    import re as _re_ic22
     # NOTE: no fault_idx guard — the rung scans ALL units (the missing
     # symbol's declaring unit is often NOT the attributed fault unit;
     # 0121's replay: attribution read -1 while the declaring unit sat
     # one index away).
     msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
-    m = (_re_ic22.search(
+    m = (re.search(
         r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?\s+was not declared in this scope",
         msgs)
-        or _re_ic22.search(
+        or re.search(
         # the member twin (the SECOND coherence error 0121's replay
         # exposed once the parameter was restored): 'X' is not a member
         # of 'Y' — a member the declaring side's slice carries.
@@ -2748,7 +2740,7 @@ def _try_parameter_coherence_repair(
     # A DECLARATION shape: `Type &X,` / `Type X)` (a parameter) or a
     # member definition `Ret X(...)` — a bare call-site mention must
     # not false-positive.
-    decl_re = _re_ic22.compile(
+    decl_re = re.compile(
         rf"\(\s*[^;{{}}]*\b\w+(?:\s+[&*]+|\s+)\**{sym}\b\s*(?:,|\))"
         rf"|\b(?:static\s+)?[\w:<>&*\s]+\b{sym}\s*\(")
     changed = False
@@ -2767,7 +2759,7 @@ def _try_parameter_coherence_repair(
             out.append((unit, cand))
             continue
         # RR56-06: word boundaries (the decline-reason twin's own law)
-        if _re_ic22.search(rf"\b{_re_ic22.escape(sym)}\b",
+        if re.search(rf"\b{re.escape(sym)}\b",
                            cand.resolved_text or ""):
             out.append((unit, cand))
             continue
@@ -2804,11 +2796,11 @@ def _try_parameter_coherence_repair(
 # re-added the dropped parameter, the inverse of the truth). The
 # declaration's authority is a fact of the tree: the header merged
 # cleanly and the compiler enforces it.
-_DECLDEF_MISMATCH_RE = __import__("re").compile(
+_DECLDEF_MISMATCH_RE = re.compile(
     r"error:\s*no declaration matches"
     r"|error:\s*out-of-line definition of\s+'[^']*'"
     r"\s+does not match any declaration")
-_ARM_SIG_TAIL_RE = __import__("re").compile(
+_ARM_SIG_TAIL_RE = re.compile(
     r"\)((?:\s*\b(?:const|noexcept|override|final)\b)*)\s*\{")
 
 
@@ -2816,8 +2808,7 @@ def _quoted_def_signature(msgs: str) -> "str | None":
     """The def signature the diagnostic quotes (gcc's `no declaration
     matches '<sig>'` — the curly-quoted form the local backends emit
     and the ASCII-quoted form alike)."""
-    import re as _re_q
-    m = _re_q.search(
+    m = re.search(
         "no declaration matches\\s*[\\u2018\\u2019'\\\"]"
         "([^\\u2018\\u2019'\\\"\\n]+)"
         "[\\u2018\\u2019'\\\"]",
@@ -2829,7 +2820,7 @@ def _quoted_def_signature(msgs: str) -> "str | None":
         # registers as in-scope. RR58-06: the CURLY-quoted form too
         # (the local backends' emission — the ASCII-only fallback
         # missed it and the method fell to the legacy first-tail).
-        m = _re_q.search(
+        m = re.search(
             "out-of-line definition of\\s*[\u2018\u2019'\\\"]"
             "([^\u2018\u2019'\\\"\\n]+)[\u2018\u2019'\\\"]",
             msgs)
@@ -2862,8 +2853,8 @@ def _arm_sig_tail_for(arm_text: str, method: "str | None",
     if not method:
         return _arm_sig_tail(arm_text)  # no name to bind — legacy
     _found = False
-    for mm in __import__("re").finditer(
-            rf"\b{__import__('re').escape(method)}\s*\(", arm_text):
+    for mm in re.finditer(
+            rf"\b{re.escape(method)}\s*\(", arm_text):
         _found = True
         ps = _paren_span(arm_text, mm.end() - 1)
         if ps is None:
@@ -2886,7 +2877,6 @@ def _params_shape_match(want: str, got: str) -> bool:
     quote types namelessly (``m(Matcher&)`` against the arm's
     ``Matcher &a``) while overloads differ in the TYPE tokens
     (``f(int)`` vs ``f(double)``)."""
-    _re = __import__("re")
     _ident = r"[A-Za-z_]\w*"
 
     def _toks(s: str):
@@ -2913,7 +2903,7 @@ def _weave_method(msgs: str) -> "str | None":
     quoted = _quoted_def_signature(msgs)
     if not quoted:
         return None
-    mq = __import__("re").search(r"([\w:]+)::(\w+)\s*\(", quoted)
+    mq = re.search(r"([\w:]+)::(\w+)\s*\(", quoted)
     if mq is not None:
         return mq.group(2)
     # RR58-06: clang's quoted form 'G::method' (no parameter list —
@@ -2921,10 +2911,10 @@ def _weave_method(msgs: str) -> "str | None":
     # patterns miss it; falling to the legacy first-tail here
     # re-qualified the WRONG method (RR57-43's disease, alive on
     # exactly this dialect). The last ::-segment is the method.
-    mq = __import__("re").search(r"([\w:]+)::(\w+)\s*$", quoted.strip())
+    mq = re.search(r"([\w:]+)::(\w+)\s*$", quoted.strip())
     if mq is not None:
         return mq.group(2)
-    mq = __import__("re").match(r"\s*(\w+)\s*\(", quoted)
+    mq = re.match(r"\s*(\w+)\s*\(", quoted)
     return mq.group(1) if mq else None
 
 
@@ -2935,7 +2925,7 @@ def _weave_method_params(msgs: str) -> "str | None":
     quoted = _quoted_def_signature(msgs)
     if not quoted:
         return None
-    mq = __import__("re").search(
+    mq = re.search(
         r"[\w:]+\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*$",
         quoted.strip())
     return _norm_ws(mq.group(1)) if mq is not None else None
@@ -3015,10 +3005,9 @@ def _file_wide_rename_buffer(buf: str, sym: str, hint: str) -> "str | None":
     when nothing changes (the caller's single-line variant already
     stood). The ladder's re-gate is the rail — a wrong rename fails
     validation and the buffer stands."""
-    import re as _re_fwr
     if not sym or not hint or sym == hint:
         return None
-    out = _re_fwr.sub(rf"\b{_re_fwr.escape(sym)}\b", hint, buf)
+    out = re.sub(rf"\b{re.escape(sym)}\b", hint, buf)
     return out if out != buf else None
 
 
@@ -3179,14 +3168,13 @@ def _try_decldef_mismatch_repair(
     method drives the REMOVAL arm (the refactor removed it; the def
     follows it out; the re-gate is the rail). One rewrite or one
     removal, the re-gate is the rail."""
-    import re as _re_dd
     msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
     quoted = _quoted_def_signature(msgs)
     if quoted is None:
         if decline is not None:
             decline.append("no_quoted_signature")
         return None
-    mq = _re_dd.search(r"([\w:]+)::(\w+)\s*\(", quoted)
+    mq = re.search(r"([\w:]+)::(\w+)\s*\(", quoted)
     if mq is None:
         if decline is not None:
             decline.append("no_method_in_signature")
@@ -3209,10 +3197,10 @@ def _try_decldef_mismatch_repair(
     _cls_tail = _cls_full.rsplit("::", 1)[-1]
     dm = None
     for _pat in (
-            rf"{_re_dd.escape(_cls_full)}::{_re_dd.escape(method)}\s*\(",
-            rf"{_re_dd.escape(_cls_tail)}::{_re_dd.escape(method)}\s*\(",
-            rf"\b{_re_dd.escape(method)}\s*\("):
-        dm = _re_dd.search(_pat, buffer)
+            rf"{re.escape(_cls_full)}::{re.escape(method)}\s*\(",
+            rf"{re.escape(_cls_tail)}::{re.escape(method)}\s*\(",
+            rf"\b{re.escape(method)}\s*\("):
+        dm = re.search(_pat, buffer)
         if dm is not None:
             break
     if dm is None:
@@ -3227,7 +3215,7 @@ def _try_decldef_mismatch_repair(
     after = buffer[ps[1]:]
     # IC-DECLDEF-V2: ctor member-initializer lists sit between the
     # params and the body (`) : helper(1) {`) — the opener allows one
-    qm = _re_dd.match(
+    qm = re.match(
         r"\s*((?:\b(?:const|noexcept|override|final)\b\s*)*)"
         r"(?::([^{;}]*))?\{",
         after)
@@ -3274,16 +3262,16 @@ def _try_decldef_mismatch_repair(
             # class's block won the old whole-file first-match and the
             # aligned-check compared the WRONG overload.
             _scan = htxt
-            _cm = _re_dd.search(
-                rf"\b(?:class|struct)\s+{_re_dd.escape(_cls_tail)}\b",
+            _cm = re.search(
+                rf"\b(?:class|struct)\s+{re.escape(_cls_tail)}\b",
                 htxt)
             if _cm is not None:
                 _ce = htxt.find("};", _cm.end())
                 if _ce != -1:
                     _scan = htxt[_cm.end():_ce]
             _decls = []
-            for hm in _re_dd.finditer(
-                    rf"\b{_re_dd.escape(method)}\s*\(", _scan):
+            for hm in re.finditer(
+                    rf"\b{re.escape(method)}\s*\(", _scan):
                 method_in_header = True
                 # the indices are _scan-relative — every read stays
                 # on _scan (an htxt read with a scan offset probed
@@ -3292,7 +3280,7 @@ def _try_decldef_mismatch_repair(
                 if hp is None:
                     continue
                 htail = _scan[hp[1]:]
-                hq = _re_dd.match(
+                hq = re.match(
                     r"\s*((?:\b(?:const|noexcept|override|final)\b\s*)*)"
                     r"\s*[;={]", htail)
                 if hq is None:
@@ -3370,7 +3358,7 @@ def _try_decldef_mismatch_repair(
             decline.append("already_aligned")
         return None  # already aligned — the diagnostic is stale
     # the dropped-parameter guard: the weaver's class, not ours
-    _names = lambda s: set(_re_dd.findall(r"\b[A-Za-z_]\w*\b", s))
+    _names = lambda s: set(re.findall(r"\b[A-Za-z_]\w*\b", s))
     dropped = (_names(def_params) - _names(decl_params)) - {
         "const", "noexcept", "override", "final", "typename"}
     body_start = ps[1] + qm.end()
@@ -3378,7 +3366,7 @@ def _try_decldef_mismatch_repair(
     # initializer that uses a def-only parameter (`) : helper(x) {`)
     # is as body-dependent as a body use.
     body_probe = buffer[ps[1]:body_start + 4000]
-    if any(_re_dd.search(rf"\b{_re_dd.escape(n)}\b", body_probe)
+    if any(re.search(rf"\b{re.escape(n)}\b", body_probe)
            for n in dropped):
         if decline is not None:
             decline.append("body_uses_dropped_param")

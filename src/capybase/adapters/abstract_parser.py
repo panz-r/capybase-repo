@@ -1590,8 +1590,7 @@ def _go_buf_is_interface_body(stack: list["_OpenAUnit"], src: str) -> bool:
     # substring containment minted a phantom interface method off a
     # struct named interfaceCache (the sibling classifier's own
     # boundary discipline, one module over).
-    import re as _re_go
-    return _re_go.search(
+    return re.search(
         r"\binterface\b",
         src[top.start_byte : top.body_start_byte + 1]) is not None
 
@@ -1700,8 +1699,7 @@ def _maybe_emit_go_interface_method(
     # source at the frame's start for the ``interface`` keyword — as a
     # whole TOKEN (RR38-60: raw substring containment minted a phantom
     # method off a struct named interfaceCache).
-    import re as _re_go2
-    if not _re_go2.search(
+    if not re.search(
             r"\binterface\b",
             src[top.start_byte : top.body_start_byte + 1]):
         return False

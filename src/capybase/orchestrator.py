@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Callable, Iterable
@@ -1708,7 +1709,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # provenance it ran under (absent outside a
                 # harvest run)
                 **({"harvest_manifest": _hm}
-                   if (_hm := __import__("os").environ.get(
+                   if (_hm := os.environ.get(
                        "CAPYBASE_HARVEST_MANIFEST")) else {}),
             },
         )
@@ -3731,7 +3732,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     f.message for f in validation.hard_failures[:3]],
                 "mode": result.mode,
                 "candidate_lines": len((result.text or "").splitlines()),
-                "declined_text_sha8": __import__("hashlib").sha256(
+                "declined_text_sha8": hashlib.sha256(
                     carrier_key(result.text or "")).hexdigest()[:8],
             },
             step_index=self.step,
@@ -5837,8 +5838,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         rescue (P10), partial transport (P17b), and the bridge
         evidence (P16) all die with it — the one-switch answer to "is
         this regression the patch adaptation layer?"."""
-        import os
-
         return os.environ.get("CAPYBASE_PATCH_MAP", "1") != "0"
 
     def _patch_map_transport_enabled(self) -> bool:
@@ -5851,8 +5850,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         stays) — an auto-rebase system must always be able to answer
         "is this regression the patch adaptation layer?" with a
         one-switch A/B."""
-        import os
-
         if not self._patch_map_enabled():
             return False
         return os.environ.get("CAPYBASE_PATCH_MAP_TRANSPORT", "1") != "0"
@@ -5958,8 +5955,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         presumed). CAPYBASE_SEMANTIC_ASSURANCE=0/1 is the
         one-switch A/B; without it the config flag decides
         (features.semantic_assurance, default True)."""
-        import os
-
         env = os.environ.get("CAPYBASE_SEMANTIC_ASSURANCE", "")
         if env == "0":
             return False
@@ -6157,7 +6152,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         nothing is unmerged (the failure was something else — the
         original decline stands) or any plumbing leg fails
         (fail-open, never a gate)."""
-        import os
         import shutil as _sh
         import subprocess
         import tempfile
@@ -9572,7 +9566,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         (fail-closed: the adoption declines rather than guessing
         a branch)."""
         try:
-            import os
             gm = self.git._run_raw(
                 ["rev-parse", "--git-path",
                  "rebase-merge"]).decode("utf-8", "replace").strip()
@@ -29757,8 +29750,6 @@ attach_brief_advisory(prompt, _brief, _window)
         """P29's INTERNAL diagnostic kill switch (never user-facing
         experimental): the differential layer is default-ON;
         CAPYBASE_CAUSAL_VALIDATION=0 restores the pure legacy gate."""
-        import os
-
         return os.environ.get("CAPYBASE_CAUSAL_VALIDATION", "1") != "0"
 
     def _toolchain_fingerprint(self) -> str:
@@ -29977,7 +29968,6 @@ attach_brief_advisory(prompt, _brief, _window)
         (tree oid + validator + command + toolchain); only ever called
         on a candidate FAILURE. Fail-open: None when T cannot be
         materialized."""
-        import os
         import shutil
         import tempfile
 
@@ -30336,8 +30326,6 @@ attach_brief_advisory(prompt, _brief, _window)
                 merged = self._step_merged_paths(result)  # RR4-18 union
                 diag_paths = sorted({d.path for d in roots if d.path})
                 paths = sorted(set(merged) | set(diag_paths))
-                import os
-
                 proc = run_git_bytes(self.git.repo, "rev-parse",
                                      "HEAD^{tree}", timeout=30)
                 tree_oid = (proc.stdout.decode(

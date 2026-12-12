@@ -661,12 +661,11 @@ def _resolve_structurally_core(
         )
         if not transforms:
             lint_side = replayed if lint_res is current else current
-            from capybase.diff import line_matcher as _lm_lv
             bt = _tokenize_with_macros(lint_base)
             lt = _tokenize_with_macros(lint_side)
             raw_ops = [
                 (i1, i2, lt[j1:j2])
-                for tag, i1, i2, j1, j2 in _lm_lv(bt, lt).get_opcodes()
+                for tag, i1, i2, j1, j2 in line_matcher(bt, lt).get_opcodes()
                 if tag != "equal"
             ]
             from collections import Counter as _Counter_lv
@@ -1368,7 +1367,6 @@ def _try_insertion_within_deletion(
         # runtime NameError). _binding_names is the in-file extractor
         # that already covers every binding class (blank-first, per
         # the RR55-05 phantom-binding law).
-        import re as _re_p4
         from capybase.adapters.structural import (
             _blank_text_strings as _bts_p4, _blank_comments as _bc_p4)
         # the union: _binding_names for the ASSIGNMENT class + the
@@ -1383,7 +1381,7 @@ def _try_insertion_within_deletion(
         # the salvage.
         _blanked_block = _bc_p4(_bts_p4(deleted_block), lang)
         deleted_names = _binding_names(_blanked_block) | set(
-            _re_p4.findall(
+            re.findall(
                 r"(?:def|class|function|struct|import|from|fn|let|val"
                 r"|type|enum|trait|interface|impl)\s+([A-Za-z_]\w*)",
                 _blanked_block))
@@ -1408,7 +1406,7 @@ def _try_insertion_within_deletion(
             # colliding with 'widget', an 'id' with 'identity'), sending
             # benign merges to the LLM. A dotted reference (obj.get)
             # still matches: \b holds after the dot.
-            if _re_p4.search(rf"\b{_re_p4.escape(name)}\b", inserted_text):
+            if re.search(rf"\b{re.escape(name)}\b", inserted_text):
                 return None  # the insertion depends on deleted content
 
         # Resolution: the deleting side's text (deletion honored), each
@@ -1798,9 +1796,8 @@ def _raw_token_change_ops(
     2's >=5 frequency threshold ever detected small lint conflicts).
     This one returns (base_start, base_end_excl, replacement_toks) with
     no equivalence folding."""
-    from capybase.diff import line_matcher as _lm_rto
     ops: list[tuple[int, int, list[str]]] = []
-    m = _lm_rto(base_toks, other_toks)
+    m = line_matcher(base_toks, other_toks)
     for tag, i1, i2, j1, j2 in m.get_opcodes():
         if tag != "equal":
             ops.append((i1, i2, other_toks[j1:j2]))
@@ -3699,8 +3696,7 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
     text), so the language gate admits them while excluding real code
     (``x = 1`` in a .py file).
     """
-    import re as _re
-    _is_version_like = lambda s: bool(_re.search(r"\d+\.\d+", s))
+    _is_version_like = lambda s: bool(re.search(r"\d+\.\d+", s))
     # Language gate: only fire for non-code (prose/config) languages. A .py
     # assignment ``x = 1`` looks like a value bump to the tokenizer but IS code
     # — the language gate excludes it. Markdown/text/yaml/toml/None qualify.
@@ -3724,7 +3720,7 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
     # Must NOT be code-shaped (defense in depth). Check for code signals.
     combined = (base + " " + current + " " + replayed).split()
     for tok in combined:
-        head = _re.split(r"[^A-Za-z_]", tok, maxsplit=1)[0]
+        head = re.split(r"[^A-Za-z_]", tok, maxsplit=1)[0]
         if head.lower() in _CODE_SIGNALS:
             return None
     for ch in (";", "{", "}"):
@@ -3831,7 +3827,7 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
         else:
             _d_lo = max(_lo, first_diff)
             _d_hi = min(_hi - 1, last_diff)
-            _toks = list(_re.finditer(r"\S+", _ln))
+            _toks = list(re.finditer(r"\S+", _ln))
             _i0, _i1 = _d_lo - _lo, _d_hi - _lo
             if 0 <= _i0 <= _i1 < len(_toks):
                 _c0 = _toks[_i0].start()
@@ -3859,14 +3855,13 @@ def _semver_key(version: str) -> tuple:
     ``(0, version, "")`` so it still sorts deterministically (the caller takes
     the larger key).
     """
-    import re as _re
     # RR20-33: a single leading v/V before a digit (go.mod and git
     # tags: v1.10.0) is the SAME version — strip it for the numeric
     # parse (anchored to a digit so non-version strings keep their
     # identity in the string fallback). The old parser refused the
     # prefix outright and 'v1.9.0' >= 'v1.10.0' lexicographically —
     # the resolver DOWNGRADED dependencies.
-    vm = _re.match(r"^[vV](?=[\d])", version)
+    vm = re.match(r"^[vV](?=[\d])", version)
     work = version[1:] if vm else version
     # RR22-12 followup: BUILD METADATA is not precedence. Semver §10:
     # build metadata MUST be ignored when determining version
@@ -3882,7 +3877,7 @@ def _semver_key(version: str) -> tuple:
     # Split off any pre-release suffix after the numeric core.
     core = work
     suffix = ""
-    m = _re.match(r"^[\d.]+", work)
+    m = re.match(r"^[\d.]+", work)
     if m:
         core = m.group(0)
         suffix = work[len(core):]
@@ -3917,8 +3912,7 @@ def _span_order_key(span: str) -> tuple:
     dotted number reduces to exactly the raw comparison (the prose
     pick the rule always documented).
     """
-    import re as _re
-    m = _re.search(r"\d+(?:\.\d+)+", span)
+    m = re.search(r"\d+(?:\.\d+)+", span)
     version_key = _semver_key(m.group(0)) if m else (0, "", ())
     return (version_key, span)
 
@@ -3953,7 +3947,6 @@ def _try_dependency_version_resolution(unit: ConflictUnit) -> str | None:
     returns it verbatim. Declines (returns None) otherwise. The rule is
     general — any dependency version literal, not a corpus-specific patch.
     """
-    import re as _re
     # Language gate: identical to the prose rule. A real-code assignment
     # (``x = "1.2"`` in a .py file) must NOT fire here.
     lang = (unit.language or "").strip().lower()
@@ -3989,8 +3982,8 @@ def _try_dependency_version_resolution(unit: ConflictUnit) -> str | None:
     # quotes too (serde = { version = '1.0.195' }); the old double-
     # quote-only regexes declined the whole resolution and a trivial
     # version bump escalated to the LLM.
-    _VERSION_IN_TABLE = _re.compile(r"version\s*=\s*(['\"])([^'\"]*)\1")
-    _SIMPLE_VERSION = _re.compile(r"=\s*(['\"])([^'\"]*)\1")
+    _VERSION_IN_TABLE = re.compile(r"version\s*=\s*(['\"])([^'\"]*)\1")
+    _SIMPLE_VERSION = re.compile(r"=\s*(['\"])([^'\"]*)\1")
 
     def _extract_version(text: str) -> "tuple[str, str] | None":
         # (version, quote) — Prefer the TOML inline-table

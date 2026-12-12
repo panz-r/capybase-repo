@@ -16,7 +16,7 @@ from capybase.marker_sides import _resolved_buffer
 import re
 
 #: Regex for C/C++ local variable declarations: [modifiers] type [*&]+ name [=;{(]
-_LOCAL_VAR_DECL_RE = __import__("re").compile(
+_LOCAL_VAR_DECL_RE = re.compile(
     r"(?:const\s+)?(?:static\s+)?(?:inline\s+)?"
     r"(?:unsigned\s+|signed\s+)?"
     r"(?:int|long|short|char|bool|float|double|void|auto|size_t|ssize_t|"
@@ -37,7 +37,6 @@ def _detect_cross_unit_coordination(
     intentional refactor; per-unit resolution that uniformly picked the other
     side may be wrong.
     """
-    import re as _re_coord
     side_texts: list[str] = []
     for u in units:
         t = getattr(getattr(u, side, None), "text", "") or ""
@@ -56,7 +55,7 @@ def _detect_cross_unit_coordination(
             for j, t in enumerate(side_texts):
                 if i == j:
                     continue
-                if _re_coord.search(rf"\b{_re_coord.escape(name)}\b", t):
+                if re.search(rf"\b{re.escape(name)}\b", t):
                     coordinating.add(name)
                     break
     return coordinating
@@ -401,12 +400,11 @@ def _failure_site_lines(f):
     sites: list[tuple[int, str]] = []
     nes = detail.get("new_errors")
     if isinstance(nes, list):
-        import re as _re_s
         for ne in nes:
             if not isinstance(ne, str):
                 continue
-            m = (_re_s.search(r"line\s+(\d+)", ne)
-                 or _re_s.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne))
+            m = (re.search(r"line\s+(\d+)", ne)
+                 or re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne))
             if m:
                 try:
                     sites.append((int(m.group(1)), ne))

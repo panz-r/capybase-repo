@@ -1841,21 +1841,20 @@ def _phase_read(case_id: str) -> str:
 
 def _relax_in_manifests(repo: Path, crate: str, ver: str) -> int:
     """Rewrite every exact ``crate = "ver"`` requirement line to ``*``."""
-    import re as _re
     # cargo reports the implied caret — a manifest's "0.5" prints as
     # "^0.5" in the selection error — so the manifest side matches the
     # caret optionally.
-    ver_pat = (r"\^?" + _re.escape(ver[1:]) if ver.startswith("^")
-               else _re.escape(ver))
+    ver_pat = (r"\^?" + re.escape(ver[1:]) if ver.startswith("^")
+               else re.escape(ver))
     # the tail is [ \t] — \s would eat the newline ($-adjacent) and glue
     # the rewritten line to the next one
-    pat = _re.compile(rf'(?m)^(\s*{crate}\s*=\s*)"{ver_pat}"[ \t]*$')
+    pat = re.compile(rf'(?m)^(\s*{crate}\s*=\s*)"{ver_pat}"[ \t]*$')
     # S29-163c: the TABLE form — `crate = { version = "ver" }` (the
     # sea-orm-0007 shape) — relaxed by wildcarding the version inside
     # the braces.
-    ver_pat_t = (r"\^?" + _re.escape(ver[1:]) if ver.startswith("^")
-                 else _re.escape(ver))
-    tpat = _re.compile(
+    ver_pat_t = (r"\^?" + re.escape(ver[1:]) if ver.startswith("^")
+                 else re.escape(ver))
+    tpat = re.compile(
         rf'(?m)^(\s*{crate}\s*=\s*\{{[^}}]*?version\s*=\s*")'
         + ver_pat_t + '(")')
     hits = 0
@@ -1922,9 +1921,8 @@ def _pin_in_manifests(repo: Path, crate: str, ver: str) -> int:
     """Pin EVERY requirement line for `crate` (line and table forms, any
     current value — typically the "*" a previous round wrote) to the
     exact version."""
-    import re as _re
-    pat = _re.compile(rf'(?m)^(\s*{crate}\s*=\s*)"[^"]*"[ \t]*$')
-    tpat = _re.compile(
+    pat = re.compile(rf'(?m)^(\s*{crate}\s*=\s*)"[^"]*"[ \t]*$')
+    tpat = re.compile(
         rf'(?m)^(\s*{crate}\s*=\s*\{{[^}}]*?version\s*=\s*")[^"]*(")')
     hits = 0
     for mf in sorted(repo.rglob("Cargo.toml")):
@@ -1956,7 +1954,6 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
     unresolvable requirement). Everything is best-effort and diagnosed:
     a tree this pass cannot fix materializes exactly as it did before.
     """
-    import re as _re
     rounds: list[str] = []
     # crates deliberately pinned by the feature-aware branch — the generic
     # select-error branch must never relax them back to the wildcard
@@ -1979,7 +1976,7 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
             if proc.returncode == 0:
                 break
             out = (proc.stderr or "") + (proc.stdout or "")
-            m = _re.search(
+            m = re.search(
                 r"failed to select a version for the requirement `([^`]+)`",
                 out)
             # S29-166's overshoot: AFTER a wildcard round cargo selects
@@ -1987,7 +1984,7 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
             # `X` with feature `f` but `X` does not have that feature") —
             # the wildcard cast the net too wide. Query the sparse index
             # and pin the newest stable version that carries the feature.
-            m_feat = _re.search(
+            m_feat = re.search(
                 r"package `[^`]+` depends on `([^`]+)` with feature "
                 r"`([^`]+)` but `[^`]+` does not have that feature", out)
             if m_feat:
@@ -2015,7 +2012,7 @@ def _relax_yanked_requirements(repo: Path, case_id: str) -> None:
             if not m:
                 break
             req = m.group(1).strip()
-            m2 = _re.match(r'^([A-Za-z0-9_.-]+)\s*=\s*"([^"]*)"$', req)
+            m2 = re.match(r'^([A-Za-z0-9_.-]+)\s*=\s*"([^"]*)"$', req)
             if not m2:
                 break
             crate, ver = m2.groups()
@@ -2899,8 +2896,7 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
         "tail": _out[-600:],
     }
     if r.returncode != 0:
-        import re as _re_rb
-        _conflict = _re_rb.search(r"CONFLICT\([^)]*\)[^\n]*", _out)
+        _conflict = re.search(r"CONFLICT\([^)]*\)[^\n]*", _out)
         print(f"  [rebase] {case.id}: rc={r.returncode} "
               f"{_conflict.group(0) if _conflict else _out.strip()[:160]}",
               flush=True)
@@ -4492,7 +4488,6 @@ def _api_drift_probe(
     the evidence string ("member X: current 0 / replayed N hits") or
     None (no drift shape, or the greps are inconclusive).
     """
-    import re as _re
     try:
         parents = subprocess.run(
             ["git", "-C", str(clone), "rev-parse",
@@ -4515,7 +4510,7 @@ def _api_drift_probe(
         return None
 
     members: list[str] = []
-    for m in _re.finditer(
+    for m in re.finditer(
             r"[‘\']([A-Za-z_]\w*)[’\'] was not declared", escalated_reason):
         if m.group(1) not in members:
             members.append(m.group(1))
@@ -4570,9 +4565,8 @@ def _normalize_gate_error_lines(diag: str) -> set:
     different texts of the same file, so cause comparison keys on
     ``file: error: message``.
     """
-    import re as _re_n
     return {
-        _re_n.sub(r":\d+:\d+: ", ": ", ln).strip()
+        re.sub(r":\d+:\d+: ", ": ", ln).strip()
         for ln in (diag or "").splitlines()
         if " error:" in ln or ln.startswith("error:")
     }
@@ -4777,11 +4771,10 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
                                       timeout=None)
                 if _oc.returncode != 0:
                     _out = (_oc.stderr or "") + (_oc.stdout or "")
-                    import re as _re_d10r
                     _stem = _P(case.path).stem
                     _hit = any(
-                        _re_d10r.search(
-                            rf"\b{_re_d10r.escape(_stem)}\.rs\b", ln)
+                        re.search(
+                            rf"\b{re.escape(_stem)}\.rs\b", ln)
                         and "error" in ln.lower()
                         for ln in _out.splitlines())
                     if _hit:
@@ -4929,8 +4922,7 @@ _SKELETON_KEYWORDS = frozenset(
 def _skeleton_signature(text: str) -> list[str]:
     """Ordered control-flow/definition keyword stream — the code's
     structural intent, ignoring naming, formatting, and idiom swaps."""
-    import re as _re
-    return [t for t in _re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text or "")
+    return [t for t in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", text or "")
             if t in _SKELETON_KEYWORDS]
 
 
@@ -5230,8 +5222,7 @@ def _terminal_error_attribution(events) -> tuple[int | None, bool]:
     error sits at or above the include/type-visibility territory AND the
     conflict units start at the head (or no unit info survived — the
     error line alone still reads head-ish at <=50)."""
-    import re as _re
-    pat = _re.compile(r"[\w./\\+-]+:(\d+):\d+: error: ")
+    pat = re.compile(r"[\w./\\+-]+:(\d+):\d+: error: ")
     unit_starts: list[int] = []
     last_line: int | None = None
     for e in events or []:
@@ -6139,12 +6130,11 @@ def _touch_gate_failed_sources(repo: Path, session_events) -> int:
     error passes legitimately (a divergence the census can trust as
     genuine). Returns how many sources were freshened.
     """
-    import re as _re_g
     rel: list[str] = []
-    _err_re = _re_g.compile(
+    _err_re = re.compile(
         r"([^\s:]+?\.[ch]\+\*)(?::\d+:\d+:\s*(?:fatal\s+)?error)"
         r"|([^\s:]+?\.[chp])(?::\d+:\d+:\s*(?:fatal\s+)?error)",
-        _re_g.IGNORECASE)
+        re.IGNORECASE)
     for ev in session_events or []:
         if getattr(ev, "event_type", None) != "tests_finished":
             continue

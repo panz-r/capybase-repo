@@ -115,7 +115,7 @@ def _git(wt: Path, *args: str, check: bool = True) -> subprocess.CompletedProces
     # HARNESS_UNWIRED, and RR46-56's widened guard exits 1 — the driver
     # bricked into all-infra. Hermeticity without identity is the
     # disease; the twins pair them.
-    env = {**__import__("os").environ,
+    env = {**os.environ,
            "GIT_AUTHOR_NAME": "tester", "GIT_COMMITTER_NAME": "tester",
            "GIT_AUTHOR_EMAIL": "t@example.com",
            "GIT_COMMITTER_EMAIL": "t@example.com",

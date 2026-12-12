@@ -256,8 +256,7 @@ def _setext_title_ok(title: str) -> bool:
     if any(ch in body for ch in "={};#,:"):
         return False
     if "(" in body or ")" in body:
-        import re as _re
-        if not _re.fullmatch(r"[^()]+(?:\s\([^()]*\))+", body):
+        if not re.fullmatch(r"[^()]+(?:\s\([^()]*\))+", body):
             return False
     return not body.endswith((".", ",", "!"))
 
@@ -1207,8 +1206,6 @@ def parse_micro_json(raw: str) -> "dict | None":
     4. Non-dict results decline (every micro-decision caller expects
        an object with named fields).
     """
-    import json as _json
-
     if not isinstance(raw, str) or not raw.strip():
         return None
     stripped = raw
@@ -1222,18 +1219,18 @@ def parse_micro_json(raw: str) -> "dict | None":
         stripped = (stripped[:_start]
                     + stripped[_end + len("</think>"):])
     try:
-        data = _json.loads(stripped)
+        data = json.loads(stripped)
         if isinstance(data, dict):
             return data
-    except _json.JSONDecodeError:
+    except json.JSONDecodeError:
         pass
     fenced = _extract_fenced(stripped)
     if fenced is not None:
         try:
-            data = _json.loads(fenced)
+            data = json.loads(fenced)
             if isinstance(data, dict):
                 return data
-        except _json.JSONDecodeError:
+        except json.JSONDecodeError:
             pass
         return None      # a fence present but not JSON — its outside
         # dicts are content; no bare-scan fallback
@@ -1242,10 +1239,10 @@ def parse_micro_json(raw: str) -> "dict | None":
         # no bare-scan
     for cand in reversed(_find_balanced_objects(stripped)):
         try:
-            data = _json.loads(cand)
+            data = json.loads(cand)
             if isinstance(data, dict):
                 return data
-        except _json.JSONDecodeError:
+        except json.JSONDecodeError:
             continue
     return None
 
@@ -1290,9 +1287,8 @@ def _extract_fenced(raw: str) -> str | None:
             if _close != -1:
                 # drop the language tag the opener carries
                 # (```json {...} ``` -> the json word is not content)
-                import re as _ef_re
-                _body = _ef_re.sub(r"^[a-zA-Z0-9_+*-]*\s", "",
-                                   _tail[:_close])
+                _body = re.sub(r"^[a-zA-Z0-9_+*-]*\s", "",
+                               _tail[:_close])
                 blocks.append(_body)
                 i += 1
                 continue
