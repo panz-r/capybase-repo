@@ -14,7 +14,8 @@ extensions C++ needs over C:
 
 1. **``namespace`` transparency** — a namespace opens a transparent scope (like
    ``extern "C"``): the ``{`` is skipped so declarations inside surface at
-   brace_depth 0. Nested namespaces are tracked via a depth counter.
+   brace_depth 0. Nested namespaces are tracked as a stack of transparent
+   scopes (``transparent_scopes``), popped by the ``}`` closer.
 2. **``class``/``struct`` body descent** — a class definition's members
    (methods) are *inside* the braces. The scanner descends into the body and
    captures method signatures as ``ClassName::MethodName(params)``. Fields and
