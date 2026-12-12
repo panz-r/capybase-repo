@@ -9737,6 +9737,23 @@ _CC_INCLUDED_FROM_RE = re.compile(
 )
 _CC_INCLUDE_SCAN_MAX_BYTES = 2 * 1024 * 1024
 
+#: The compiler's scope line, printed before the first diagnostic of a scope
+#: and naming the file whose code is being compiled: ``src/f.c: In function
+#: 'load':``, ``src/f.cc: In member function 'void A::g()'``,
+#: ``src/f.c: At top level:``. Quoted in either style (a UTF-8 locale gives
+#: the C compiler smart quotes). The include-chain line ("In file included
+#: from") is the other context line: its subject is a header's own code.
+_CC_SCOPE_LINE_RE = re.compile(
+    r"^(?P<file>\S.*?): (?P<scope>In [a-z ]+[\u2018'][^\u2019']*[\u2019']"
+    r"|In [a-z ]+|At (?:top level|global scope)):$")
+#: A diagnostic or note at its location.
+_CC_LOCATED_LINE_RE = re.compile(
+    r"^\S.*?:\d+(?::\d+)?: (?:fatal error|error|warning|note): ")
+#: A located instantiation line (C++): ``src/f.cc:4:19:   required from here``.
+_CC_REQUIRED_FROM_RE = re.compile(r"^\S.*?:\d+(?::\d+)?:\s+required from\b")
+#: The source and caret lines the compiler prints under a diagnostic.
+_CC_CARET_LINE_RE = re.compile(r"^\s*(?:\d+|\+{3})?\s*\|")
+
 
 def _resolve_cc_error_file(fp: str, repo_root: str | Path | None) -> Path | None:
     """Resolve a compiler diagnostic's file path to an existing file on disk."""
@@ -9905,6 +9922,85 @@ def _attribute_to_merged_header(
     return matches[0] if len(matches) == 1 else None
 
 
+def _cc_names_file(spelled: str, conflict_path: str) -> bool:
+    """Whether the file a line names IS ``conflict_path`` under the build
+    gate's law: equal stems in the same directory under spelling
+    normalization, or a bare name on either side, where no directory can
+    be compared.
+
+    RR32-26: the stems fold like the directory tails (RR31-29 folded one
+    axis and left the other) — a case-differing FILE spelling passed the
+    folded directory check and failed the byte-sensitive stem check ->
+    'sibling', excusing the conflict file's own error. False 'conflict' is
+    the false-alarm side, the lesser evil."""
+    a, b = Path(spelled), Path(conflict_path)
+    if a.stem.lower() != b.stem.lower():
+        return False
+    if str(a.parent) in ("", ".") or str(b.parent) in ("", "."):
+        return True
+    return _cc_same_directory(a, b)
+
+
+def _cc_context_names_file(
+    msg: str,
+    conflict_path: str,
+    build_output: str | None,
+) -> bool:
+    """True when the compiler's own context ties a diagnostic located in a
+    header to ``conflict_path``'s code.
+
+    The diagnostic sits where the offending token is WRITTEN — a macro's
+    definition, a template's body — which the resolution never touched.
+    The compiler says whose code failed around it: in the scope line above
+    the diagnostic (``src/f.c: In function 'load':`` — a macro expanded in
+    that function's code), and in the instantiation lines a template error
+    was "required from" (``src/f.cc:4:19:   required from here``).
+
+    php-history-0028: an arity repair's answer put a pointer where a macro
+    dereferences a value. The error sat in a header's macro body under the
+    resolved file's own function; the gate read the location alone,
+    recorded a pass on the "sibling" excuse, and the repair landed a buffer
+    the tree's build rejected on the same line a second later.
+
+    Only the diagnostic's own scope is walked: located diagnostics and
+    notes, the caret lines under them and blank lines, up to the nearest
+    line that is none of these. A context line is printed only as the
+    prefix of the diagnostic it governs, so that line is this diagnostic's
+    context. An include chain ends the walk: its subject is a header's own
+    code. The tie is read for diagnostics located in a header only — a
+    diagnostic in another translation unit's own source is printed with no
+    context when it is that unit's first, and the scope line above it
+    would be the previous unit's."""
+    if not build_output:
+        return False
+    lines = build_output.splitlines()
+    target = msg.strip()
+    for idx, line in enumerate(lines):
+        if line.strip() != target:
+            continue
+        required_from = False
+        scope_file = None
+        for above in reversed(lines[:idx]):
+            if _CC_CARET_LINE_RE.match(above) or not above.strip():
+                continue
+            if _CC_LOCATED_LINE_RE.match(above):
+                continue
+            if _CC_REQUIRED_FROM_RE.match(above):
+                req, _ = _parse_cc_error_path(above)
+                if req is not None and _cc_names_file(req, conflict_path):
+                    required_from = True
+                continue
+            scope = _CC_SCOPE_LINE_RE.match(above)
+            if scope is not None:
+                scope_file = scope.group("file")
+            break       # the scope line, an include chain, a driver line
+        if required_from or (
+                scope_file is not None
+                and _cc_names_file(scope_file, conflict_path)):
+            return True
+    return False
+
+
 def _cc_attribution(
     msg: str,
     conflict_path: str,
@@ -9924,26 +10020,22 @@ def _cc_attribution(
     ../-relative printings of the conflict file itself no longer
     excuse its own errors. When ``conflict_path`` is a C/C++ header and
     the failing TU includes it (or GCC's include chain names it), the
-    error is attributed to ``conflict`` rather than excused as ``sibling``."""
+    error is attributed to ``conflict`` rather than excused as ``sibling``.
+    A diagnostic located in a header is also ``conflict`` when the
+    compiler's context ties it to ``conflict_path``'s code
+    (:func:`_cc_context_names_file`): its location is the macro's or the
+    template's home, not whose code failed."""
     fp, _line = _parse_cc_error_path(msg)
     if fp is None:
         return None
-    a, b = Path(fp), Path(conflict_path)
-    # RR32-26: the stems fold like the directory tails (RR31-29
-    # folded one axis and left the other) — a case-differing FILE
-    # spelling passed the folded directory check and failed the
-    # byte-sensitive stem check -> 'sibling', excusing the conflict
-    # file's own error. False 'conflict' is the false-alarm side,
-    # the lesser evil.
-    _stem_eq = a.stem.lower() == b.stem.lower()
-    if str(a.parent) in ("", ".") or str(b.parent) in ("", "."):
-        if _stem_eq:
-            return "conflict"
-    elif _cc_same_directory(a, b) and _stem_eq:
+    if _cc_names_file(fp, conflict_path):
         return "conflict"
     if _cc_error_includes_header(
-        msg, fp, conflict_path, repo_root=repo_root, build_output=build_output
+            msg, fp, conflict_path, repo_root=repo_root, build_output=build_output
     ):
+        return "conflict"
+    if (Path(fp).suffix.lower() in _CC_HEADER_SUFFIXES
+            and _cc_context_names_file(msg, conflict_path, build_output)):
         return "conflict"
     return "sibling"
 

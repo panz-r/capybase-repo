@@ -787,6 +787,37 @@ def test_an_excused_build_s_lines_ride_its_record(tmp_path):
         h._LAST_C_BUILD_DIAG.pop("duckdb-history-9998", None)
 
 
+def test_a_failure_in_a_header_macro_under_the_conflict_file_is_not_excused(tmp_path):
+    from types import SimpleNamespace
+    """php-history-0028: the conflict file passed a pointer to a macro that
+    dereferences a value. The compiler located the error in the header the
+    macro is defined in, under the conflict file's own function; the scoring
+    build read the location alone and excused the failure as a sibling's."""
+    h = _load_harness()
+    repo = tmp_path / "r"
+    (repo / "lib").mkdir(parents=True)
+    (repo / "Makefile").write_text("all:\n\tcc -c -o store.o src/store.c\n")
+    (repo / "lib" / "defs.h").write_text(
+        "struct item { int total; };\n"
+        "#define COUNT_OF(p)   (p)->count\n")
+    (repo / "src").mkdir()
+    (repo / "src" / "store.c").write_text(
+        '#include "../lib/defs.h"\n'
+        "int load(struct item *it) { return COUNT_OF(it); }\n")
+    h._DETECTED_BUILD_CMD["duckdb-history-9997"] = "make -j1"
+    h._C_BUILD_TIMED_OUT.discard("duckdb-history-9997")
+    case = SimpleNamespace(id="duckdb-history-9997", dataset="duckdb-history",
+                           path="src/store.c", language="c")
+    try:
+        assert h._c_builds(repo, case) is False
+        assert "duckdb-history-9997" not in h._C_BUILD_EXCUSE
+        assert "defs.h" in h._LAST_C_BUILD_DIAG[case.id]
+    finally:
+        h._DETECTED_BUILD_CMD.pop("duckdb-history-9997", None)
+        h._C_BUILD_EXCUSE.pop("duckdb-history-9997", None)
+        h._LAST_C_BUILD_DIAG.pop("duckdb-history-9997", None)
+
+
 def test_the_scoring_sites_attach_the_lines_of_an_excused_build():
     """A wiring pin. The runner's record takes the last failing build's
     lines when the build failed or was excused. The baseline's record
