@@ -1251,9 +1251,10 @@ def fence_opens(line: str) -> "str | None":
     """The fence token a line opens with (`` ``` `` or ``~~~``), or None.
 
     The fence grammar — CommonMark §4.5's backtick and tilde runs — is
-    stated HERE once; the fence readers (``_extract_fenced``,
+    stated HERE once: the opener by this function, the closer by
+    :func:`fence_closes`; the fence readers (``_extract_fenced``,
     ``_iter_fenced_blocks``, llm_openai's streaming early-stop guard)
-    call it instead of spelling the opener test themselves. Spelled
+    call them instead of spelling the tests themselves. Spelled
     separately, the tilde fence was invisible to three of the four
     readers: a still-open ``~~~`` fence left the streaming guard's
     open-fence toggle false and the bare balanced-object scan ran over
@@ -1265,6 +1266,30 @@ def fence_opens(line: str) -> "str | None":
     if stripped.startswith("~~~"):
         return "~~~"
     return None
+
+
+def fence_closes(open_token: str, line: str) -> bool:
+    """True if ``line`` closes the fence opened with ``open_token``.
+
+    CommonMark §4.5's closing fence: a run of the SAME fence char at
+    least as long as the opener's run, followed by nothing but spaces
+    and tabs — a run carrying an info string is CONTENT, not a closer
+    (accepting one truncated a merged document to its head fragment).
+    ``open_token`` is the opener's FULL run: ``fence_opens`` returns the
+    3-char token, so the caller passes the opener line's actual run
+    (``fence_char * run_length``) — a four-tick opener is not closed by
+    a three-tick line. The closer was spelled three ways that disagreed
+    (a bare prefix test, an inline run-length test, a per-line parity
+    count): one fence, three verdicts on the same reply.
+    """
+    stripped = line.strip()
+    fence_char = open_token[0]
+    if not stripped.startswith(fence_char):
+        return False
+    run = len(stripped) - len(stripped.lstrip(fence_char))
+    if run < len(open_token):
+        return False
+    return not stripped[run:].strip()
 
 
 def _extract_fenced(raw: str) -> str | None:
@@ -1279,6 +1304,8 @@ def _extract_fenced(raw: str) -> str | None:
         stripped = line.strip()
         tok = fence_opens(stripped)
         if tok:
+            _open_run = len(stripped) - len(stripped.lstrip(tok[0]))
+            _open_token = tok[0] * _open_run
             # RR39-80: a SINGLE-LINE fence pair (```json {... } ```)
             # carries its closer on the opener line — the multi-line
             # walk never found it and the extraction returned None.
@@ -1297,8 +1324,9 @@ def _extract_fenced(raw: str) -> str | None:
             j = i + 1
             closed = False
             while j < n:
-                # only the SAME-char fence closes (CommonMark §4.5)
-                if lines[j].strip().startswith(tok):
+                # the closer law — same char, run >= the opener's, no
+                # info string — lives in fence_closes beside fence_opens
+                if fence_closes(_open_token, lines[j]):
                     closed = True
                     break
                 buf.append(lines[j])
@@ -1349,19 +1377,13 @@ def _iter_fenced_blocks(raw: str):
             j = i + 1
             closed = False
             while j < n:
-                ln_stripped = lines[j].strip()
-                # Only a SAME-char fence can close; tilde ≠ backtick.
-                if ln_stripped.startswith(fence_char * 3):
-                    close_run = len(ln_stripped) - len(ln_stripped.lstrip(fence_char))
-                    # RR37-58: CommonMark §4.5, the docstring's own rule —
-                    # a closing fence may be followed only by spaces/tabs;
-                    # a run carrying an info string (` ```js ` INSIDE the
-                    # block) is CONTENT, and accepting it truncated the
-                    # merged document to the head fragment, silently
-                    rest = ln_stripped[close_run:]
-                    if close_run >= open_run and not rest.strip():
-                        closed = True
-                        break
+                # The closer law — SAME char, run >= the opener's, no info
+                # string after it (RR37-58: a run carrying an info string,
+                # ` ```js ` INSIDE the block, is CONTENT) — lives in
+                # fence_closes beside fence_opens.
+                if fence_closes(fence_char * open_run, lines[j]):
+                    closed = True
+                    break
                 buf.append(lines[j])
                 j += 1
             if closed:

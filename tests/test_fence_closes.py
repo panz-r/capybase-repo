@@ -1,0 +1,98 @@
+"""The fence closer law has one home beside the opener.
+
+``fence_opens`` owns the opener grammar (CommonMark §4.5's backtick and
+tilde runs), but the closer was spelled three ways that disagree on the
+same reply: a bare same-char prefix test in ``_extract_fenced`` (a
+shorter run, or a run carrying an info string, closed the block), the
+run-length test inline in ``_iter_fenced_blocks``, and a per-line parity
+count in the streaming early-stop guard. A reply that opens a four-tick
+fence, holds a superseded draft, and carries a three-tick interior line
+reads closed under the prefix law and still-open under the run-length
+law — the stream could stop on the draft the interior line precedes
+(the RR25-25 truncation). Two further seats spelled the OPENER test
+themselves and saw backticks only: the few-shot truncation closer and
+the envelope binding (a tilde-fenced reply bound no pair).
+"""
+
+from types import SimpleNamespace as NS
+
+import capybase.adapters.parsers as parsers
+from capybase.adapters.llm_openai import _try_parse_complete
+from capybase.orchestrator import _envelope_merge_fence
+from capybase.resolution_engine import _truncate_lines
+
+BT3 = "```"
+BT4 = "````"
+
+
+def _corner_reply():
+    """A complete draft fence pair, then a four-tick fence holding a
+    complete-looking dict and a three-tick interior line, then the reply
+    is cut: under the run-length law the four-tick fence is still open."""
+    return (
+        f"{BT3}json\n"
+        '{"v": 1}\n'
+        f"{BT3}\n"
+        f"{BT4}json\n"
+        '{"v": 2}\n'
+        f"{BT3}\n"
+    )
+
+
+def test_fence_closes_is_the_run_length_law():
+    """Same char, run at least the opener's, no info string after it."""
+    assert parsers.fence_closes(BT3, BT3) is True
+    assert parsers.fence_closes(BT3, BT3 + "   ") is True   # trailing spaces
+    assert parsers.fence_closes(BT4, BT3) is False          # shorter run
+    assert parsers.fence_closes(BT3, BT4) is True           # longer run
+    assert parsers.fence_closes(BT3, BT3 + "js") is False   # info string
+    assert parsers.fence_closes("~~~", BT3) is False        # char mismatch
+    assert parsers.fence_closes("~~~", "~~~") is True
+
+
+def test_extract_fenced_does_not_close_a_four_tick_fence_on_a_three_tick_line():
+    """The prefix test returned the four-tick fence's cut fragment as a
+    COMPLETE block; under the run-length law the last complete block is
+    the draft pair's."""
+    assert parsers._extract_fenced(_corner_reply()) == '{"v": 1}'
+
+
+def test_iter_fenced_blocks_marks_the_four_tick_block_unterminated():
+    """Guard for the shared-helper join: the reader that already
+    implemented the run-length law keeps its verdicts (the interior
+    three-tick line stays in the unterminated body, as content)."""
+    got = list(parsers._iter_fenced_blocks(_corner_reply()))
+    assert got[0] == ("json", '{"v": 1}', True)
+    assert got[1] == ("json", '{"v": 2}\n```\n', False)
+
+
+def test_streaming_guard_keeps_reading_past_a_superseded_draft():
+    """The parity count read the three-tick interior line as the closer of
+    the four-tick fence (even count overall) and the guard let the stream
+    terminate on the cut fragment; under the run-length law the fence is
+    still open and the guard vetoes the early stop."""
+    assert _try_parse_complete(_corner_reply()) == ({}, [])
+
+
+def test_envelope_binding_sees_a_tilde_fence():
+    """The envelope's fence-line list was backtick-only: a tilde-fenced
+    reply bound no pair and the caller declined."""
+    unit = NS(current=NS(text="alpha\nshared\n"),
+              replayed=NS(text="beta\nshared\n"))
+    raw = "~~~json\nalpha\nbeta\n~~~\n"
+    assert _envelope_merge_fence(raw, unit) == "alpha\nbeta"
+
+
+def test_truncated_tilde_fence_counts_as_open():
+    """The few-shot truncation closer counted backtick openers only: a
+    truncated ~~~ fence was never seen as open. The count now uses
+    fence_opens (the appended closer line is still the backtick run —
+    the seat's parity law, not the run-length walk)."""
+    text = "~~~json\n" + "".join(f"line {i}\n" for i in range(5))
+    out = _truncate_lines(text, max_lines=5)
+    assert out.endswith("```\n...")
+    # an already-closed tilde pair is untouched (even count)
+    balanced = "text\n~~~js\nx\n~~~\nmore\nmore2\nmore3\n"
+    out2 = _truncate_lines(balanced, max_lines=5)
+    assert sum(1 for ln in out2.splitlines()
+               if parsers.fence_opens(ln)) == 2

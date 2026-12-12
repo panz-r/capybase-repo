@@ -1009,8 +1009,12 @@ def _envelope_merge_fence(raw: str, unit) -> "str | None":
     aside). None when no fence pair binds — the caller declines with
     ``envelope_tried`` telemetry."""
     lines = raw.splitlines()
+    # The opener test is fence_opens (the fence grammar's one home) —
+    # spelled here as a bare backtick prefix, a tilde-fenced reply
+    # bound no envelope pair.
+    from capybase.adapters.parsers import fence_opens
     fl = [i for i, ln in enumerate(lines)
-          if ln.lstrip().startswith("```")]
+          if fence_opens(ln)]
 
     def _sig(t) -> set:
         return {ln.strip() for ln in str(t or "").splitlines()

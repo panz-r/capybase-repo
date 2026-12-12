@@ -30,7 +30,7 @@ from capybase.adapters.llm_openai import (
     TRUNCATED_FINISH,
     coerce_candidate_dict,
 )
-from capybase.adapters.parsers import normalize_model_nbsp
+from capybase.adapters.parsers import fence_opens, normalize_model_nbsp
 #: Regex to strip characters that are unsafe in filenames across OSes.
 _UNSAFE_FNAME_CHARS = re.compile(r'[<>:"/\\|?*\s\[\](){}#]+')
 
@@ -65,9 +65,12 @@ def _truncate_lines(text: str, max_lines: int = 5) -> str:
     # cut by the truncation left the rest of the prompt inside the
     # fence (everything after it rendered as code, headers included,
     # and layout-following models drifted). One closing fence
-    # rebalances; an already-closed block is untouched.
+    # rebalances; an already-closed block is untouched. The opener
+    # test is fence_opens (the fence grammar's one home) — spelled
+    # here as a bare backtick prefix, a truncated ~~~ fence was never
+    # counted as open.
     if sum(1 for ln in head
-           if ln.lstrip().startswith("```")) % 2 == 1:
+           if fence_opens(ln)) % 2 == 1:
         head.append("```")
     return "\n".join(head) + "\n..."
 

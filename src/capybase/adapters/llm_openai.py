@@ -871,24 +871,37 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
     # Fall back to the fenced/scan extraction (strict only, no repair).
     from capybase.adapters.parsers import (_extract_fenced,
                                            _find_balanced_objects,
+                                           fence_closes,
                                            fence_opens)
 
     # RR25-25: an UNCLOSED trailing fence means the model is STILL
     # WRITING — the last closed fence may be a superseded draft it
     # is about to replace (draft answer, then "now the real
     # answer" in a fresh fence); terminating on the closed one
-    # truncated the real answer and returned the draft
-    _open = False
+    # truncated the real answer and returned the draft. The closer
+    # law is the run-length one (fence_closes): a shorter run — a
+    # three-tick line inside a four-tick fence — is content, and the
+    # reply is still being written. (A per-line parity count of the
+    # token read that interior line as the closer and let the stream
+    # stop on the fragment.)
+    _open_token = None
     for _line in text.split("\n"):
+        if _open_token is not None:
+            if fence_closes(_open_token, _line):
+                _open_token = None
+            continue
         _tok = fence_opens(_line)
         if _tok:
             # RR39-80: a SINGLE-LINE fence pair (```json {... } ```)
-            # toggled once and left _open True — the stream read to
+            # toggled once and left the walk open — the stream read to
             # network timeout thinking a code block was unclosed. An
             # even fence count on the line is a closed pair.
-            if _line.strip().count(_tok) % 2 != 0:
-                _open = not _open
-    if _open:
+            if _line.strip().count(_tok) % 2 == 0:
+                continue
+            _stripped = _line.strip()
+            _open_token = _tok[0] * (
+                len(_stripped) - len(_stripped.lstrip(_tok[0])))
+    if _open_token is not None:
         return {}, []
 
     fenced = _extract_fenced(text)
