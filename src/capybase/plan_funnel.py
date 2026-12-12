@@ -448,6 +448,12 @@ def aggregate_roots(roots: list) -> PlanFunnelStats:
         root = Path(root)
         if (root / "journal.jsonl").is_file():
             candidates = [root]
+        elif root.is_file() and root.name == "journal.jsonl":
+            # the scan's own law: roots are journal files or
+            # directories. The candidate stands for the journal here —
+            # aggregate_session reads candidate.parent's journal.jsonl,
+            # which for a file root is the file itself.
+            candidates = [root]
         else:
             # RR37-06's notes leg: safe_mtime (the routing_dataset
             # sibling policy_replay already sorts by) — an unguarded

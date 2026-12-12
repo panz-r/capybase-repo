@@ -80,6 +80,10 @@ def fold_routing_dataset(roots) -> dict:
         root = Path(root)
         if (root / "journal.jsonl").is_file():
             candidates = [root / "journal.jsonl"]
+        elif root.is_file() and root.name == "journal.jsonl":
+            # the scan's own law: roots are journal files or
+            # directories — a file root is its own journal
+            candidates = [root]
         else:
             candidates = sorted(
                 root.glob("**/journal.jsonl"),
