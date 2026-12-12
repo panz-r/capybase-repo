@@ -12,7 +12,9 @@ being consumed, so the first declaration's body carried the shebang text.
 
 The same law covers every other ``#`` line the parser consumes as a
 complete statement (a stray ``#!`` inner attribute, merge residue): the
-row must die there too.
+row must die there too. And a one-line attribute must only consume its
+line when nothing but a comment follows the closing ``]`` — a declaration
+after it on the same row is a legal shape the scanner must still see.
 """
 
 import capybase.adapters.abstract_parser as ap
@@ -77,6 +79,43 @@ def test_attribute_row_dies_at_a_consumed_hash_statement():
         f"preceded the consumed ``#`` statement line; got span={s.span}"
     )
     assert "# stray residue" not in s.body, s.body
+
+
+def test_single_line_attribute_does_not_consume_the_decl_after_it():
+    """A one-line attribute whose line holds a declaration after the closing
+    ``]`` must not swallow that declaration: only a comment may follow."""
+    src = "#[derive(Debug)] pub struct Point { x: i32 }\n"
+    ir = ap.parse_family_a(src, language="rust")
+    flat = ap.all_units_flat(ir)
+    pt = next((u for u in flat if u.name == "Point"), None)
+    assert pt is not None, (
+        f"a struct after a same-line attribute must still be scanned; got "
+        f"{[(u.kind, u.name) for u in flat]}"
+    )
+    assert pt.span[0] == 0, pt.span
+    assert "pub struct Point" in pt.body, pt.body
+
+
+def test_attribute_with_only_a_comment_after_it_still_consumes_the_line():
+    """The consume path survives for its real case: an attribute whose tail
+    after the closing ``]`` holds nothing but a line comment is consumed
+    whole, and it still attaches to the declaration on the next row."""
+    src = (
+        "#[derive(Debug)] // derived\n"
+        "pub struct Point {\n"
+        "    x: i32,\n"
+        "}\n"
+    )
+    ir = ap.parse_family_a(src, language="rust")
+    flat = ap.all_units_flat(ir)
+    pt = next((u for u in flat if u.name == "Point"), None)
+    assert pt is not None, "Point must be detected"
+    assert pt.span[0] == 0, (
+        f"the attribute (with its trailing comment) still precedes Point; "
+        f"span must start at row 0; got span={pt.span}"
+    )
+    assert "#[derive(Debug)]" in pt.body, pt.body
+    assert "pub struct Point" in pt.body, pt.body
 
 
 def test_shebang_is_consumed_as_its_own_statement():

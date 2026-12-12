@@ -2372,21 +2372,41 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 # line and advance the statement-start trackers past it, so the
                 # NEXT field's slice doesn't reach back into the attribute text
                 # (which would fail the field-name regex and drop the field).
-                # Multi-line attributes are handled incrementally: each newline
-                # inside the still-open ``[...]`` advances via the block-comment-
-                # style guard is not applicable, but the closing ``]`` line is a
-                # single-line attribute in its tail, consumed here.
+                # Consume only when nothing but a comment follows the closing
+                # ``]``: a declaration after it on the same row is a legal Rust
+                # shape the scanner must still see, so the scan resumes just
+                # past ``]`` instead. Multi-line attributes (brackets still
+                # open) are handled incrementally by the scan itself.
                 if _brackets_balanced(stripped):
                     nl = src.find("\n", i)
-                    after = (nl + 1) if nl >= 0 else n
-                    stmt_start_byte = after
-                    inner_stmt_start = after
-                    buf = ""
-                    i = after
-                    if nl >= 0:
-                        row += 1
-                        line_start = after
-                    continue
+                    line_end = nl if nl >= 0 else n
+                    depth = 0
+                    close = -1
+                    for j in range(i, line_end):
+                        if src[j] == "[":
+                            depth += 1
+                        elif src[j] == "]":
+                            depth -= 1
+                            if depth == 0:
+                                close = j
+                                break
+                    if close >= 0:
+                        if _strip_inline_comment(
+                            src[close + 1 : line_end], lang=language
+                        ).strip():
+                            # A declaration shares the row: resume just past
+                            # the attribute's closing ``]``.
+                            i = close + 1
+                            continue
+                        after = (nl + 1) if nl >= 0 else n
+                        stmt_start_byte = after
+                        inner_stmt_start = after
+                        buf = ""
+                        i = after
+                        if nl >= 0:
+                            row += 1
+                            line_start = after
+                        continue
             elif stripped.startswith("#include") or stripped.startswith("#define"):
                 # MODULE_STMT for #include / #define (emits + advances).
                 i, row, line_start = _emit_module_stmt_line(src, i, units, row, n)
