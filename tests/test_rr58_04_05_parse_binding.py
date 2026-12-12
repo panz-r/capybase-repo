@@ -40,7 +40,8 @@ def _ask_orch(reply: str):
 
 
 def _unit(path="m.py"):
-    return NS(language="python", path=path,
+    # unit_id: the ask stores its round under the unit's id
+    return NS(language="python", path=path, unit_id=f"{path}:1:0",
               current=NS(text=CUR), replayed=NS(text=REP))
 
 

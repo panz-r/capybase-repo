@@ -248,7 +248,7 @@ def test_rr39_66_fence_tag_trailing_space_matches():
             finish_reason="stop"),
         config=NS(max_tokens=2048))
     out = o._component_merge_ask(
-        NS(language="python", path="m.py",
+        NS(language="python", path="m.py", unit_id="m.py:1:0",
            current=NS(text=cur), replayed=NS(text=rep)),
         "k", cur, rep)
     assert out == merged.strip("\n")
