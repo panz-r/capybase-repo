@@ -11185,7 +11185,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # failed". v2 windows the buffer around the regions and
             # failures and asks for REGION REPLACEMENTS; an unfittable
             # prompt declines LOUDLY before any engine call.
-            _ranges: list[tuple[int, int, int]] = (
+            _ranges: list[tuple[int, int]] = (
                 _composed_ranges_for(original, accepted))
             _budget = self.merge_context_builder.core.window_budget(
                 self.config.model)

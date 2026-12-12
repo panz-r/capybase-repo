@@ -375,7 +375,7 @@ def splice_all_resolutions(
 def splice_all_resolutions_with_ranges(
     original: str,
     spans_and_texts: list[tuple[tuple[int, int], str]],
-) -> tuple[str, list[tuple[tuple[int, int], tuple[int, int, int]]]]:
+) -> tuple[str, list[tuple[tuple[int, int], tuple[int, int]]]]:
     """``splice_all_resolutions`` + each resolution's occupied line range in
     the COMPOSED buffer.
 
@@ -415,7 +415,7 @@ def splice_all_resolutions_with_ranges(
             )
         prev_end = end
     out: list[str] = []
-    composed_by_span: dict[tuple[int, int], tuple[int, int, int]] = {}
+    composed_by_span: dict[tuple[int, int], tuple[int, int]] = {}
     cursor = 0  # next raw line index to copy (inclusive)
     pos = 0  # next composed line index (inclusive)
     for start, end, text in spans:

@@ -630,7 +630,7 @@ def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
 
 def _attribute_whole_file_failure(
     failures: list, units: list[ConflictUnit],
-    composed_ranges: list[tuple[int, int, int]] | None = None,
+    composed_ranges: list[tuple[int, int]] | None = None,
 ) -> int:
     """Pick the index of the unit most likely at fault for a whole-file failure.
 
