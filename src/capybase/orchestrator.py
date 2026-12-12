@@ -345,6 +345,41 @@ from capybase.unit_outcomes import (  # noqa: F401 — compat surface
 from capybase.empty_side import EmptySideMixin as _EmptySideMixin
 
 
+def round_complete(orch, prompt: str, *, key, attempt: int = 0,
+                   json_mode: bool = False, temperature: float | None = None,
+                   max_tokens: int | None = None):
+    """One model ask with the round store at the chokepoint: the ask is
+    stored before the call and the reply after, under each key — the
+    unit's id where a unit is in scope, the file's path for a per-file
+    ask, a stable seat stem where callers share one — so what the model
+    answered stays with what it was shown. ``key`` is one id or a
+    sequence of them (one ask covering several units stores under
+    each). Only arguments the caller passes reach the engine, so a
+    seat's call shape is exactly what it was before the chokepoint.
+    Raises on a request failure; the caller decides retry/fall-through
+    (the prompt half is already stored by then, deliberately)."""
+    jcfg = getattr(getattr(orch, "config", None), "journal", None)
+    keeps = keeps_rounds(jcfg)
+    keys = [key] if isinstance(key, str) else list(key)
+    store_p = getattr(getattr(orch, "journal", None), "store_prompt", None)
+    if keeps and store_p is not None:
+        for k in keys:
+            store_p(k, attempt, prompt)
+    kw: dict = {}
+    if json_mode:
+        kw["json_mode"] = json_mode
+    if temperature is not None:
+        kw["temperature"] = temperature
+    if max_tokens is not None:
+        kw["max_tokens"] = max_tokens
+    resp = orch.resolution_engine.raw_complete(prompt, **kw)
+    store_r = getattr(getattr(orch, "journal", None), "store_response", None)
+    if keeps and store_r is not None:
+        for k in keys:
+            store_r(k, attempt, getattr(resp, "text", "") or "")
+    return resp
+
+
 def _file_retry_knees(n_units: int) -> int | None:
     """The unit-count-aware per-file retry budget — ONE law for both
     phases (RR-N-31): >40 units → 0 retries (the 78-unit class; with
@@ -3994,12 +4029,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             "CURRENT_UPSTREAM", "REPLAYED_COMMIT", chunks,
             max_glue_insertions=fut.splice_max_glue_insertions,
             max_glue_lines=fut.splice_max_glue_lines)
-        if keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            self.journal.store_prompt(unit.unit_id, 0, prompt)
         try:
             # Low temperature: ordering is a decision, not generation.
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=False, temperature=0.2)
+            resp = round_complete(self, prompt, key=unit.unit_id,
+                                  json_mode=False, temperature=0.2)
         except Exception as exc:  # noqa: BLE001 - request failed → fall through
             self.journal.emit(
                 "splice_selection_request_failed",
@@ -4007,11 +4040,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id,
             )
             return None
-        # the store discipline's response half (the prompt half is
-        # above): what the model answered stays with what it was shown.
-        if keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            self.journal.store_response(
-                unit.unit_id, 0, getattr(resp, "text", "") or "")
         parsed = parse_splice_answer(
             resp.text, chunks,
             max_glue_insertions=fut.splice_max_glue_insertions,
@@ -4242,18 +4270,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # summary of the keeper, never the full text.
         context = self.context_builder.build(unit)
         prompt = build_block_capture_prompt(unit, context)
-        if keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            self.journal.store_prompt(unit.unit_id, 0, prompt)
         try:
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=False,
-                # Use a low temperature for the keep/delete decision — it's a
-                # binary choice where determinism matters. A higher temperature
-                # caused the model to flip between keep_block and accept_deletion
-                # across runs. 0.1 is low enough for consistency without being
-                # fully greedy (which can get stuck on wrong answers).
-                temperature=0.1,
-            )
+            resp = round_complete(self, prompt, key=unit.unit_id,
+                                  json_mode=False,
+                                  # Use a low temperature for the keep/delete decision — it's a
+                                  # binary choice where determinism matters. A higher temperature
+                                  # caused the model to flip between keep_block and accept_deletion
+                                  # across runs. 0.1 is low enough for consistency without being
+                                  # fully greedy (which can get stuck on wrong answers).
+                                  temperature=0.1,
+                                  )
         except Exception as exc:  # noqa: BLE001 - request failed → fall through
             self.journal.emit(
                 "block_capture_request_failed",
@@ -9764,8 +9790,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             if sib:
                 prompt += (f"\n\n{UNTRUSTED_BEGIN}\n{sib}\n"
                            f"{UNTRUSTED_END}")
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=False, temperature=0.2)
+            resp = round_complete(self, prompt, key="series_generation",
+                                  json_mode=False, temperature=0.2)
             text = (getattr(resp, "text", "") or "")
             # the emptiness CHECK strips; the MATERIAL is the raw
             # text — a whole-file buffer's leading/trailing
@@ -11190,8 +11216,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
 attach_brief_advisory(prompt, _brief, _budget)
                 except Exception:  # noqa: BLE001 - advisory, never fatal
                     pass
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=True,
+            _cm_seed = next((u for u, _c in (accepted or [])
+                             if getattr(u, "path", "") == path), None)
+            resp = round_complete(
+                self, prompt,
+                key=getattr(_cm_seed, "unit_id", "") or path,
+                json_mode=True,
                 max_tokens=max(
                     4096, self.resolution_engine.config.max_tokens))
             merged = (resp.text if hasattr(resp, "text") else str(resp)
@@ -15806,10 +15836,11 @@ attach_brief_advisory(prompt, _brief, _budget)
               '"replace": "<replacement lines>"}]}'
         )
         try:
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=True,
-                max_tokens=max(2048, self.resolution_engine.config
-                               .max_tokens))
+            resp = round_complete(self, prompt, key=path, json_mode=True,
+                                  max_tokens=max(
+                                      2048,
+                                      self.resolution_engine.config
+                                      .max_tokens))
             raw = resp.text if hasattr(resp, "text") else str(resp)
             from capybase.adapters.parsers import parse_micro_json
             _parsed = parse_micro_json(raw)
@@ -16220,8 +16251,10 @@ attach_brief_advisory(
                 except Exception:  # noqa: BLE001 — advisory, never fatal
                     pass
             try:
-                resp = self.resolution_engine.raw_complete(
-                    prompt, json_mode=True,
+                resp = round_complete(
+                    self, prompt,
+                    key=getattr(_u_mc, "unit_id", "") or path,
+                    json_mode=True,
                     max_tokens=max(
                         2048, self.resolution_engine.config.max_tokens))
                 raw = resp.text if hasattr(resp, "text") else str(resp)
@@ -19791,24 +19824,14 @@ attach_brief_advisory(
             'Return JSON: {"resolved_text": "<the corrected excerpt, '
             'roughly the same number of lines, no line-number prefixes>"}'
         )
-        # R36-F1 (the evidence gap): this seat was the ONE LLM ask that
-        # never persisted its round — the protobuf-0055 forensics found
-        # prompts/ empty for exactly this candidate, leaving what the
-        # model was shown unverifiable. Same discipline as every other
-        # seat: prompt before the call, response after.
         _wf_unit_id = getattr(
             accepted[fault_idx][0], "unit_id", "") or path
-        _store = getattr(getattr(self, "journal", None), "store_prompt", None)
-        if _store is not None and keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            _store(_wf_unit_id, 0, prompt)
         try:
-            resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
+            resp = round_complete(self, prompt, key=_wf_unit_id,
+                                  json_mode=True)
         except Exception:  # noqa: BLE001 — endpoint failure → legacy path
             return None
         raw = (getattr(resp, "text", "") or "").strip()
-        _store_r = getattr(getattr(self, "journal", None), "store_response", None)
-        if _store_r is not None and keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            _store_r(_wf_unit_id, 0, raw or "")
         if not raw:
             return None
         answer = None
@@ -20037,22 +20060,13 @@ attach_brief_advisory(
 attach_brief_advisory(prompt, _brief, _window)
             except Exception:  # noqa: BLE001 — advisory, never fatal
                 pass
-        # R36-F1's store discipline (prompt before the call, response
-        # after — the region round states it as the law of every seat):
-        # an accepted micro patch that shipped could not be checked
-        # against what the model was shown.
         _mp_unit_id = getattr(accepted[0][0], "unit_id", "") or path
-        _store = getattr(getattr(self, "journal", None), "store_prompt", None)
-        if _store is not None and keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            _store(_mp_unit_id, 0, prompt)
         try:
-            resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
+            resp = round_complete(self, prompt, key=_mp_unit_id,
+                                  json_mode=True)
         except Exception:  # noqa: BLE001 - endpoint failure → escalate
             return None
         raw = (getattr(resp, "text", "") or "").strip()
-        _store_r = getattr(getattr(self, "journal", None), "store_response", None)
-        if _store_r is not None and keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            _store_r(_mp_unit_id, 0, raw or "")
         if not raw:
             return None
         patched_excerpt = None
@@ -20950,21 +20964,14 @@ attach_brief_advisory(prompt, _brief, _window)
         from capybase.adapters.parsers import parse_micro_json
 
         try:
-            # the region round's store discipline (prompt before the
-            # call, response after) at this seat too. No unit is in
-            # scope — several callers share the ask — so the round
-            # stores under a stable seat stem.
-            _store = getattr(getattr(self, "journal", None), "store_prompt", None)
-            if _store is not None and keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-                _store("adjudication", 0, prompt)
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=True,
-                max_tokens=max(
-                    2048, self.resolution_engine.config.max_tokens))
+            # no unit is in scope — several callers share this ask —
+            # so the round stores under the seat's stem.
+            resp = round_complete(self, prompt, key="adjudication",
+                                  json_mode=True,
+                                  max_tokens=max(
+                                      2048,
+                                      self.resolution_engine.config.max_tokens))
             raw = resp.text if hasattr(resp, "text") else str(resp)
-            _store_r = getattr(getattr(self, "journal", None), "store_response", None)
-            if _store_r is not None and keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-                _store_r("adjudication", 0, raw or "")
             # the fence-shape replies RR39-65 recorded (local backends
             # wrap structured output even under json_mode) ride the
             # shared parser's fence walk; the regex re-roll this seat
@@ -20996,20 +21003,11 @@ attach_brief_advisory(prompt, _brief, _window)
             f"CURRENT (upstream):\n```{lang}\n{cur_bodies}\n```\n\n"
             f"REPLAYED (the commit being applied):\n```{lang}\n"
             f"{rep_bodies}\n```")
-        # the region round's store discipline (prompt before the call,
-        # response after) at this seat too — a reassembly that shipped
-        # could not be checked against what the model was shown.
-        _store = getattr(getattr(self, "journal", None), "store_prompt", None)
-        if _store is not None and keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            _store(unit.unit_id, 0, prompt)
-        resp = self.resolution_engine.raw_complete(
-            prompt, json_mode=False,
-            max_tokens=max(
-                2048, self.resolution_engine.config.max_tokens))
-        _store_r = getattr(getattr(self, "journal", None), "store_response", None)
-        if _store_r is not None and keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
-            _store_r(unit.unit_id, 0,
-                     (getattr(resp, "text", "") or ""))
+        resp = round_complete(self, prompt, key=unit.unit_id,
+                              json_mode=False,
+                              max_tokens=max(
+                                  2048,
+                                  self.resolution_engine.config.max_tokens))
         # RR57-40 (the truncation face): a reply cut mid-merge leaves
         # the ECHOED-INPUT fence as the last complete one — the parse
         # would return an input side's body verbatim, reassemble would
@@ -27974,9 +27972,10 @@ attach_brief_advisory(prompt, _brief, _window)
         _model_max = int(getattr(_mc, "max_tokens", 0) or 0) or 2048
         _ask = min(window - prompt_tok, max(out_tok, _model_max))
         try:
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=False,
-                max_tokens=max(256, _ask))
+            resp = round_complete(self, prompt,
+                                  key=[u.unit_id for u in units],
+                                  json_mode=False,
+                                  max_tokens=max(256, _ask))
             # RR58-27 (the symmetry leg, adopted): the truncation gate
             # _component_merge_ask has carried since RR57-40 — a reply
             # cut mid-merge leaves the echoed-input fence as the last
@@ -29389,9 +29388,10 @@ attach_brief_advisory(prompt, _brief, _window)
             prompt = f1_tier2_prompt(
                 path, base_text,
                 sides.get("current", ""), sides.get("replayed", ""))
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=True,
-                max_tokens=max(2048, self.resolution_engine.config.max_tokens))
+            resp = round_complete(self, prompt, key=path, json_mode=True,
+                                  max_tokens=max(
+                                      2048,
+                                      self.resolution_engine.config.max_tokens))
             raw = resp.text if hasattr(resp, "text") else str(resp)
             parsed = parse_f1_tier2_response(raw)
             if parsed is None:
@@ -29461,8 +29461,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     getattr(self.resolution_engine, "config", None),
                     "max_tokens", 0) or 0),
             )
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=True, max_tokens=_ws_max)
+            resp = round_complete(self, prompt, key=path, json_mode=True,
+                                  max_tokens=_ws_max)
             raw = resp.text if hasattr(resp, "text") else str(resp)
             from capybase.adapters.parsers import parse_micro_json
             parsed = parse_micro_json(raw)
@@ -29594,9 +29594,8 @@ attach_brief_advisory(prompt, _brief, _window)
             _DRAWS = 3
             samples: list[dict] = []
             for _ in range(_DRAWS):
-                resp = self.resolution_engine.raw_complete(
-                    prompt, json_mode=True,
-                    max_tokens=max(256, _ask))
+                resp = round_complete(self, prompt, key=path, json_mode=True,
+                                      max_tokens=max(256, _ask))
                 raw = resp.text if hasattr(resp, "text") else str(resp)
                 if not (raw or "").strip():
                     continue

@@ -1,7 +1,8 @@
 """Whether the journal keeps an ask and its reply — enabled, and storing
 prompts — was written as the same two-field test at six seats: five in the
-orchestrator and one the two reopen rungs share. One function answers it
-now; a seat that reads the setting asks it."""
+orchestrator and one the two reopen rungs shared. One function answers it
+now, and one wrapper asks it for every seat: the round store lives at the
+chokepoint (orchestrator.round_complete), not at each seat."""
 from __future__ import annotations
 
 import ast
@@ -24,10 +25,10 @@ def test_every_seat_asks_that_function():
         reads = [n for n in ast.walk(ast.parse(inspect.getsource(mod)))
                  if isinstance(n, ast.Attribute) and n.attr == "store_prompts"]
         assert reads == [], mod.__name__
-    # the splice prompt and reply, the block-capture prompt, the unit
-    # loop's flag, and — since the four model rounds persist their
-    # asks — the region round's, the micro patch's, the adjudication's
-    # and the component merge's prompt and response stores (eight);
-    # and the rungs' shared record
-    assert inspect.getsource(orchestrator).count("keeps_rounds(") == 12
-    assert "keeps_rounds(" in inspect.getsource(reopen_common)
+    # the chokepoint's own gate, and the unit loop's prompt-mirror flag
+    # (a read of the setting, not a store seat). Every store seat — the
+    # splice, the block capture, the region round, the micro patch, the
+    # adjudication, the component merge, the reopen rungs — asks it
+    # through round_complete.
+    assert inspect.getsource(orchestrator).count("keeps_rounds(") == 2
+    assert "keep_round" not in inspect.getsource(reopen_common)

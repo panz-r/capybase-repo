@@ -55,7 +55,6 @@ from capybase.reopen_common import (
     emit as _emit,
     evidence_lines,
     file_spans,
-    keep_round,
     land,
     other_side,
     rung_paths,
@@ -490,14 +489,8 @@ def _reopen_path(orch, result, path, taken, failing,
 
     # 2. the model weave
     taken_arms = [(unit, side) for _ou, unit, _c, side in here]
-
-    def _keep_round(attempt: int, *, asked: str | None = None,
-                    reply: str | None = None) -> None:
-        """The weave's prompt and reply under each taken unit's round. The
-        journal gives a later round in the same slot an ``.rN`` sibling, so
-        the unit's own rounds stand."""
-        keep_round(orch, [unit for unit, _side in taken_arms], attempt,
-                   asked=asked, reply=reply)
+    from capybase.orchestrator import round_complete
+    _weave_units = [unit.unit_id for unit, _side in taken_arms]
     base_file = (sides.get("base")
                  or getattr(getattr(taken_arms[0][0], "base", None), "text", "")
                  or "")
@@ -538,17 +531,15 @@ def _reopen_path(orch, result, path, taken, failing,
         return False
     model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
     ask = min(window - prompt_tok, max(out_tok, model_max))
-    _keep_round(0, asked=prompt)
     try:
-        resp = engine.raw_complete(prompt, json_mode=False,
-                                   max_tokens=max(256, ask))
+        resp = round_complete(orch, prompt, key=_weave_units,
+                              json_mode=False, max_tokens=max(256, ask))
         finish = str(getattr(resp, "finish_reason", "") or "").lower()
         raw = resp.text if hasattr(resp, "text") else str(resp)
     except Exception as exc:  # noqa: BLE001 — a failed call declines
         _decline("model_weave", "prompt", "model_call_failed",
                  error=f"{type(exc).__name__}: {exc}"[:120])
         return False
-    _keep_round(0, reply=raw)
     if finish in TRUNCATED_FINISH:
         _decline("model_weave", "prompt", "truncated_reply",
                  finish_reason=finish)
@@ -587,12 +578,13 @@ def _reopen_path(orch, result, path, taken, failing,
         _decline("model_weave_retry", "prompt", "prompt_over_window",
                  prompt_tokens=retry_tok, window=window)
     else:
-        _keep_round(1, asked=retry_prompt)
         call_failed = ""
         try:
-            resp2 = engine.raw_complete(
-                retry_prompt, json_mode=False,
-                max_tokens=max(256, min(window - retry_tok, max(out_tok, model_max))))
+            resp2 = round_complete(orch, retry_prompt, key=_weave_units,
+                                   attempt=1, json_mode=False,
+                                   max_tokens=max(
+                                       256, min(window - retry_tok,
+                                                max(out_tok, model_max))))
             finish2 = str(getattr(resp2, "finish_reason", "") or "").lower()
             raw2 = resp2.text if hasattr(resp2, "text") else str(resp2)
         # a failed call falls through to the decline with attempt 1
@@ -601,8 +593,6 @@ def _reopen_path(orch, result, path, taken, failing,
             call_failed = f"{type(exc).__name__}: {exc}"[:120]
             _decline("model_weave_retry", "call", "model_call_failed",
                      error=call_failed)
-        if raw2:
-            _keep_round(1, reply=raw2)
         blocks2 = None
         if raw2 and finish2 not in TRUNCATED_FINISH:
             blocks2, _why2 = parse_weave(raw2, taken_arms, reference=original)

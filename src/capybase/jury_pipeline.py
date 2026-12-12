@@ -413,13 +413,15 @@ class JuryPipelineMixin:
 
         budget = getattr(self.config.policy, "comment_reconciliation_retries", 1)
         conv_threshold = getattr(self.config.policy, "cegis_convergence_threshold", 2)
+        from capybase.orchestrator import round_complete
 
         def _propose(prompt: str) -> str:
             # S28-23 prong 3: big pre-fill starves an inherited output cap
             # (raw_complete's docstring: decision callers pass an explicit
-            # floor or finish_reason=length truncates mid-plan).
-            resp = self.resolution_engine.raw_complete(
-                prompt, json_mode=True,
+            # floor or finish_reason=length truncates mid-plan). The plan
+            # asks share one seat stem in the round store.
+            resp = round_complete(
+                self, prompt, key="comment_cegis", json_mode=True,
                 max_tokens=max(2048, self.resolution_engine.config.max_tokens))
             # raw_complete returns an LLMResponse object; the comment pass
             # expects a str (the raw model output text).
@@ -643,15 +645,18 @@ class JuryPipelineMixin:
                 _jury_block(self, path)
             return []
         # The LLM complete callable (reuses the resolution engine).
+        from capybase.orchestrator import round_complete
+
         def _complete(prompt: str) -> str:
             # RR30-17: the S28-23 floor its _propose sibling carries
             # (prong 3: "decision callers pass an explicit floor or
             # finish_reason=length truncates mid-plan") — a low
             # calibrated cap truncated the atomize JSON mid-object,
             # which the lenient parser turned into [] (RR30-01's
-            # silent-skip path).
-            resp = self.resolution_engine.raw_complete(
-                prompt,
+            # silent-skip path). The jury's asks share one seat stem
+            # in the round store.
+            resp = round_complete(
+                self, prompt, key="jury",
                 max_tokens=max(
                     2048, self.resolution_engine.config.max_tokens))
             return resp.text if hasattr(resp, "text") else str(resp)

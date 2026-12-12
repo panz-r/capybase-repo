@@ -391,6 +391,9 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
         cfg = getattr(engine, "config", None)
         window = int(getattr(cfg, "context_window", 0) or 0) or 8192
         from capybase.conflict_model import estimate_tokens
+        from capybase.orchestrator import round_complete
+        _ar_key = (getattr(accepted[0][0], "unit_id", "")
+                   if accepted else "") or path
         prompt_tok = estimate_tokens(prompt)
         out_tok = 1024
         if prompt_tok + out_tok > window - 256:
@@ -411,8 +414,8 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                 # build) may have spent past it
                 _decline("reply", "wall_deadline_exhausted", asks=asks)
                 return None
-            resp = engine.raw_complete(prompt, json_mode=True,
-                                       max_tokens=ask)
+            resp = round_complete(orch, prompt, key=_ar_key, attempt=0,
+                                  json_mode=True, max_tokens=ask)
             asks += 1
             finish = str(getattr(resp, "finish_reason", "") or "").lower()
             raw = resp.text if hasattr(resp, "text") else str(resp)
@@ -484,8 +487,9 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                     retry_ask = max(
                         256, min(window - retry_tok, max(out_tok, model_max)))
                     try:
-                        resp2 = engine.raw_complete(
-                            retry_prompt, json_mode=True, max_tokens=retry_ask)
+                        resp2 = round_complete(
+                            orch, retry_prompt, key=_ar_key, attempt=1,
+                            json_mode=True, max_tokens=retry_ask)
                         asks += 1
                         retry_finish = str(
                             getattr(resp2, "finish_reason", "") or "").lower()

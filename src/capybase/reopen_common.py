@@ -6,8 +6,9 @@ the flow derived, with the unit's whole context and the resolution the
 suite rejected. Both land a candidate the same way, and both decline the
 same way:
 
-- the journal record of a pose (``emit``), and the ask and its reply kept
-  under the unit when the journal stores prompts (``keep_round``);
+- the journal record of a pose (``emit``) — each rung's model ask goes
+  through the orchestrator's ``round_complete``, which keeps the ask and
+  its reply under the unit;
 - the suite's words about the composition that stalled, taken once at the
   seam (``evidence_lines``);
 - the file as the rung entered on it (``CandidateFile``): its bytes and the
@@ -38,7 +39,6 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from capybase.journal import keeps_rounds
 from capybase.test_execution import gate_restore, gate_stash
 
 
@@ -53,26 +53,6 @@ def emit(orch, event: str, *, path, candidate, stage: str, reason=None,
             step_index=orch.step, **({"path": path} if path else {}))
     except Exception:  # noqa: BLE001 — the journal never breaks the rung
         pass
-
-
-def keep_round(orch, units, attempt: int, *, asked: "str | None" = None,
-               reply: "str | None" = None) -> None:
-    """The ask and its reply under each unit's round, as every seat that
-    asks the model keeps them. A seat that kept neither left a declined
-    pose with nothing of what the model was shown."""
-    store_p = getattr(orch.journal, "store_prompt", None)
-    store_r = getattr(orch.journal, "store_response", None)
-    if (not keeps_rounds(getattr(getattr(orch, "config", None), "journal", None))
-            or store_p is None or store_r is None):
-        return
-    for unit in units:
-        try:
-            if asked is not None:
-                store_p(unit.unit_id, attempt, asked)
-            if reply is not None:
-                store_r(unit.unit_id, attempt, reply)
-        except Exception:  # noqa: BLE001 — the record never breaks the rung
-            pass
 
 
 def evidence_lines(orch, limit: int) -> "list[str]":

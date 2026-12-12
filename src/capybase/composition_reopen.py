@@ -92,7 +92,6 @@ from capybase.reopen_common import (
     evidence_lines,
     file_order,
     file_spans,
-    keep_round,
     land,
     rung_paths,
     side_text,
@@ -659,6 +658,7 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
     — ``posed`` model calls and ``mirrored`` gates — which this path draws
     on; a later file gets what remains."""
     accepted = _accepted_in(result, path)
+    from capybase.orchestrator import round_complete
     if not accepted:
         return False
     original = accepted[0][0].original_worktree_text or ""
@@ -807,19 +807,18 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
                      prompt_tokens=prompt_tok, output_tokens=out_tok,
                      window=window)
             continue
-        keep_round(orch, (unit,), 0, asked=prompt)
         left["posed"] -= 1      # spent at the call, not at the candidate
         try:
-            resp = engine.raw_complete(
-                prompt, json_mode=False,
-                max_tokens=max(256, min(window - prompt_tok,
-                                        max(out_tok, model_max))))
+            resp = round_complete(orch, prompt, key=unit.unit_id,
+                                  json_mode=False,
+                                  max_tokens=max(256, min(window - prompt_tok,
+                                                          max(out_tok,
+                                                              model_max))))
             raw = resp.text if hasattr(resp, "text") else str(resp)
         except Exception as exc:  # noqa: BLE001 — a failed call declines
             _decline("model", "prompt", "model_call_failed", unit,
                      error=f"{type(exc).__name__}: {exc}"[:120])
             continue
-        keep_round(orch, (unit,), 0, reply=raw)
         try:
             merge = engine._candidate_from_response(
                 unit, f"{MECHANISM}.model", resp)
