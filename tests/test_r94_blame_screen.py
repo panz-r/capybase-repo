@@ -747,3 +747,38 @@ def test_step_index_rides_the_event_slot_not_the_payload(monkeypatch):
     assert ev3 and ev3[0][1]["outcome"] == "ladder_runs"
     assert ev3[0][2].get("step_index") == 3
     assert "step_index" not in ev3[0][1]
+
+
+def test_blame_question_respects_configured_max_context_items_below_default():
+    """blame_ladder_skip must pass systemone.max_context_items to
+    _build_question, and _build_question must trim to fit a configured cap
+    below the default (including below 8) so the transport never refuses
+    with too_many_context_items."""
+    from types import SimpleNamespace
+    from capybase.blame_screen import _build_question, blame_ladder_skip
+
+    q = _build_question(
+        [f"sib.c:{i}:1: error: boom {i}" for i in range(10)],
+        ["src/m.c"],
+        ["int merged;"],
+        ["int p0;", "int p1;"],
+        {"symbols": ["foo"], "why": "symbol_in_merge_power:foo"},
+        max_items=6,
+    )
+    assert len(q.context) <= 6
+
+    orch = _Orch(
+        merged=["src/execution/physical_operator.cpp"],
+        staged={"src/execution/physical_operator.cpp": "void f();"},
+        both_sides={"src/execution/physical_operator.cpp": (
+            "void f();", "void f(int);")},
+        diag=[f"other.cpp:{i}:1: error: {SPECIMEN_0316}" for i in range(10)])
+    orch.config.systemone = SimpleNamespace(max_context_items=7)
+    client = _Client(_Answer("failure_independent_of_merge",
+                             {"failure_independent_of_merge": 0.9,
+                              "failure_may_trace_to_merge": 0.1}))
+    orch._decision_client = client
+    blame_ladder_skip(orch, _NoOracleResult(), orch._both_sides)
+    assert len(client.asks) == 1
+    _, asked = client.asks[0]
+    assert len(asked.context) <= 7

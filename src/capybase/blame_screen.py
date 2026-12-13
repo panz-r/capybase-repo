@@ -115,7 +115,7 @@ def _build_question(diag, merged, authored, parents, verdict,
     from capybase.decisions import DecisionQuestion
     skip_key = "failure_independent_of_merge"
     run_key = "failure_may_trace_to_merge"
-    cap = max(8, int(max_items or _MAX_CONTEXT_ITEMS))
+    cap = max(5, int(max_items) if max_items is not None else _MAX_CONTEXT_ITEMS)
     diag_lines = [f"  {ln[:200]}" for ln in (list(diag or [])[:12])]
     merged_digests = [
         f"  merged[{i}] (the authored content's digest): "
@@ -125,11 +125,17 @@ def _build_question(diag, merged, authored, parents, verdict,
         f"  parent[{i}] (a parent's whole-file digest): "
         f"{_digest(t, _REGION_DIGEST_CHARS)}"
         for i, t in enumerate(parents or [])]
-    keep_md = merged_digests[:1]
-    keep_pd = parent_digests[:2]
-    # framing(3) + verdict(1) + ladder(1) + the digest slots actually
-    # kept; unused digest slots return to the diag budget
-    n_diag = max(0, cap - 6 - len(keep_md) - len(keep_pd))
+    # framing(3) + verdict(1) + ladder(1) = 5 fixed items; fit digests
+    # (up to 1 merged + 2 parent) and give remaining slots to diag lines,
+    # keeping len(state) <= cap even when cap is configured below default.
+    avail = cap - 5
+    # Reserve at least 1 diag slot when diag_lines is non-empty and avail >= 1
+    # so tight caps still carry an error line.
+    diag_floor = 1 if (diag_lines and avail >= 1) else 0
+    digest_budget = max(0, avail - diag_floor)
+    keep_md = merged_digests[:min(1, digest_budget)]
+    keep_pd = parent_digests[:min(2, max(0, digest_budget - len(keep_md)))]
+    n_diag = max(0, avail - len(keep_md) - len(keep_pd))
     keep_diag = diag_lines[:n_diag]
     dropped = ((len(diag_lines) - len(keep_diag))
                + (len(merged_digests) - len(keep_md))
@@ -285,7 +291,10 @@ def blame_ladder_skip(orch, result, both_sides) -> "str | None":
         latch = orch._blame_asked = set()
     if sig in latch:
         return None
-    question = _build_question(diag, merged, authored, parents, verdict)
+    _so_cfg = getattr(getattr(orch, "config", None), "systemone", None)
+    _cap = getattr(_so_cfg, "max_context_items", None)
+    question = _build_question(
+        diag, merged, authored, parents, verdict, max_items=_cap)
     outcome = None
     choice = None
     try:
