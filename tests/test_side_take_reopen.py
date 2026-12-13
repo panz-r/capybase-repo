@@ -1470,6 +1470,110 @@ def test_a_taken_region_absent_from_the_take_declines_by_name(tmp_path):
     assert (tmp_path / PATH).read_text() == "x = 1\ny = 1\n"
 
 
+# ---------------------------------------------------------------------------
+# a whole-file take that resolved no unit (the phase-1 fast path): no marker
+# outcome stands behind it, and the regions are the step's own units
+# (sqlite-history-0101: three samples adjudged the replayed commit's change
+# already contained in the upstream rewrite; the whole side was taken, the
+# suite failed on seven tests that need the change, and the reopen saw no
+# side-taken unit)
+# ---------------------------------------------------------------------------
+
+#: a two-unit file: A's arms differ, B's are the same
+ORIG_TWO = (
+    "x = 0\n"
+    "<<<<<<< A\n" + CUR + "=======\n" + REP + ">>>>>>> B\n"
+    "mid = 0\n"
+    "<<<<<<< A\nSAME = 1\n=======\nSAME = 1\n>>>>>>> B\n"
+    "y = 0\n"
+)
+
+
+def _fast_path(tmp_path, units, *, take=TAKE, engine=None, gate=(True,),
+               judged=None):
+    """The step as the phase-1 fast path leaves it: the whole-file outcome
+    alone, no marker outcome, and the step's own units for the path."""
+    orch, _sup_marker, wf_take = _takeover(
+        tmp_path, take=take, engine=engine or _Engine(), gate=gate,
+        judged=judged)
+    res = _result(wf_take)
+    res.units_by_path = {PATH: list(units)}
+    return orch, res, wf_take
+
+
+def test_a_whole_file_take_that_resolved_no_unit_is_reopened_from_the_steps_units(
+        tmp_path):
+    """The course of the stop, in synthetic code. The fast path took
+    current's whole file before any unit was resolved, so no marker
+    outcome stands behind the take; the suite failed on it. The step's own
+    unit is the region: the flip and the weave replace it in the take, and
+    the re-merged take lands on the whole-file outcome."""
+    judged = []
+    orch, res, wf_take = _fast_path(
+        tmp_path, [_unit()], engine=_Engine(reply=f"```python\n{WEAVE}```"),
+        gate=[False, True], judged=judged)
+    assert try_reopen_side_taken(orch, res) is True
+    assert [buffer for buffer, _spans in judged] == [
+        "x = 1\n" + REP + "y = 1\n", "x = 1\n" + WEAVE + "y = 1\n"]
+    assert [spans for _buffer, spans in judged] == [((1, 2),), ((1, 2),)]
+    assert wf_take.superseded is False
+    assert wf_take.accepted.resolved_text == "x = 1\n" + WEAVE + "y = 1\n"
+    assert wf_take.accepted.provenance == "model_side_take_reopen"
+    assert (tmp_path / PATH).read_text() == "x = 1\n" + WEAVE + "y = 1\n"
+    # no marker outcome to record on: the whole-file outcome is the
+    # resolution, as the take left it
+    assert [o.unit.unit_id for o in res.outcomes] == [wf_take.unit.unit_id]
+
+
+def test_only_the_units_whose_arms_differ_stand_behind_such_a_take(tmp_path):
+    u_a = _unit(unit_id="lib.py:1:0", span=(1, 7), original=ORIG_TWO)
+    u_b = _unit(unit_id="lib.py:2:0", cur="SAME = 1\n", rep="SAME = 1\n",
+                span=(9, 13), original=ORIG_TWO)
+    u_c = _unit(unit_id="lib.py:3:0", cur="", rep=REP, span=(9, 13),
+                original=ORIG_TWO)
+    take = "x = 1\n" + CUR + "mid = 0\nSAME = 1\ny = 1\n"
+    judged = []
+    orch, res, wf_take = _fast_path(
+        tmp_path, [u_a, u_b, u_c], take=take, gate=[True], judged=judged)
+    assert try_reopen_side_taken(orch, res) is True
+    # the flip changed A's region alone and landed
+    assert [buffer for buffer, _spans in judged] == [
+        "x = 1\n" + REP + "mid = 0\nSAME = 1\ny = 1\n"]
+    ev, = _events(orch, REOPENED)
+    assert ev["units"] == ["lib.py:1:0"]
+
+
+def test_the_recovery_reads_the_outcomes_first_and_the_step_units_behind_them(
+        tmp_path):
+    from capybase.side_take_reopen import takeover_side_taken_units
+    u = _unit()
+    orch, sup_marker, wf_take = _takeover(tmp_path)
+    # a takeover that replaced a resolved unit: its outcome is the region
+    entries, by_path = takeover_side_taken_units(
+        orch, [sup_marker, wf_take], set(), {PATH: [_unit(unit_id="lib.py:9:9")]})
+    assert [(ou, unit.unit_id) for ou, unit, _c, _s in entries] == [
+        (sup_marker, "lib.py:1:0")]
+    assert by_path == {PATH: (wf_take, "current")}
+    # one that resolved no unit: the step's unit, and no outcome
+    entries, by_path = takeover_side_taken_units(
+        orch, [wf_take], set(), {PATH: [u]})
+    assert [(ou, unit.unit_id) for ou, unit, _c, _s in entries] == [
+        (None, "lib.py:1:0")]
+    assert by_path == {PATH: (wf_take, "current")}
+    # no unit for the path: nothing to reopen
+    assert takeover_side_taken_units(orch, [wf_take], set(), {}) == ([], {})
+
+
+def test_a_take_with_no_unit_on_the_step_still_declines_by_name(tmp_path):
+    engine = _Engine(reply=f"```python\n{WEAVE}```")
+    orch, res, wf_take = _fast_path(tmp_path, [], engine=engine)
+    assert try_reopen_side_taken(orch, res) is False
+    assert engine.asks == []
+    ev, = _events(orch, DECLINED)
+    assert (ev["candidate"], ev["stage"], ev["reason"]) == (
+        None, "entry", "no_side_taken_unit")
+
+
 def test_weave_prompt_states_nonzero_agreed_arm_brace_depth():
     cur_c = "\tif (a) {\n\t\tif (b) {\n\t\t\tx = 1;\n"
     rep_c = "\tif (a) {\n\t\tif (b) {\n\t\t\tx = 2;\n"

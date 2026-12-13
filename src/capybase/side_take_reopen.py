@@ -22,7 +22,10 @@ each judged by the same build-and-suite gate, are:
 
 Behind a whole-file side takeover (``takeover_side_taken_units``) the file
 on the tree is the side the takeover wrote, and both candidates are composed
-on that text: each taken region is found in it by its own lines, once. The
+on that text: each taken region is found in it by its own lines, once. A
+takeover that replaced resolved units leaves their outcomes behind it; one
+that resolved no unit (the phase-1 fast path) leaves none, and the regions
+are then the step's own units. The
 marker text's composition is the buffer the takeover replaced, and a
 takeover taken because that buffer did not build hands every candidate
 composed on it the same build error, on a line no region holds
@@ -183,14 +186,21 @@ def take_region(take: str, arm: str):
 
 
 def takeover_side_taken_units(
-    orch, outcomes, already_paths: set[str],
+    orch, outcomes, already_paths: set[str], units_by_path: dict | None = None,
 ) -> tuple[list[tuple], dict]:
-    """Recover superseded marker units behind an active whole-file side
-    takeover (e.g. ``f1_tier1`` / ``true_side_portfolio``) whose accepted text
-    IS one stage side verbatim.
+    """Recover the marker units behind an active whole-file side takeover
+    (``f1_tier1``, ``true_side_portfolio``, the phase-1 fast path) whose
+    accepted text IS one stage side verbatim.
+
+    A takeover that replaced resolved units leaves their outcomes
+    superseded. One that resolved no unit — the phase-1 fast path takes the
+    side before any unit is asked — leaves none, and the regions are then
+    the step's own units for the path (``units_by_path``), with no outcome
+    to record on.
 
     Returns ``(entries, takeover_by_path)`` where ``entries`` has the same
-    ``(outcome, unit, base_cand, side)`` shape as ``side_taken_units`` and
+    ``(outcome, unit, base_cand, side)`` shape as ``side_taken_units``
+    (the outcome None behind a take that resolved no unit) and
     ``takeover_by_path[path] = (wf_outcome, wf_side)``.
     """
     entries: list[tuple] = []
@@ -207,8 +217,13 @@ def takeover_side_taken_units(
         elif unit.marker_span is None and getattr(ou, "accepted", None) is not None:
             wf_by_path[unit.path] = (ou, ou.accepted)
     for path, (wf_ou, wf_cand) in wf_by_path.items():
-        markers = superseded_markers.get(path) or []
-        if not markers:
+        behind = [(mou, mou.unit, mou.accepted)
+                  for mou in superseded_markers.get(path) or []]
+        if not behind:
+            behind = [(None, u, None)
+                      for u in (units_by_path or {}).get(path) or []
+                      if u.marker_span is not None]
+        if not behind:
             continue
         try:
             sides = orch._stall_stage_sides(path) or {}
@@ -218,13 +233,12 @@ def takeover_side_taken_units(
         if wf_side is None:
             continue
         path_entries = []
-        for mou in markers:
-            u = mou.unit
+        for mou, u, accepted in behind:
             cur_arm = side_text(u, "current").strip()
             rep_arm = side_text(u, "replayed").strip()
             if not cur_arm or not rep_arm or cur_arm == rep_arm:
                 continue
-            base_cand = mou.accepted or wf_cand.model_copy(update={
+            base_cand = accepted or wf_cand.model_copy(update={
                 "unit_id": u.unit_id,
                 "resolved_text": side_text(u, wf_side),
             })
@@ -421,7 +435,8 @@ def try_reopen_side_taken(orch, result) -> bool:
     taken += empty_side_taken_units(outcomes)
     already_paths = {unit.path for _ou, unit, _c, _s in taken}
     takeover_entries, takeover_by_path = takeover_side_taken_units(
-        orch, outcomes, already_paths)
+        orch, outcomes, already_paths,
+        getattr(result, "units_by_path", None))
     taken = taken + takeover_entries
     if not taken:
         _emit(orch, DECLINED, path=None, candidate=None, stage="entry",
@@ -441,19 +456,13 @@ def try_reopen_side_taken(orch, result) -> bool:
 def _reopen_path(orch, result, path, taken, failing,
                  takeover_info=None) -> bool:
     takeover_ou = takeover_info[0] if takeover_info else None
-    takeover_side = takeover_info[1] if takeover_info else None
+    here = [(ou, unit, cand, side) for ou, unit, cand, side in taken
+            if unit.path == path]
     if takeover_ou is not None:
-        wf_cand = takeover_ou.accepted
-        accepted = [
-            (ou.unit, wf_cand.model_copy(update={
-                "unit_id": ou.unit.unit_id,
-                "resolved_text": side_text(ou.unit, takeover_side),
-            }))
-            for ou in (result.outcomes or [])
-            if getattr(ou, "superseded", False)
-            and ou.unit.path == path
-            and ou.unit.marker_span is not None
-        ]
+        # the regions behind the take, whether or not an outcome stands
+        # behind each: the candidates are composed on the take, not on the
+        # marker text, so only the units themselves are read here
+        accepted = [(unit, cand) for _ou, unit, cand, _side in here]
     else:
         accepted = [(ou.unit, ou.accepted) for ou in (result.outcomes or [])
                     if not getattr(ou, "superseded", False)
@@ -465,8 +474,6 @@ def _reopen_path(orch, result, path, taken, failing,
     if not original.strip():
         return False
     language = accepted[0][0].language
-    here = [(ou, unit, cand, side) for ou, unit, cand, side in taken
-            if unit.path == path]
     target = Path(str(orch.git.repo)) / path
 
     def _decline(candidate, stage, why, **extra):
@@ -753,8 +760,9 @@ def _land_on_take(orch, result, path, target: Path, buffer: str, here: list,
     re-merged, which the marker units' composition cannot hold. It lands as
     the takeover did, on the whole-file outcome: that outcome is re-pointed
     to the buffer and stays the file's resolution, and the marker units stay
-    superseded, each with its region's text for the record. The step's
-    accepted map is told too, as the takeover told it.
+    superseded, each with its region's text for the record where an outcome
+    stands behind it. The step's accepted map is told too, as the takeover
+    told it.
 
     The whole-file candidate keeps the takeover's provenance when no model
     wrote it: the flip is side lines verbatim, a candidate of the take's
@@ -776,9 +784,11 @@ def _land_on_take(orch, result, path, target: Path, buffer: str, here: list,
         update["provenance"] = WEAVE_PROVENANCE
         update["model_name"] = MECHANISM
     whole = takeover_ou.accepted.model_copy(update=update)
+    # a region whose unit has no outcome (a take that resolved no unit)
+    # has nothing to record on: the whole-file outcome is its record
     regions = [(ou, _region_record(cand, unit, side, new_texts[unit.unit_id],
                                    candidate))
-               for ou, unit, cand, side in here]
+               for ou, unit, cand, side in here if ou is not None]
     saved = [(ou, ou.accepted) for ou, _c in regions]
     accepted_map = getattr(orch, "_step_accepted_by_path", None)
     had_pair = accepted_map is not None and path in accepted_map
