@@ -868,7 +868,12 @@ def line_repair_gate(orch, path: str, buffer: bytes) -> "bool | None":
     """The unit loop's whole-file gate on a finished buffer: True or
     False for its verdict, None when it cannot be run (no verifier, a
     failed call). Unknown is never a refusal. The gate puts the
-    worktree file back after its build, so the tree is as it was."""
+    worktree file back after its build, so the tree is as it was.
+
+    A pass earned by ``verify_file``'s internal coherence repair
+    (``coherence_repair_applied``) certifies the repaired copy, not
+    ``buffer`` — ``both_sides_line_check`` writes ``buffer`` itself, so
+    a borrowed pass is False for ``buffer``."""
     verify = getattr(getattr(orch, "verification", None),
                      "verify_file", None)
     if not callable(verify):
@@ -880,7 +885,12 @@ def line_repair_gate(orch, path: str, buffer: bytes) -> "bool | None":
             path, detect_language(path), text, [],
             repo_root=str(getattr(orch.git, "repo", "") or "."),
             whole_text=text)
-        return bool(getattr(result, "passed", False))
+        if not getattr(result, "passed", False):
+            return False
+        if (getattr(result, "features", None) or {}).get(
+                "coherence_repair_applied"):
+            return False
+        return True
     except Exception:  # noqa: BLE001 — an unrunnable gate is no verdict
         return None
 

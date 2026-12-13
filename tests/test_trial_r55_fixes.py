@@ -383,6 +383,99 @@ def test_line_loss_check_writes_a_repair_the_file_gate_passes():
     assert [et for et, _p in o.journal.events] == ["both_sides_line_repair"]
 
 
+def test_line_loss_check_refuses_a_repair_whose_pass_needed_coherence_repair(
+        monkeypatch):
+    """tokio-history-0007: verify_file's internal coherence repair
+    (_try_balance_braces) can delete a stray closing brace from its own copy
+    and report passed=True with coherence_repair_applied=True. That verdict
+    certifies verify_file's repaired copy, not the buffer both_sides_line_check
+    is about to write. line_repair_gate must treat a borrowed pass as False
+    so the broken repair is refused and the clean buffer stands."""
+    import capybase.whole_file_sides as wfs
+    monkeypatch.setattr(wfs, "_repair_lost_both_sides_lines", _stray_repair)
+    o = _loss_orch({"conflict.py": _BUF.encode()})
+
+    judged = []
+
+    def _borrowed_pass(path, language, original, resolutions, *,
+                       repo_root=".", whole_text=None, **kw):
+        judged.append(whole_text)
+        needs_fix = ")\n}\n" in (whole_text or "")
+        return type("R", (), {
+            "passed": True,
+            "hard_failures": [],
+            "features": {"coherence_repair_applied": needs_fix},
+        })()
+
+    o.verification = type("V", (), {"verify_file": staticmethod(_borrowed_pass)})()
+    o._both_sides_line_check(
+        {"conflict.py": (_CUR.encode(), _REP.encode())})
+    assert o.git.writes == [] and o.git.staged == []
+    (refused,) = [p for et, p in o.journal.events
+                  if et == "both_sides_line_repair_refused"]
+    assert refused["path"] == "conflict.py"
+    assert refused["repaired_count"] == 1
+    assert [et for et, _p in o.journal.events] == [
+        "both_sides_line_repair_refused", "both_sides_line_loss"]
+    assert [t == _BUF for t in judged] == [False, True]
+
+
+def test_line_repair_gate_rejects_stray_brace_repaired_internally_by_verify_file(
+        monkeypatch):
+    """Real VerificationEngine.verify_file on synthetic Rust with an extra
+    closing brace: verify_file repairs the brace internally and passes, yet
+    line_repair_gate must return False for the broken text and True for the
+    balanced text."""
+    from capybase.config import ValidationConfig
+    from capybase.verification import VerificationEngine
+    import capybase.verification as ver_mod
+
+    monkeypatch.setattr(ver_mod, "_compile_rust", lambda *a, **k: (True, ""))
+    o = _loss_orch({})
+    o.verification = VerificationEngine(
+        [], ValidationConfig(require_syntax_if_supported=True))
+    balanced = (
+        "fn work() {}\n"
+        "fn drop_items() {\n"
+        "    if true {\n"
+        "        work();\n"
+        "    }\n"
+        "}\n"
+    )
+    broken = (
+        "fn work() {}\n"
+        "fn drop_items() {\n"
+        "    if true {\n"
+        "        work();\n"
+        "    }\n"
+        "    }\n"
+        "}\n"
+    )
+    assert o._line_repair_gate("src/queue.rs", broken.encode()) is False
+    assert o._line_repair_gate("src/queue.rs", balanced.encode()) is True
+
+
+def test_line_repair_gate_still_passes_without_coherence_repair():
+    """Control: a clean pass with coherence_repair_applied=False stays True."""
+    o = _loss_orch({"conflict.py": _BUF.encode()})
+
+    def _clean_pass(path, language, original, resolutions, *,
+                    repo_root=".", whole_text=None, **kw):
+        return type("R", (), {
+            "passed": True,
+            "hard_failures": [],
+            "features": {"coherence_repair_applied": False},
+        })()
+
+    o.verification = type("V", (), {"verify_file": staticmethod(_clean_pass)})()
+    o._both_sides_line_check(
+        {"conflict.py": (_CUR.encode(), _REP.encode())})
+    assert len(o.git.writes) == 1 and o.git.staged == ["conflict.py"]
+    (rec,) = [p for et, p in o.journal.events
+              if et == "both_sides_line_repair"]
+    assert rec["gate"] == "pass"
+
+
 def test_repair_helper_shapes():
     """RR57-08(b) truth-pass: the blank-between neighbors leg and the
     recovery of the exact RAW line with its indentation from the
