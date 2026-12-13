@@ -20,6 +20,15 @@ each judged by the same build-and-suite gate, are:
 2. one bounded model weave over the side-taken units with the suite's
    words named, spliced like any resolution and whole-file verified.
 
+Behind a whole-file side takeover (``takeover_side_taken_units``) the file
+on the tree is the side the takeover wrote, and both candidates are composed
+on that text: each taken region is found in it by its own lines, once. The
+marker text's composition is the buffer the takeover replaced, and a
+takeover taken because that buffer did not build hands every candidate
+composed on it the same build error, on a line no region holds
+(sqlite-history-0091). A re-merged take is not the marker text's composition
+either, so it lands as the takeover did: on the whole-file outcome.
+
 A candidate lands only when the gate passes on it. Every decline restores
 the pre-rung worktree bytes, the units' accepted candidates and the gate's
 verdict on that tree, and journals ``side_take_reopen_declined`` with its
@@ -150,6 +159,27 @@ def _whole_file_taken_side(text: str, sides: dict | None) -> str | None:
     if got == rep:
         return "replayed"
     return None
+
+
+def take_region(take: str, arm: str):
+    """The inclusive line span a taken side's arm occupies in the text the
+    takeover wrote, or why none can be named: ``"absent"`` or
+    ``"ambiguous"``.
+
+    The arm is that side's own lines of one conflict, and in the side's
+    whole file they stand together, verbatim. Found once, the span is
+    known. Found twice or nowhere, no line of the take says which is the
+    region, and the caller declines by name: nothing is derived.
+    """
+    lines = newline_lines(take)
+    want = newline_lines(arm)
+    if not want:
+        return "absent"
+    hits = [i for i in range(len(lines) - len(want) + 1)
+            if lines[i] == want[0] and lines[i:i + len(want)] == want]
+    if len(hits) != 1:
+        return "ambiguous" if hits else "absent"
+    return (hits[0], hits[0] + len(want) - 1)
 
 
 def takeover_side_taken_units(
@@ -467,17 +497,46 @@ def _reopen_path(orch, result, path, taken, failing,
     _verify = entered.verify(
         path=path, language=language, original=original, pristine=pristine)
 
+    # Behind a whole-file takeover the file on the tree is the side the
+    # takeover wrote. The marker text's composition is the buffer that take
+    # replaced — it did not build — and a candidate composed on it fails
+    # the build on a line no region holds. The candidates are composed on
+    # the take: each taken region is found there by its own lines, once.
+    take_text = ""
+    take_spans: dict = {}
+    if takeover_ou is not None:
+        if entered.snapshot is None:
+            _decline(None, "entry", "take_absent")
+            return False
+        take_text = entered.snapshot.decode("utf-8", "surrogateescape")
+        for _o, unit, _c, side in here:
+            found = take_region(take_text, side_text(unit, side))
+            if not isinstance(found, tuple):
+                _decline(None, "entry", f"take_region_{found}")
+                return False
+            take_spans[unit.unit_id] = found
+
+    def _compose(new_texts: dict) -> tuple[list, str]:
+        """``(spans, buffer)`` of a candidate: the units named take the new
+        text and every other line keeps its own — in the take behind a
+        whole-file takeover, in the marker text's composition otherwise."""
+        if takeover_ou is not None:
+            spans = [(take_spans[u.unit_id], new_texts[u.unit_id])
+                     for _o, u, _c, _s in here]
+            return spans, splice_all_resolutions(take_text, spans)
+        spans = file_spans(accepted, new_texts)
+        return spans, splice_all_resolutions(original, spans)
+
     # 1. the other side
     flips = {unit.unit_id: side_text(unit, other_side(side))
              for _ou, unit, _c, side in here}
-    spans = file_spans(accepted, flips)
-    buffer = splice_all_resolutions(original, spans)
+    spans, buffer = _compose(flips)
     val = _verify(spans, buffer)
     flip_error = ""
     if val.passed:
         if _land(orch, result, path, target, buffer, here, flips,
                  "other_side", val, _decline, takeover_ou=takeover_ou,
-                 takeover_side=takeover_side, _restore=_restore):
+                 _restore=_restore):
             return True
     else:
         hard = getattr(val, "hard_failures", None) or []
@@ -549,13 +608,12 @@ def _reopen_path(orch, result, path, taken, failing,
         return False
     weaves = {unit.unit_id: body + "\n"
               for (_ou, unit, _c, _s), body in zip(here, blocks)}
-    spans = file_spans(accepted, weaves)
-    buffer = splice_all_resolutions(original, spans)
+    spans, buffer = _compose(weaves)
     val = _verify(spans, buffer)
     if val.passed:
         if _land(orch, result, path, target, buffer, here, weaves,
                  "model_weave", val, _decline, takeover_ou=takeover_ou,
-                 takeover_side=takeover_side, _restore=_restore):
+                 _restore=_restore):
             return True
         _restore()
         return False
@@ -599,15 +657,12 @@ def _reopen_path(orch, result, path, taken, failing,
                 retried = True
                 weaves2 = {unit.unit_id: body + "\n"
                            for (_ou, unit, _c, _s), body in zip(here, blocks2)}
-                spans2 = file_spans(accepted, weaves2)
-                buffer2 = splice_all_resolutions(original, spans2)
+                spans2, buffer2 = _compose(weaves2)
                 val2 = _verify(spans2, buffer2)
                 if val2.passed:
                     if _land(orch, result, path, target, buffer2, here, weaves2,
                              "model_weave", val2, _decline,
-                             takeover_ou=takeover_ou,
-                             takeover_side=takeover_side,
-                             _restore=_restore):
+                             takeover_ou=takeover_ou, _restore=_restore):
                         return True
                     _restore()
                     return False
@@ -639,79 +694,112 @@ def _reopen_path(orch, result, path, taken, failing,
     return False
 
 
+def _region_record(cand, unit, side, text: str, candidate: str):
+    """The record of one re-merged region, under the rung's own name: the
+    other side's lines verbatim for the flip, the model's weave for the
+    weave."""
+    return cand.model_copy(update={
+        "candidate_id": f"{unit.unit_id}:{MECHANISM}.{candidate}",
+        "resolved_text": text,
+        "provenance": (
+            f"deterministic_source_{other_side(side)}_only"
+            if candidate == "other_side" else WEAVE_PROVENANCE),
+        "prompt_version": f"{MECHANISM}.{candidate}",
+        "explanation": (
+            f"the suite failed on the {side} take; "
+            + ("the other side passes the gate" if candidate
+               == "other_side" else
+               "the model's weave of both arms passes the gate")),
+    })
+
+
 def _land(orch, result, path, target: Path, buffer: str, here: list,
           new_texts: dict, candidate: str, val, _decline,
-          *, takeover_ou=None, takeover_side: str | None = None,
-          _restore=None) -> bool:
-    """Land the units' takes (``reopen_common.land``) and let the same
-    gate judge. On a failed gate the take stands again.
+          *, takeover_ou=None, _restore=None) -> bool:
+    """Land a candidate and let the same gate judge. On a failed gate the
+    take stands again: the caller restores the bytes, and the landing has
+    put every outcome back.
 
-    The takeover is this rung's own step inside the landing: given a
-    takeover outcome, the other units of the file the flow had superseded
-    stand again, on the takeover's candidate where they have none of their
-    own, and the takeover outcome is superseded in their place. A raise
-    inside the landing puts the file, the outcomes, the takeover and the
-    patched list back before it reaches the rung's belt. On a failed gate
-    the caller restores: the take stands again on the tree the seam
-    judged."""
-    landings = [
-        (ou, cand.model_copy(update={
-            "candidate_id": f"{unit.unit_id}:{MECHANISM}.{candidate}",
-            "resolved_text": new_texts[unit.unit_id],
-            "provenance": (
-                f"deterministic_source_{other_side(side)}_only"
-                if candidate == "other_side" else WEAVE_PROVENANCE),
-            "prompt_version": f"{MECHANISM}.{candidate}",
-            "explanation": (
-                f"the suite failed on the {side} take; "
-                + ("the other side passes the gate" if candidate
-                   == "other_side" else
-                   "the model's weave of both arms passes the gate")),
-        }))
-        for ou, unit, cand, side in here]
-    saved_siblings: list = []
-    saved_takeover_sup = (
-        getattr(takeover_ou, "superseded", False)
-        if takeover_ou is not None else None)
-
-    def _takeover():
-        if takeover_ou is None:
-            return
-        takeover_ou.superseded = True
-        here_ids = {id(ou) for ou, _u, _c, _s in here}
-        for sib_ou in (result.outcomes or []):
-            if (id(sib_ou) not in here_ids
-                    and getattr(sib_ou, "superseded", False)
-                    and sib_ou.unit.path == path
-                    and sib_ou.unit.marker_span is not None):
-                saved_siblings.append(
-                    (sib_ou, sib_ou.accepted,
-                     getattr(sib_ou, "superseded", False)))
-                sib_ou.superseded = False
-                if (sib_ou.accepted is None
-                        and takeover_ou.accepted is not None
-                        and takeover_side):
-                    sib_ou.accepted = takeover_ou.accepted.model_copy(
-                        update={
-                            "unit_id": sib_ou.unit.unit_id,
-                            "resolved_text": side_text(
-                                sib_ou.unit, takeover_side),
-                        })
-
-    def _untakeover():
-        for sib_ou, prev_acc, prev_sup in saved_siblings:
-            sib_ou.accepted = prev_acc
-            sib_ou.superseded = prev_sup
-        if takeover_ou is not None:
-            takeover_ou.superseded = saved_takeover_sup
-
-    landed = land(orch, result, target, path, buffer, val, landings,
-                  mechanism=MECHANISM, candidate=candidate,
-                  gauntlet=f"{candidate} passes the whole-file gauntlet",
-                  restore=_restore, before=_takeover, undo=_untakeover)
+    The two compositions land differently. A marker unit's take lands on
+    its own outcome, which stands again with the new text. Behind a
+    whole-file takeover the buffer is the take's text with its regions
+    re-merged, which the marker units' composition cannot hold: it lands
+    on the whole-file outcome, as the takeover did (``_land_on_take``)."""
+    if takeover_ou is not None:
+        landed = _land_on_take(
+            orch, result, path, target, buffer, here, new_texts, candidate,
+            val, _restore, takeover_ou=takeover_ou)
+    else:
+        landings = [
+            (ou, _region_record(cand, unit, side, new_texts[unit.unit_id],
+                                candidate))
+            for ou, unit, cand, side in here]
+        landed = land(orch, result, target, path, buffer, val, landings,
+                      mechanism=MECHANISM, candidate=candidate,
+                      gauntlet=f"{candidate} passes the whole-file gauntlet",
+                      restore=_restore)
     if landed:
         _emit(orch, REOPENED, path=path, candidate=candidate, stage="gate",
               reason=None, units=[u.unit_id for _o, u, _c, _s in here][:8])
         return True
     _decline(candidate, "gate", "the gate still fails")
     return False
+
+
+def _land_on_take(orch, result, path, target: Path, buffer: str, here: list,
+                  new_texts: dict, candidate: str, val, _restore, *,
+                  takeover_ou) -> bool:
+    """Land a re-merged take: the file is the take's text with its regions
+    re-merged, which the marker units' composition cannot hold. It lands as
+    the takeover did, on the whole-file outcome: that outcome is re-pointed
+    to the buffer and stays the file's resolution, and the marker units stay
+    superseded, each with its region's text for the record. The step's
+    accepted map is told too, as the takeover told it.
+
+    The whole-file candidate keeps the takeover's provenance when no model
+    wrote it: the flip is side lines verbatim, a candidate of the take's
+    own kind. A raise inside the landing, or a failed gate, puts the
+    outcome, the records and the map back before the bytes are."""
+    validated = getattr(val, "resolved_text", None)
+    write_buf = validated if isinstance(validated, str) and validated else buffer
+    update = {
+        "candidate_id": f"{takeover_ou.unit.unit_id}:{MECHANISM}.{candidate}",
+        "resolved_text": write_buf,
+        "prompt_version": f"{MECHANISM}.{candidate}",
+        "explanation": (
+            f"the suite failed on the {here[0][3]} take; "
+            + ("the other side passes the gate at its region" if candidate
+               == "other_side" else
+               "the model's weave of both arms passes the gate")),
+    }
+    if candidate != "other_side":
+        update["provenance"] = WEAVE_PROVENANCE
+        update["model_name"] = MECHANISM
+    whole = takeover_ou.accepted.model_copy(update=update)
+    regions = [(ou, _region_record(cand, unit, side, new_texts[unit.unit_id],
+                                   candidate))
+               for ou, unit, cand, side in here]
+    saved = [(ou, ou.accepted) for ou, _c in regions]
+    accepted_map = getattr(orch, "_step_accepted_by_path", None)
+    had_pair = accepted_map is not None and path in accepted_map
+    saved_pair = list(accepted_map.get(path) or []) if had_pair else None
+
+    def _record():
+        for ou, cand in regions:
+            ou.accepted = cand          # superseded still: its region's text
+        if accepted_map is not None:
+            accepted_map[path] = [(takeover_ou.unit, whole)]
+
+    def _unrecord():
+        for ou, acc in saved:
+            ou.accepted = acc
+        if accepted_map is not None:
+            if had_pair:
+                accepted_map[path] = saved_pair
+            else:
+                accepted_map.pop(path, None)
+
+    return land(orch, result, target, path, buffer, val,
+                [(takeover_ou, whole)], mechanism=MECHANISM, candidate=candidate,
+                gauntlet=f"{candidate} passes the whole-file gauntlet",
+                restore=_restore, before=_record, undo=_unrecord)

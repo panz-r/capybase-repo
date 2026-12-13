@@ -1174,12 +1174,14 @@ def test_model_weave_verify_decline_journals_reply_head_and_evidence_flags(tmp_p
     assert "return bad2" in ev["reply_head"]
 
 
-def test_whole_file_side_takeover_reopens_superseded_marker_units_and_lands(tmp_path):
+def test_whole_file_side_takeover_reopens_the_region_and_lands(tmp_path):
     """php-history-0037 shape: f1_tier1_takeover replaced the marker unit
     with a marker_span=None whole_file outcome holding current's whole file
     verbatim and marked the marker outcome superseded. On suite failure,
-    side_take_reopen recovers the superseded marker unit, weaves it,
-    unsupersedes it, and supersedes the whole_file takeover."""
+    side_take_reopen recovers the superseded marker unit, weaves it into
+    the take, and the take lands re-merged on the whole-file outcome. The
+    take here equals the marker text's composition outside the region, so
+    the buffer is the composition with the weave."""
     u = _unit()
     wf_u = u.model_copy(update={
         "unit_id": "lib.py:f1_tier1:current", "unit_kind": "whole_file",
@@ -1206,10 +1208,13 @@ def test_whole_file_side_takeover_reopens_superseded_marker_units_and_lands(tmp_
                      engine=engine, on_disk=cur_whole)
     res = _result(sup_marker, wf_take)
     assert try_reopen_side_taken(orch, res) is True
-    assert sup_marker.superseded is False
+    assert wf_take.superseded is False
+    assert wf_take.accepted.resolved_text == _spliced(weave)
+    assert wf_take.accepted.candidate_id == (
+        "lib.py:f1_tier1:current:side_take_reopen.model_weave")
+    assert sup_marker.superseded is True
     assert sup_marker.accepted.resolved_text == weave
     assert sup_marker.accepted.provenance == "model_side_take_reopen"
-    assert wf_take.superseded is True
     assert (tmp_path / PATH).read_text() == _spliced(weave)
 
 
@@ -1259,6 +1264,210 @@ def test_whole_file_weave_is_not_treated_as_a_side_takeover(tmp_path):
     assert try_reopen_side_taken(orch, _result(sup_marker, wf_weave)) is False
     ev, = _events(orch, DECLINED)
     assert ev["reason"] == "no_side_taken_unit"
+
+
+# ---------------------------------------------------------------------------
+# behind a whole-file takeover: the candidates are composed on the take
+# (sqlite-history-0091: a compile-clean takeover wrote a side's whole file
+# over a composition that did not build; every reopen candidate was composed
+# on that composition and failed the build on its own old line)
+# ---------------------------------------------------------------------------
+
+#: the take: current's whole file, which also changed the lines the marker
+#: text holds outside the conflict
+TAKE = "x = 1\n" + CUR + "y = 1\n"
+WEAVE = "def a():\n    return 3\n"
+
+
+def _takeover(tmp_path, *, take=TAKE, engine=None, gate=(True,), judged=None,
+              broken=None):
+    """The step behind a whole-file takeover: the marker unit superseded
+    beside the active whole-file outcome, and the take on disk. The
+    gauntlet records each buffer it judges and fails any that holds the
+    marker text's ``x = 0`` — the line the composition has and the take
+    does not, as a line the tree no longer builds — and any that
+    ``broken`` names: a fault of the candidate's own."""
+    u = _unit()
+    wf_u = u.model_copy(update={
+        "unit_id": "lib.py:f1_tier1:current", "unit_kind": "whole_file",
+        "marker_span": None})
+    sup_marker = UnitOutcome(
+        unit=u,
+        accepted=CandidateResolution(
+            candidate_id="lib.py:1:0:llm", unit_id=u.unit_id,
+            model_name="m", prompt_version="p",
+            resolved_text="def a():\n    return 99\n", provenance="plain_llm"),
+        superseded=True)
+    wf_take = UnitOutcome(
+        unit=wf_u,
+        accepted=CandidateResolution(
+            candidate_id="lib.py:f1_tier1:current", unit_id=wf_u.unit_id,
+            model_name="deterministic", prompt_version="f1_tier1",
+            resolved_text=take, provenance="deterministic_structural"),
+        superseded=False)
+    orch = _FakeOrch(tmp_path, gate=list(gate), engine=engine or _Engine(),
+                     on_disk=take)
+    seen = judged if judged is not None else []
+
+    def verify_file(path, language, original, spans, **kw):
+        buffer = (Path(orch.git.repo) / PATH).read_text()
+        seen.append((buffer, tuple(span for span, _text in spans)))
+        passed = "x = 0" not in buffer and not (broken and broken(buffer))
+        return NS(passed=passed, hard_failures=[] if passed else ["build failed"])
+
+    orch.verification = NS(verify_file=verify_file)
+    # the stage sides: each side's whole file, which the take is verbatim
+    orch._stall_stage_sides = lambda _p: {
+        "current": take, "replayed": "x = 1\n" + REP + "y = 1\n"}
+    return orch, sup_marker, wf_take
+
+
+def test_a_taken_regions_span_is_its_own_lines_found_once():
+    from capybase.side_take_reopen import take_region
+    assert take_region("a\nb\nc\n", "b\n") == (1, 1)
+    assert take_region("a\nb\nb\nc\n", "b\n") == "ambiguous"
+    assert take_region("a\nc\n", "b\n") == "absent"
+    # the file's last line, with and without its terminator
+    assert take_region("a\nb", "b") == (1, 1)
+    assert take_region("a\nb\n", "b") == (1, 1)
+    # a cell keeps its own carriage return: the arm and the take are read
+    # on the one axis the splice works on
+    assert take_region("a\r\nb\r\n", "b\r\n") == (1, 1)
+
+
+def test_behind_a_whole_file_takeover_the_candidates_are_composed_on_the_take(
+        tmp_path):
+    """The course of the stop, in synthetic code. A whole-file takeover
+    wrote current's file over a composition that did not build, and the
+    suite failed on the take. The flip and the weave replace the taken
+    region in the TAKE, the text the suite judged. Composed on the marker
+    text, each carried the composition's line back and failed the build
+    on it, outside the region the model was asked to rewrite."""
+    judged = []
+    orch, sup_marker, wf_take = _takeover(
+        tmp_path, engine=_Engine(reply=f"```python\n{WEAVE}```"),
+        gate=[False, True], judged=judged)
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is True
+    assert [buffer for buffer, _spans in judged] == [
+        "x = 1\n" + REP + "y = 1\n", "x = 1\n" + WEAVE + "y = 1\n"]
+    # the region's span is the arm's own lines in the take
+    assert [spans for _buffer, spans in judged] == [((1, 2),), ((1, 2),)]
+    assert (tmp_path / PATH).read_text() == "x = 1\n" + WEAVE + "y = 1\n"
+
+
+def test_a_remerged_take_lands_on_the_whole_file_outcome(tmp_path):
+    """The buffer is the take's text with its region re-merged, not the
+    marker text's composition, so it lands as the takeover did: the
+    whole-file outcome is re-pointed to it and stays the file's
+    resolution, the marker unit stays superseded with its region's text
+    for the record, and the step's accepted map says the same."""
+    orch, sup_marker, wf_take = _takeover(
+        tmp_path, engine=_Engine(reply=f"```python\n{WEAVE}```"),
+        gate=[False, True])
+    orch._step_accepted_by_path = {
+        "lib.py": [(sup_marker.unit, sup_marker.accepted)]}
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is True
+    assert wf_take.superseded is False
+    assert wf_take.accepted.resolved_text == "x = 1\n" + WEAVE + "y = 1\n"
+    assert wf_take.accepted.candidate_id == (
+        "lib.py:f1_tier1:current:side_take_reopen.model_weave")
+    assert wf_take.accepted.provenance == "model_side_take_reopen"
+    assert wf_take.accepted.model_name == "side_take_reopen"
+    assert sup_marker.superseded is True
+    assert sup_marker.accepted.resolved_text == WEAVE
+    assert sup_marker.accepted.provenance == "model_side_take_reopen"
+    assert orch._step_accepted_by_path["lib.py"] == [
+        (wf_take.unit, wf_take.accepted)]
+
+
+def test_the_flip_behind_a_takeover_lands_on_the_take(tmp_path):
+    orch, sup_marker, wf_take = _takeover(tmp_path, gate=[True])
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is True
+    assert (tmp_path / PATH).read_text() == "x = 1\n" + REP + "y = 1\n"
+    assert wf_take.accepted.resolved_text == "x = 1\n" + REP + "y = 1\n"
+    # no model, side lines verbatim: the takeover's own kind of candidate
+    assert (wf_take.accepted.provenance, wf_take.accepted.model_name) == (
+        "deterministic_structural", "deterministic")
+    assert sup_marker.accepted.resolved_text == REP
+    assert sup_marker.accepted.provenance == "deterministic_source_replayed_only"
+
+
+def test_a_remerged_take_that_fails_the_gate_leaves_the_take_standing(tmp_path):
+    orch, sup_marker, wf_take = _takeover(
+        tmp_path, engine=_Engine(reply=f"```python\n{WEAVE}```"),
+        gate=[False, False])
+    orig_cand, take_cand = sup_marker.accepted, wf_take.accepted
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is False
+    assert wf_take.accepted is take_cand and wf_take.superseded is False
+    assert sup_marker.accepted is orig_cand and sup_marker.superseded is True
+    assert (tmp_path / PATH).read_text() == TAKE
+    assert [(p["candidate"], p["stage"], p["reason"]) for p in
+            _events(orch, DECLINED)] == [
+        ("other_side", "gate", "the gate still fails"),
+        ("model_weave", "gate", "the gate still fails")]
+
+
+def test_the_weaves_retry_is_composed_on_the_take_too(tmp_path):
+    """The first weave fails the build on a fault of its own; the retry,
+    asked again with the compiler's words, is composed on the take like
+    the first."""
+    class _Two(_Engine):
+        def raw_complete(self, prompt, *, json_mode=False, max_tokens=None):
+            self.asks.append((prompt, max_tokens))
+            if len(self.asks) == 1:
+                return LLMResponse(text="```python\ndef a():\n    return 4\n```")
+            return LLMResponse(text=f"```python\n{WEAVE}```")
+
+    judged = []
+    orch, sup_marker, wf_take = _takeover(
+        tmp_path, engine=_Two(), gate=[False, True], judged=judged,
+        broken=lambda buffer: "return 4" in buffer)
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is True
+    assert [buffer for buffer, _spans in judged] == [
+        "x = 1\n" + REP + "y = 1\n",
+        "x = 1\ndef a():\n    return 4\ny = 1\n",
+        "x = 1\n" + WEAVE + "y = 1\n"]
+    assert len(orch.resolution_engine.asks) == 2
+    assert (tmp_path / PATH).read_text() == "x = 1\n" + WEAVE + "y = 1\n"
+
+
+def test_a_take_whose_file_is_absent_declines_by_name(tmp_path):
+    engine = _Engine(reply=f"```python\n{WEAVE}```")
+    orch, sup_marker, wf_take = _takeover(tmp_path, engine=engine)
+    (tmp_path / PATH).unlink()
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is False
+    assert engine.asks == []
+    ev, = _events(orch, DECLINED)
+    assert (ev["candidate"], ev["stage"], ev["reason"]) == (
+        None, "entry", "take_absent")
+    assert not (tmp_path / PATH).exists()
+
+
+def test_a_taken_region_standing_twice_in_the_take_declines_by_name(tmp_path):
+    """No line of the take says which of two is the region: the rung
+    derives nothing and asks nothing."""
+    twice = "x = 1\n" + CUR + "mid = 0\n" + CUR + "y = 1\n"
+    engine = _Engine(reply=f"```python\n{WEAVE}```")
+    orch, sup_marker, wf_take = _takeover(tmp_path, take=twice, engine=engine)
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is False
+    assert engine.asks == []
+    ev, = _events(orch, DECLINED)
+    assert (ev["candidate"], ev["stage"], ev["reason"]) == (
+        None, "entry", "take_region_ambiguous")
+    assert (tmp_path / PATH).read_text() == twice
+    assert wf_take.accepted.resolved_text == twice
+
+
+def test_a_taken_region_absent_from_the_take_declines_by_name(tmp_path):
+    engine = _Engine(reply=f"```python\n{WEAVE}```")
+    orch, sup_marker, wf_take = _takeover(
+        tmp_path, take="x = 1\ny = 1\n", engine=engine)
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is False
+    assert engine.asks == []
+    ev, = _events(orch, DECLINED)
+    assert (ev["candidate"], ev["stage"], ev["reason"]) == (
+        None, "entry", "take_region_absent")
+    assert (tmp_path / PATH).read_text() == "x = 1\ny = 1\n"
 
 
 def test_weave_prompt_states_nonzero_agreed_arm_brace_depth():
@@ -1361,10 +1570,12 @@ def test_land_preserves_preexisting_micro_patched_paths_on_accept_and_decline(tm
     assert orch2._micro_patched_paths == ["earlier.py"]
 
 
-def test_takeover_reopen_unsupersedes_equal_armed_sibling_marker_unit(tmp_path):
-    """When reopening a whole-file takeover on a two-unit file where unit B
-    has equal arms, superseding the whole-file outcome must also unsupersede
-    unit B so its span keeps an active outcome."""
+def test_takeover_reopen_keeps_the_whole_file_outcome_for_every_span(tmp_path):
+    """A two-unit file behind a whole-file takeover, unit B with equal
+    arms. The flip lands on the whole-file outcome and that outcome stays
+    active: every span of the file, B's included, has the outcome that owns
+    it. The marker units stay superseded; A's record carries its region's
+    text, and B, which changed, keeps none."""
     orig2 = (
         "x = 0\n"
         "<<<<<<< A\n" + CUR + "=======\n" + REP + ">>>>>>> B\n"
@@ -1393,10 +1604,12 @@ def test_takeover_reopen_unsupersedes_equal_armed_sibling_marker_unit(tmp_path):
     orch = _FakeOrch(tmp_path, verify=[True], gate=[True], on_disk=cur_whole)
     orch._stall_stage_sides = lambda _p: {"current": cur_whole, "replayed": rep_whole}
     assert try_reopen_side_taken(orch, _result(sup_a, sup_b, wf_take)) is True
-    assert wf_take.superseded is True
-    assert sup_a.superseded is False
-    assert sup_b.superseded is False
-    assert sup_b.accepted is not None and sup_b.accepted.resolved_text == "SAME = 1\n"
+    assert wf_take.superseded is False
+    assert wf_take.accepted.resolved_text == (
+        "x = 0\n" + REP + "mid = 0\nSAME = 1\ny = 0\n")
+    assert sup_a.superseded is True
+    assert sup_a.accepted.resolved_text == REP
+    assert sup_b.superseded is True and sup_b.accepted is None
 
 
 # ---------------------------------------------------------------------------
