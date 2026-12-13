@@ -423,7 +423,11 @@ class TestExecutionMixin:
             tail=_suite_record_tail(out_text, err_text), delta=delta,
             errors=errors, reason=reason,
             verdict_text=verdict_text)
-        if sha:
+        # Only memoize runs that actually executed (including timeouts and
+        # exit-0 runs missing suite_ok). When the command could not launch
+        # (returncode is None and not a timeout), nothing ran; freezing that
+        # undecided record would block every later gate on identical bytes.
+        if sha and not (outcome == "undecided" and returncode is None):
             memo[sha] = record
         self._suite_stage_apply(result, cmd, record)
         self.journal.emit(

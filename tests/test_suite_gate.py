@@ -311,6 +311,40 @@ def test_a_suite_that_could_not_launch_is_undecided_not_a_fail(
     assert orch._last_gate_reason.startswith("suite gate could not run")
 
 
+def test_a_suite_launch_failure_is_not_memoized_for_the_session(
+        tmp_path, monkeypatch):
+    # The suite memo records completed runs so a flaky suite cannot pass
+    # on a retry. When the command never launched (OSError out of the
+    # runner), nothing ran; memoizing that undecided record froze an
+    # infrastructure glitch for every later gate on the same bytes.
+    import capybase.verification as verification
+
+    calls = [0]
+    real_run = verification._run_shell_tree
+
+    def _fail_once(cmd, cwd, timeout, env=None, lift_as_limit=False):
+        calls[0] += 1
+        if calls[0] == 1:
+            raise OSError("fork: Resource temporarily unavailable")
+        return real_run(
+            cmd, cwd=cwd, timeout=timeout, env=env,
+            lift_as_limit=lift_as_limit)
+
+    monkeypatch.setattr(verification, "_run_shell_tree", _fail_once)
+    repo = _counting_repo(tmp_path)
+    orch, result, ok1, events1 = _gate(
+        repo, suite=f"echo {OK_LINE}", suite_ok=OK_LINE)
+    assert ok1 is False and events1[0]["outcome"] == "undecided"
+    assert calls[0] == 1
+
+    # Second gate on the exact same content must launch the suite rather
+    # than replaying the undecided launch failure.
+    ok2 = orch._run_suite_stage(
+        result, cmd=f"echo {OK_LINE}", merged_paths=["a.py"])
+    assert calls[0] == 2
+    assert ok2 is True and result.tests_passed is True
+
+
 def test_a_timed_out_suite_keeps_the_tests_own_last_words(tmp_path):
     # The record says where the suite stood when its budget ran out. The
     # two streams were concatenated and the end kept: compiler notes on
