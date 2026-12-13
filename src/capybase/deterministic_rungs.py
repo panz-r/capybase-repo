@@ -1537,7 +1537,11 @@ def _try_duplicate_eradication_repair(
         if m:
             quoted = m.group(1).split("(")[0].strip()
             toks = [t for t in quoted.split() if t] or [quoted]
-            cand_name = toks[-1].strip("~&*<>")
+            cand_name = toks[-1]
+            # Preserve C++ operator names like operator<<, operator>>, operator*,
+            # operator&, operator~ instead of stripping them down to "operator".
+            if not cand_name.rsplit("::", 1)[-1].startswith("operator"):
+                cand_name = cand_name.strip("~&*<>")
             if cand_name and not cand_name[0].isdigit():
                 name = cand_name
                 break

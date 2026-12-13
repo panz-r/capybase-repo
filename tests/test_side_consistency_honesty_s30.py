@@ -449,3 +449,39 @@ def test_a_redefinition_of_an_operator_engages_dup_eradication():
     repaired = out[0][1].resolved_text
     assert repaired.count("Vec operator+(const Vec& a, const Vec& b)") == 1
     assert "struct Vec {" in repaired and "int pad() { return 1; }" in repaired
+
+
+def test_a_redefinition_of_operator_shift_does_not_strip_to_bare_operator():
+    """The diagnostic names operator<< (redefinition of 'Stream&
+    operator<<(...)') beside another operator overload (operator==).
+    Stripping '<>' turned operator<< into the bare keyword 'operator',
+    which matched operator== as well and left three regions so the rung
+    declined."""
+    buf = (
+        "struct Vec {\n"
+        "    int x;\n"
+        "};\n"
+        "bool operator==(const Vec& a, const Vec& b) { return a.x == b.x; }\n"
+        "int operator<<(int s, const Vec& v) { return s + v.x; }\n"
+        "int pad() { return 1; }\n"
+        "int operator<<(int s, const Vec& v) { return s + v.x; }\n")
+    declines: list[dict] = []
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="src/vec.cpp",
+        language="cpp", conflict_type="UU", unit_id="d5",
+        unit_kind="whole_file",
+        base=ConflictSide(label="BASE", text=buf),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=buf),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=buf),
+        original_worktree_text=buf, marker_span=None)
+    accepted = [(unit, _cand(buf, cid="d5:llm"))]
+    out = _try_duplicate_eradication_repair(
+        [SimpleNamespace(message=(
+            "src/vec.cpp:7:5: error: redefinition of "
+            "'int operator<<(int, const Vec&)'"))],
+        buf, accepted, 0,
+        journal=lambda name, payload: declines.append(payload))
+    assert out is not None, f"rung declined: {declines}"
+    repaired = out[0][1].resolved_text
+    assert repaired.count("int operator<<(int s, const Vec& v)") == 1
+    assert "bool operator==(const Vec& a, const Vec& b)" in repaired
