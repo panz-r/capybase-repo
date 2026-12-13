@@ -348,15 +348,18 @@ def test_rr_f11_windowing_parses_non_cc_diagnostics():
     and the ±15-line window fell to the MIDDLE of the file. The shared
     parse_failure_line now covers all three shapes; the window lands on
     the named error line."""
-    for diag in (
-            "splice coherence: unbalanced braces at line 60",
-            "src/lib.rs:60:5: error[E0308]: mismatched types",
-            "ValueError: boom (File x.py, line 60, in f)"):
+    for fpath, diag in (
+            ("src/f.c", "splice coherence: unbalanced braces at line 60"),
+            ("src/lib.rs", "src/lib.rs:60:5: error[E0308]: mismatched types"),
+            ("x.py", "ValueError: boom (File x.py, line 60, in f)")):
         fake = _FakeOrch()
+        fake.path = fpath
+        fake._last_context_owned_skip = (1, fpath)
         lines = [f"filler_{i}" for i in range(1, 71)]
         lines[59] = "TARGET_LINE_SIXTY(x)"
         lines[34] = "MIDDLE_MARKER(y)"
         fake.buffer = "\n".join(lines) + "\n"
+        (fake.repo / fake.path).parent.mkdir(parents=True, exist_ok=True)
         (fake.repo / fake.path).write_text(fake.buffer,
                                            encoding="utf-8")
         fake._seam_entry_diagnostics = [diag]
@@ -473,3 +476,47 @@ def test_rr21_41_rustc_arrow_coordinates_parse():
     assert ok is False
     assert "--> src/main.rs:42:15" in msg2
     assert SharedBuilderCore.parse_failure_line(msg2) == 42
+
+
+def test_parse_failure_line_ignores_foreign_file_coordinates():
+    """redis-history-0049 / libuv-history-0082: compiler diagnostics often
+    report a macro expansion in an included header (adlist.h:57) or an error
+    in another translation unit (uv-common.c:97). When the target file path
+    is given, parse_failure_line must ignore coordinates belonging to other
+    files and pick the target file's own line (or None if none matches)."""
+    from capybase.context_builder import MergeContextBuilder, SharedBuilderCore
+
+    # Header-only diagnostic does not name redis.c -> None (never line 57).
+    hdr_only = "adlist.h:57:20: error: 'listNode' has no member named 'val'"
+    assert SharedBuilderCore.parse_failure_line(hdr_only, path="redis.c") is None
+
+    # Mixed diagnostic: skip adlist.h:57 and return redis.c's line 8964.
+    mixed = (
+        "adlist.h:57:20: error: 'listNode' has no member named 'val'; "
+        "redis.c:8964:12: error: too few arguments to function 'foo'"
+    )
+    assert SharedBuilderCore.parse_failure_line(mixed, path="redis.c") == 8964
+
+    # Another translation unit does not name include/uv.h -> None.
+    other_tu = "src/uv-common.c:97:5: error: stray '\\' in program"
+    assert SharedBuilderCore.parse_failure_line(
+        other_tu, path="include/uv.h") is None
+
+    # Worktree-prefixed path matches include/uv.h; different directory does not.
+    assert SharedBuilderCore.parse_failure_line(
+        "/var/tmp/wt/r/include/uv.h:125:35: error: stray '\\'",
+        path="include/uv.h") == 125
+    assert SharedBuilderCore.parse_failure_line(
+        "/other/src/uv.h:125:35: error: stray '\\'",
+        path="include/uv.h") is None
+
+    # Bare basename from subdir make still matches src/redis.c.
+    assert SharedBuilderCore.parse_failure_line(
+        "redis.c:8964:12: error: undeclared", path="src/redis.c") == 8964
+
+    # MergeContextBuilder.window_lines passes path so adlist.h:57 never opens
+    # a spurious region around line 57 of redis.c.
+    buf = "\n".join(f"line_{i}();" for i in range(1, 201)) + "\n"
+    regions, _ = MergeContextBuilder().window_lines(
+        buf, [(150, 155)], [hdr_only], k=3, path="redis.c")
+    assert all(s > 100 for s, _e in regions), f"foreign line windowed: {regions}"

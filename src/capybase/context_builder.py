@@ -94,12 +94,75 @@ class SharedBuilderCore:
         return prompt + block
 
     @staticmethod
-    def parse_failure_line(f) -> int | None:
+    def _coord_matches_path(coord_file: str, target_path: str) -> bool:
+        """Whether a compiler diagnostic's file coordinate names ``target_path``.
+
+        Accepts ``<file>`` (temp-copy placeholder), exact match, path-suffix
+        match (``/wt/r/include/uv.h`` for ``include/uv.h``), or a bare basename
+        match (``redis.c`` from a subdir build for ``src/redis.c``). Rejects
+        foreign headers/TUs (``adlist.h`` for ``redis.c``, ``uv-common.c`` for
+        ``include/uv.h``, ``other/uv.h`` for ``include/uv.h``).
+        """
+        raw = coord_file.strip()
+        if raw == "<file>":
+            return True
+        cf = raw.strip("'\"`()[]<>")
+        if not cf:
+            return True
+        cf_norm = cf.replace("\\", "/")
+        if len(cf_norm) >= 2 and cf_norm[1] == ":" and cf_norm[0].isalpha():
+            cf_norm = cf_norm[2:]
+        cf_norm = cf_norm.lstrip("./").lower()
+        tp_norm = target_path.replace("\\", "/").lstrip("./").lower()
+        if not tp_norm:
+            return True
+        if cf_norm == tp_norm or cf_norm.endswith("/" + tp_norm):
+            return True
+        if "/" not in cf_norm and cf_norm == tp_norm.rsplit("/", 1)[-1]:
+            return True
+        return False
+
+    @staticmethod
+    def _match_coord_line(text: str, path: str | None) -> tuple[int | None, bool]:
+        """Extract the first compiler coordinate line matching ``path`` (or any
+        file when ``path`` is None). Returns ``(line, saw_any_file_coord)`` so
+        a caller knows not to fall back to prose ``line N`` when the message
+        only named foreign files."""
+        saw_coord = False
+        for m in re.finditer(
+                r"(?:(?P<drive>[A-Za-z]:)?(?P<file>[^\s:();'\"`]+))?:(\d+):\d+:\s*(?:fatal\s+)?error",
+                text):
+            f_tok = ((m.group("drive") or "") + (m.group("file") or "")).strip()
+            if f_tok:
+                saw_coord = True
+                if path and not SharedBuilderCore._coord_matches_path(f_tok, path):
+                    continue
+            try:
+                return int(m.group(3)), saw_coord
+            except ValueError:
+                pass
+        for m in re.finditer(r"-->\s*([^:\s]+):(\d+):\d+", text):
+            f_tok = m.group(1).strip()
+            if f_tok:
+                saw_coord = True
+                if path and not SharedBuilderCore._coord_matches_path(f_tok, path):
+                    continue
+            try:
+                return int(m.group(2)), saw_coord
+            except ValueError:
+                pass
+        return None, saw_coord
+
+    @staticmethod
+    def parse_failure_line(f, path: str | None = None) -> int | None:
         """The 1-based line a failure points at, or None when unparseable.
 
         Structured detail first (the splice-coherence gate's brace/pp line,
         the duplicate-definition rows), then the two message regexes
         (Python ``line N``; gcc/clang/rust ``file:line:col: error:``).
+        When ``path`` is given, compiler coordinates naming other files
+        (included headers or sibling translation units) are skipped so
+        macro-expansion or cross-TU errors never mis-anchor the merged file.
         Shared by whole-file fault attribution, the merge windowing, and
         the context snippet so the three can never disagree about what a
         failure points at. RR-F-11: accepts a raw diagnostic STRING too
@@ -146,12 +209,11 @@ class SharedBuilderCore:
                 # "line N" mention (a note, a quote, a hint) used to
                 # beat the compiler's own :N:M: coordinate in the
                 # same diagnostic.
-                m = re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne)
-                if m:
-                    try:
-                        return int(m.group(1))
-                    except ValueError:
-                        pass
+                ln, saw = SharedBuilderCore._match_coord_line(ne, path)
+                if ln is not None:
+                    return ln
+                if saw and path:
+                    continue
                 m = re.search(r"line\s+(\d+)", ne)
                 if m:
                     try:
@@ -163,21 +225,11 @@ class SharedBuilderCore:
         # `:42:10:` coordinate) fed every consumer the WRONG line;
         # one value feeds attribution, windowing, and the snippet
         # (the shared-parse law makes them agree on the wrong line).
-        m = re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", msg)
-        if m:
-            try:
-                return int(m.group(1))
-            except ValueError:
-                pass
-        # RR21-41: rustc's arrow coordinate line ('--> file:line:col')
-        # — the compiler's own location format, carried beside the
-        # error text (a bare rustc error line names no line at all).
-        m = re.search(r"-->\s*[^:\s]+:(\d+):\d+", msg)
-        if m:
-            try:
-                return int(m.group(1))
-            except ValueError:
-                pass
+        ln, saw = SharedBuilderCore._match_coord_line(msg, path)
+        if ln is not None:
+            return ln
+        if saw and path:
+            return None
         m = re.search(r"line\s+(\d+)", msg)
         if m:
             try:
@@ -262,6 +314,7 @@ class MergeContextBuilder:
         composed_ranges: list[tuple[int, int]] | None,
         failures: list,
         k: int,
+        path: str | None = None,
     ) -> "tuple[list[tuple[int, int]], list[str]]":
         """The regions at k and the buffer's lines, in the ONE coordinate
         space every seat of this contract shares.
@@ -277,7 +330,7 @@ class MergeContextBuilder:
         coordinates (1-based from the diagnostics)."""
         fl = []
         for f in (failures or [])[:10]:
-            m = self.core.parse_failure_line(f)
+            m = self.core.parse_failure_line(f, path=path)
             if m:
                 fl.append(m)
         regions = self.regions_for(
@@ -293,11 +346,12 @@ class MergeContextBuilder:
         composed_ranges: list[tuple[int, int]] | None,
         failures: list,
         k: int,
+        path: str | None = None,
     ) -> str:
         """The smallest reply the contract admits at this k: every shown
         region echoed back verbatim in the region-replacement JSON."""
         regions, lines = self.window_lines(
-            composed_buffer, composed_ranges, failures, k)
+            composed_buffer, composed_ranges, failures, k, path=path)
         return json.dumps({"regions": [
             {"id": i, "replacement": "\n".join(lines[s:e + 1])}
             for i, (s, e) in enumerate(regions, start=1)]})
@@ -453,7 +507,7 @@ class MergeContextBuilder:
             for f in (failures or [])[:5]) or "  - (none recorded)"
 
         regions, lines = self.window_lines(
-            composed_buffer, composed_ranges, failures, context_k)
+            composed_buffer, composed_ranges, failures, context_k, path=path)
 
         blocks: list[str] = []
         pos = 0
@@ -601,7 +655,7 @@ Respond with ONLY a JSON object:
                 continue
             if budget:
                 reply = self.reply_floor(
-                    composed_buffer, composed_ranges, failures, k)
+                    composed_buffer, composed_ranges, failures, k, path=path)
                 if (estimate_tokens(prompt) + estimate_tokens(reply)
                         > budget):
                     continue

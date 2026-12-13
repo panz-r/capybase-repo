@@ -655,8 +655,9 @@ def _attribute_whole_file_failure(
     if not units:
         return 0
 
+    _unit_path = getattr(units[0], "path", None)
     for f in failures:
-        line = _parse_failure_line(f)
+        line = _parse_failure_line(f, path=_unit_path)
         if line is None:
             continue
         # Containment: composed ranges when the caller provided them (the

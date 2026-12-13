@@ -11238,7 +11238,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # S30-195: the failure OBJECT (stringifying first made
                 # _parse_failure_line read .message off a str -> None —
                 # the failure windows never contributed regions)
-                m = self.merge_context_builder.core.parse_failure_line(f)
+                m = self.merge_context_builder.core.parse_failure_line(
+                    f, path=path)
                 if m:
                     fl.append(m)
             _regions_idx = self.merge_context_builder.regions_for(
@@ -15787,21 +15788,19 @@ attach_brief_advisory(prompt, _brief, _budget)
         from capybase.verification import _parse_cc_error_location
         lines = buffer.split("\n")
         centers = []
+        from capybase.context_builder import SharedBuilderCore
         for ln in errors:
-            _, lineno = _parse_cc_error_location(ln)
+            lineno = SharedBuilderCore.parse_failure_line(ln, path=path)
             if not lineno:
-                # RR-F-11 (the CC regex was C/C++-only — splice-coherence
-                # ("unbalanced braces at line N"), Rust, and Python
-                # diagnostics all returned None and the window fell to
-                # the MIDDLE of the file). RR-N-72 generalized the
-                # location parser (any extension, the three coordinate
-                # dialects), so it now answers directly for every
-                # file-anchored shape; the shared parse_failure_line
-                # stays as the fallback for the shapes with a line
-                # number but NO location grammar — bare "line N" forms
-                # and the structured detail forms.
-                from capybase.context_builder import SharedBuilderCore
-                lineno = SharedBuilderCore.parse_failure_line(ln)
+                # Fallback for file:line:col messages without the word "error"
+                # (skipping any coordinate belonging to another file).
+                for _m in re.finditer(
+                        r"(?:(?P<drive>[A-Za-z]:)?(?P<file>[^\s:();'\"`]+)):(\d+):\d+",
+                        ln):
+                    _ftok = ((_m.group("drive") or "") + (_m.group("file") or "")).strip()
+                    if _ftok and SharedBuilderCore._coord_matches_path(_ftok, path):
+                        lineno = int(_m.group(3))
+                        break
             if lineno:
                 centers.append(lineno)
         if not centers:
@@ -16925,7 +16924,7 @@ attach_brief_advisory(
         _unowned = [f for f in failures if id(f) not in _carried]
         if _composed_ranges and not _depth_owned:
             _context_owned, _oos_lines = _failure_lines_out_of_span(
-                _unowned, _composed_ranges)
+                _unowned, _composed_ranges, path=path)
             if _context_owned:
                 if not hasattr(self, "_context_owned_failure"):
                     self._context_owned_failure: set[str] = set()

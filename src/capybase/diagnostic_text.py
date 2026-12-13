@@ -741,6 +741,7 @@ def _fixit_slice_bounds(sc: int, ec: int) -> tuple[int, int]:
 def _failure_lines_out_of_span(
     failures: list,
     composed_ranges: list[tuple[int, int]],
+    path: str | None = None,
 ) -> tuple[bool, list[int]]:
     """Whether every PARSEABLE failure line falls outside every unit's
     composed range (S30-173's context-owned-failure detector).
@@ -751,7 +752,7 @@ def _failure_lines_out_of_span(
     """
     lines: list[int] = []
     for f in failures:
-        ln = _parse_failure_line(f)
+        ln = _parse_failure_line(f, path=path)
         if ln is not None:
             lines.append(ln)
     if not lines:
