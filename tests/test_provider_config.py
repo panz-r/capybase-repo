@@ -651,3 +651,37 @@ def test_the_audit_report_names_what_applied() -> None:
                 "safety.critic_confidence_escalate_threshold"):
         assert key in report["overridden_knobs"], key
     assert report["overridden_knobs"] == list(knobs)
+
+
+def test_half_configured_embeddings_endpoint_is_refused(
+        tmp_path, real_profile_loader) -> None:
+    """A provider file that sets only one half of the embeddings endpoint
+    (base_url without model, or model without base_url) must be refused
+    with ProviderError naming both fields, matching the systemone rule."""
+    _write_profile(tmp_path, "e2b")
+    _write_provider(
+        tmp_path, "url-only",
+        embeddings={"base_url": "http://embed.example:8085/v1"})
+    with pytest.raises(ProviderError) as exc1:
+        resolve_provider(
+            provider="url-only", environ=_no_env(), config_dir=tmp_path)
+    assert "base_url" in str(exc1.value) and "model" in str(exc1.value)
+
+    _write_provider(
+        tmp_path, "model-only",
+        embeddings={"model": "embed-v1"})
+    with pytest.raises(ProviderError) as exc2:
+        resolve_provider(
+            provider="model-only", environ=_no_env(), config_dir=tmp_path)
+    assert "base_url" in str(exc2.value) and "model" in str(exc2.value)
+
+    # Control: both set or neither set resolves cleanly.
+    _write_provider(
+        tmp_path, "both-set",
+        embeddings={"base_url": "http://embed.example:8085/v1",
+                    "model": "embed-v1"})
+    r = resolve_provider(
+        provider="both-set", environ=_no_env(), config_dir=tmp_path)
+    assert r.provider.embeddings_base_url == "http://embed.example:8085/v1"
+    assert r.provider.embeddings_model == "embed-v1"
+

@@ -315,6 +315,12 @@ def resolve_provider(
         "embeddings_model", embeddings_model, "CAPYBASE_EMBEDDINGS_MODEL",
         cfg.embeddings_model,
     )
+    if bool(cfg.embeddings_base_url) != bool(cfg.embeddings_model):
+        raise ProviderError(
+            f"incomplete embeddings config{' ' + cfg.name if cfg.name else ''}: "
+            "the embeddings section needs BOTH base_url and model (or neither "
+            "— absent means embeddings follow the main endpoint, which is fine)."
+        )
     # Decisions endpoint: same per-field precedence; OPTIONAL — an absent
     # section leaves all fields empty and that is a VALID configuration
     # (capability off). A half-configured section (base_url without model
