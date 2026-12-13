@@ -11140,538 +11140,537 @@ class VerificationEngine:
                                 f"excused ({_fl[:50]})")
                     return ok_fb, msg_fb
 
-                if True:
-                    # S30-240: the build-timeout system is REMOVED — no
-                    # project-independent cap can know whether a tree
-                    # needs 3s or 3000s, and a timed-out near-oracle
-                    # resolution reads as GATE_UNAVAILABLE (trial-3:
-                    # 0039 at sim 0.99, redis at sim 1.00). Builds run
-                    # UNBOUNDED; the first build warms the shared
-                    # ccache and every later build is incremental.
-                    _bs_t0 = _bs_time.monotonic()
-                    try:
-                        target_path.parent.mkdir(parents=True, exist_ok=True)
-                        if _target_is_symlink:
-                            target_path.unlink()
-                        target_path.write_bytes(
-                            whole.encode("utf-8", "surrogateescape"))
-                        syntax_checked = True
-                        # RR-F-02: stamp the strong oracle. Without this,
-                        # syntax_tool stays unset after a project-build
-                        # failure, and the S30-151a Repair-Damage Revert
-                        # (gated only on != "cargo") would re-judge the
-                        # pre-repair text with STANDALONE gcc + its
-                        # out-of-context tolerances (missing-include fatals
-                        # included) — a weak-oracle pass reversing a
-                        # strong-oracle failure into passed=True.
-                        features["syntax_tool"] = "cc_build_command"
-                        proc = None
-                        # S28-345: sequenced syntax-first arbitration — a
-                        # buffer that does not PARSE will not compile; the
-                        # seconds-cheap standalone check runs BEFORE the
-                        # first full build of this content (the ordering
-                        # optimization survives the timeout removal — it
-                        # saves a build, not a cap).
-                        if (self.config.enable_syntax_preflight
-                                and not target_tmpl):
-                            _pf_ok, _pf_msg = _syntax_only_fallback(
-                                "preflight")
-                            if not _pf_ok:
-                                # The fallback compiled the buffer from a
-                                # /tmp copy, so gcc names the tmp path. The
-                                # failed-proc tail localizes errors by file
-                                # stem — a tmp stem classifies as a SIBLING
-                                # error and the verdict fails OPEN (passing a
-                                # buffer that does not parse). Rewrite the
-                                # location to the conflict file: the error IS
-                                # in its content (S28-349, probe-proven).
-                                _pf_tmp = re.search(
-                                    r"(?:/[^\s:]+/)?tmp[A-Za-z0-9_]+\.(?:c|cpp|cc|cxx)",
-                                    _pf_msg or "")
-                                _pf_view = (
-                                    _pf_msg.replace(_pf_tmp.group(0), path)
-                                    if _pf_tmp else (_pf_msg or ""))
-                            # RR54-02: the guard — every sibling _bs
-                            # site in verify_file checks None (a
-                            # subclass/harness may run without build
-                            # state); this one raised AttributeError
-                            # inside the try (only FileNotFoundError is
-                            # caught downstream), crashing validation.
-                            if _bs is not None:
-                                _bs.record_probe(
-                                    # RR29-55: the short-circuit leg never
-                                    # ran the build — the probe records the
-                                    # oracle that ACTUALLY decided, not
-                                    # build_cmd (a build verdict the census
-                                    # would misattribute).
-                                    ("preflight_standalone_gcc" if not _pf_ok
-                                     else build_cmd), 0.0,
-                                    "pass" if _pf_ok else "skip_syntax_failed",
-                                    path=path, note="S28-345 preflight",
-                                    errors=None if _pf_ok else _pf_view[:300])
-                            if not _pf_ok:
-                                syntax_ok = False
-                                # RR29-55: stamp the deciding oracle
-                                features["syntax_tool"] = \
-                                    "preflight_standalone_gcc"
-                                err_lines = (_pf_view or "").splitlines()
-                                msg = (f"build: preflight syntax failure "
-                                       f"({_pf_view[:160]})")
-                                # jump to the failure handling: emulate the
-                                # failed-proc path (stderr carries the
-                                # conflict-file location so the stem
-                                # classifier lands it as a real error)
-                                proc = subprocess.CompletedProcess(
-                                    build_cmd, 1, stdout="", stderr=_pf_view)
-                        # S28-168 single-flight: an identical concurrent
-                        # build (same cmd, same target content) adopts
-                        # one execution instead of racing (the census's
-                        # duckdb-0080 double 300s burn). Fail-open — any
-                        # anomaly runs the build like today.
-                        _share_key = (
-                            _bs.build_key(build_cmd, whole)
-                            if _bs is not None else None)
-                        _shared_adopt = False
-                        while proc is None:
-                            _own, _shared = (
-                                _bs.build_acquire(_share_key, None)
-                                if _share_key is not None else (True, None))
-                            _shared_adopt = not _own
-                            if _shared_adopt:
-                                _ok, _out, _timed_out = _shared
-                                proc = subprocess.CompletedProcess(
-                                    build_cmd, 0 if _ok else 1,
-                                    stdout="", stderr=_out)
-                            else:
-                                # RR39-05: publish on EVERY owner exit
-                                # path. The bare-after-run publish left
-                                # the entry unpublished when the owner
-                                # DIED between acquire and publish
-                                # (fd-pressure OSError from
-                                # _run_shell_tree, or the handled
-                                # vanish below) — and with wait_s=None
-                                # every waiter hung FOREVER on
-                                # Event.wait(None): the anomaly path is
-                                # a hang, not the docstring's "fails
-                                # open to ownership". A failed publish
-                                # wakes the waiters into adopting the
-                                # failure (fail-open ownership returns
-                                # (True, None) only when the entry is
-                                # GONE — the pop inside build_publish).
-                                _pub_ok, _pub_out = False, ""
-                                try:
-                                    proc = _run_shell_tree(
-                                        build_cmd, cwd=str(repo_root),
-                                        timeout=None, env=_build_env,
-                                    )
-                                    _pub_ok = proc.returncode == 0
-                                    _pub_out = ((proc.stderr or "")
-                                                + (proc.stdout or ""))
-                                except BaseException as _obe:
-                                    _pub_out = (
-                                        f"owner build raised: {_obe}")
-                                    raise
-                                finally:
-                                    if _share_key is not None:
-                                        _bs.build_publish(
-                                            _share_key, _pub_ok, _pub_out)
-                        if proc is not None:
-                            # ccache fallback: if ccache itself failed (corrupted
-                            # cache, version mismatch, incompatible flags), retry
-                            # without ccache so the build isn't blocked by a
-                            # tooling issue. This prevents ccache from introducing
-                            # a new failure category.
-                            if (
-                                proc.returncode != 0
-                                and _ccache_enabled()
-                                and _is_ccache_failure((proc.stderr or "") + (proc.stdout or ""))
-                            ):
+                # S30-240: the build-timeout system is REMOVED — no
+                # project-independent cap can know whether a tree
+                # needs 3s or 3000s, and a timed-out near-oracle
+                # resolution reads as GATE_UNAVAILABLE (trial-3:
+                # 0039 at sim 0.99, redis at sim 1.00). Builds run
+                # UNBOUNDED; the first build warms the shared
+                # ccache and every later build is incremental.
+                _bs_t0 = _bs_time.monotonic()
+                try:
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    if _target_is_symlink:
+                        target_path.unlink()
+                    target_path.write_bytes(
+                        whole.encode("utf-8", "surrogateescape"))
+                    syntax_checked = True
+                    # RR-F-02: stamp the strong oracle. Without this,
+                    # syntax_tool stays unset after a project-build
+                    # failure, and the S30-151a Repair-Damage Revert
+                    # (gated only on != "cargo") would re-judge the
+                    # pre-repair text with STANDALONE gcc + its
+                    # out-of-context tolerances (missing-include fatals
+                    # included) — a weak-oracle pass reversing a
+                    # strong-oracle failure into passed=True.
+                    features["syntax_tool"] = "cc_build_command"
+                    proc = None
+                    # S28-345: sequenced syntax-first arbitration — a
+                    # buffer that does not PARSE will not compile; the
+                    # seconds-cheap standalone check runs BEFORE the
+                    # first full build of this content (the ordering
+                    # optimization survives the timeout removal — it
+                    # saves a build, not a cap).
+                    if (self.config.enable_syntax_preflight
+                            and not target_tmpl):
+                        _pf_ok, _pf_msg = _syntax_only_fallback(
+                            "preflight")
+                        if not _pf_ok:
+                            # The fallback compiled the buffer from a
+                            # /tmp copy, so gcc names the tmp path. The
+                            # failed-proc tail localizes errors by file
+                            # stem — a tmp stem classifies as a SIBLING
+                            # error and the verdict fails OPEN (passing a
+                            # buffer that does not parse). Rewrite the
+                            # location to the conflict file: the error IS
+                            # in its content (S28-349, probe-proven).
+                            _pf_tmp = re.search(
+                                r"(?:/[^\s:]+/)?tmp[A-Za-z0-9_]+\.(?:c|cpp|cc|cxx)",
+                                _pf_msg or "")
+                            _pf_view = (
+                                _pf_msg.replace(_pf_tmp.group(0), path)
+                                if _pf_tmp else (_pf_msg or ""))
+                        # RR54-02: the guard — every sibling _bs
+                        # site in verify_file checks None (a
+                        # subclass/harness may run without build
+                        # state); this one raised AttributeError
+                        # inside the try (only FileNotFoundError is
+                        # caught downstream), crashing validation.
+                        if _bs is not None:
+                            _bs.record_probe(
+                                # RR29-55: the short-circuit leg never
+                                # ran the build — the probe records the
+                                # oracle that ACTUALLY decided, not
+                                # build_cmd (a build verdict the census
+                                # would misattribute).
+                                ("preflight_standalone_gcc" if not _pf_ok
+                                 else build_cmd), 0.0,
+                                "pass" if _pf_ok else "skip_syntax_failed",
+                                path=path, note="S28-345 preflight",
+                                errors=None if _pf_ok else _pf_view[:300])
+                        if not _pf_ok:
+                            syntax_ok = False
+                            # RR29-55: stamp the deciding oracle
+                            features["syntax_tool"] = \
+                                "preflight_standalone_gcc"
+                            err_lines = (_pf_view or "").splitlines()
+                            msg = (f"build: preflight syntax failure "
+                                   f"({_pf_view[:160]})")
+                            # jump to the failure handling: emulate the
+                            # failed-proc path (stderr carries the
+                            # conflict-file location so the stem
+                            # classifier lands it as a real error)
+                            proc = subprocess.CompletedProcess(
+                                build_cmd, 1, stdout="", stderr=_pf_view)
+                    # S28-168 single-flight: an identical concurrent
+                    # build (same cmd, same target content) adopts
+                    # one execution instead of racing (the census's
+                    # duckdb-0080 double 300s burn). Fail-open — any
+                    # anomaly runs the build like today.
+                    _share_key = (
+                        _bs.build_key(build_cmd, whole)
+                        if _bs is not None else None)
+                    _shared_adopt = False
+                    while proc is None:
+                        _own, _shared = (
+                            _bs.build_acquire(_share_key, None)
+                            if _share_key is not None else (True, None))
+                        _shared_adopt = not _own
+                        if _shared_adopt:
+                            _ok, _out, _timed_out = _shared
+                            proc = subprocess.CompletedProcess(
+                                build_cmd, 0 if _ok else 1,
+                                stdout="", stderr=_out)
+                        else:
+                            # RR39-05: publish on EVERY owner exit
+                            # path. The bare-after-run publish left
+                            # the entry unpublished when the owner
+                            # DIED between acquire and publish
+                            # (fd-pressure OSError from
+                            # _run_shell_tree, or the handled
+                            # vanish below) — and with wait_s=None
+                            # every waiter hung FOREVER on
+                            # Event.wait(None): the anomaly path is
+                            # a hang, not the docstring's "fails
+                            # open to ownership". A failed publish
+                            # wakes the waiters into adopting the
+                            # failure (fail-open ownership returns
+                            # (True, None) only when the entry is
+                            # GONE — the pop inside build_publish).
+                            _pub_ok, _pub_out = False, ""
+                            try:
                                 proc = _run_shell_tree(
                                     build_cmd, cwd=str(repo_root),
-                                    timeout=None,
-                                )
-                            # Targeted-build fallback: if the Makefile doesn't have
-                            # a rule for this target (e.g. cmake projects), retry
-                            # with the full build command.
-                            _full_cmd = getattr(self.config, "cc_build_command", "") or ""
-                            if (
-                                proc.returncode != 0
-                                and target_tmpl
-                                and _full_cmd
-                                and _full_cmd != build_cmd
-                                and "No rule to make target" in (proc.stderr or "")
-                            ):
-                                proc = _run_shell_tree(
-                                    _full_cmd, cwd=str(repo_root),
                                     timeout=None, env=_build_env,
                                 )
-                                build_cmd = _full_cmd  # for the journal/detail
-                            # RR39-22: a full-build verdict SUPERSEDES a
-                            # preflight unknown (the vanished preflight
-                            # compiler flagged UNKNOWN; this oracle ran)
-                            _cc_syntax_unknown = False
-                            syntax_ok = proc.returncode == 0
-                            # A passing build whose whole output is make's
-                            # idle notice read no file: its pass is the
-                            # tree's, not the resolved file's word. Marked
-                            # for the record; which seats may trust it is
-                            # not decided here.
-                            if (proc.returncode == 0
-                                    and _build_ran_no_recipe(
-                                        proc.stdout, proc.stderr)):
-                                features["syntax_build_ran_nothing"] = True
-                            if not syntax_ok:
-                                stderr = (proc.stderr or "").strip()
-                                err_lines = stderr.splitlines()
-                                # S30-4a: the infrastructure-signature
-                                # abstention comes FIRST — machinery death
-                                # (era-pinned libtool × host autotools and
-                                # siblings) is definitionally not about any
-                                # source file, so it outranks the
-                                # line-level classes below.
-                                _infra = _match_build_infra_signature(
-                                    stderr + "\n" + (proc.stdout or ""), path)
-                                if _infra is not None:
-                                    # The build MACHINERY died before
-                                    # evaluating any source — php-src's six
-                                    # s29 ESCALATEs were exactly this class
-                                    # (in-tree libtool 1.5.26 × host 2.5.4).
-                                    # Not evidence about the merge: ABSTAIN —
-                                    # no hard failure, fall to the standalone
-                                    # parse (the timeout path's fallback),
-                                    # journal gate-infra with the VERBATIM
-                                    # reason (never laundered), and record
-                                    # the abstention in features for the
-                                    # acceptance/census readers. A parse
-                                    # failure still hard-fails below: a
-                                    # genuine parse error is
-                                    # merge-attributable whatever the
-                                    # machinery did.
-                                    _sig, _sig_ev = _infra
-                                    _build_infra_abstain = _sig
-                                    features["build_infra_abstain"] = _sig
-                                    features["build_infra_evidence"] = _sig_ev
-                                    syntax_ok, _infra_fb = (
-                                        _syntax_only_fallback(
-                                            f"build machinery failure "
-                                            f"({_sig})"))
-                                    # The build did not decide — the
-                                    # standalone fallback did. Re-stamp the
-                                    # deciding oracle: the pre-build stamp
-                                    # would read in the journal as a build
-                                    # verdict on a tree the build never
-                                    # judged, and would exclude this world
-                                    # from the repair-damage revert (which
-                                    # skips exactly the build stamp).
-                                    features["syntax_tool"] = "standalone_gcc"
+                                _pub_ok = proc.returncode == 0
+                                _pub_out = ((proc.stderr or "")
+                                            + (proc.stdout or ""))
+                            except BaseException as _obe:
+                                _pub_out = (
+                                    f"owner build raised: {_obe}")
+                                raise
+                            finally:
+                                if _share_key is not None:
+                                    _bs.build_publish(
+                                        _share_key, _pub_ok, _pub_out)
+                    if proc is not None:
+                        # ccache fallback: if ccache itself failed (corrupted
+                        # cache, version mismatch, incompatible flags), retry
+                        # without ccache so the build isn't blocked by a
+                        # tooling issue. This prevents ccache from introducing
+                        # a new failure category.
+                        if (
+                            proc.returncode != 0
+                            and _ccache_enabled()
+                            and _is_ccache_failure((proc.stderr or "") + (proc.stdout or ""))
+                        ):
+                            proc = _run_shell_tree(
+                                build_cmd, cwd=str(repo_root),
+                                timeout=None,
+                            )
+                        # Targeted-build fallback: if the Makefile doesn't have
+                        # a rule for this target (e.g. cmake projects), retry
+                        # with the full build command.
+                        _full_cmd = getattr(self.config, "cc_build_command", "") or ""
+                        if (
+                            proc.returncode != 0
+                            and target_tmpl
+                            and _full_cmd
+                            and _full_cmd != build_cmd
+                            and "No rule to make target" in (proc.stderr or "")
+                        ):
+                            proc = _run_shell_tree(
+                                _full_cmd, cwd=str(repo_root),
+                                timeout=None, env=_build_env,
+                            )
+                            build_cmd = _full_cmd  # for the journal/detail
+                        # RR39-22: a full-build verdict SUPERSEDES a
+                        # preflight unknown (the vanished preflight
+                        # compiler flagged UNKNOWN; this oracle ran)
+                        _cc_syntax_unknown = False
+                        syntax_ok = proc.returncode == 0
+                        # A passing build whose whole output is make's
+                        # idle notice read no file: its pass is the
+                        # tree's, not the resolved file's word. Marked
+                        # for the record; which seats may trust it is
+                        # not decided here.
+                        if (proc.returncode == 0
+                                and _build_ran_no_recipe(
+                                    proc.stdout, proc.stderr)):
+                            features["syntax_build_ran_nothing"] = True
+                        if not syntax_ok:
+                            stderr = (proc.stderr or "").strip()
+                            err_lines = stderr.splitlines()
+                            # S30-4a: the infrastructure-signature
+                            # abstention comes FIRST — machinery death
+                            # (era-pinned libtool × host autotools and
+                            # siblings) is definitionally not about any
+                            # source file, so it outranks the
+                            # line-level classes below.
+                            _infra = _match_build_infra_signature(
+                                stderr + "\n" + (proc.stdout or ""), path)
+                            if _infra is not None:
+                                # The build MACHINERY died before
+                                # evaluating any source — php-src's six
+                                # s29 ESCALATEs were exactly this class
+                                # (in-tree libtool 1.5.26 × host 2.5.4).
+                                # Not evidence about the merge: ABSTAIN —
+                                # no hard failure, fall to the standalone
+                                # parse (the timeout path's fallback),
+                                # journal gate-infra with the VERBATIM
+                                # reason (never laundered), and record
+                                # the abstention in features for the
+                                # acceptance/census readers. A parse
+                                # failure still hard-fails below: a
+                                # genuine parse error is
+                                # merge-attributable whatever the
+                                # machinery did.
+                                _sig, _sig_ev = _infra
+                                _build_infra_abstain = _sig
+                                features["build_infra_abstain"] = _sig
+                                features["build_infra_evidence"] = _sig_ev
+                                syntax_ok, _infra_fb = (
+                                    _syntax_only_fallback(
+                                        f"build machinery failure "
+                                        f"({_sig})"))
+                                # The build did not decide — the
+                                # standalone fallback did. Re-stamp the
+                                # deciding oracle: the pre-build stamp
+                                # would read in the journal as a build
+                                # verdict on a tree the build never
+                                # judged, and would exclude this world
+                                # from the repair-damage revert (which
+                                # skips exactly the build stamp).
+                                features["syntax_tool"] = "standalone_gcc"
+                                msg = (
+                                    f"build: infrastructure signature "
+                                    f"{_sig} — gate abstained (the check "
+                                    f"could not run; never a merge "
+                                    f"verdict); gcc -fsyntax-only: "
+                                    f"{_infra_fb}")
+                                if _bs is not None:
+                                    _bs.emit("gate_infra_abstain", {
+                                        "signature": _sig,
+                                        "evidence": _sig_ev,
+                                        "path": path,
+                                        "site": "whole_file_build",
+                                        "cmd": (build_cmd or "")[:200],
+                                    })
+                            # Distinguish linker errors from compile errors.
+                            # Linker errors (collect2, ld returned, the
+                            # undefined reference/symbol wording) are
+                            # infrastructure failures — the model's code
+                            # compiled fine but the full-project link
+                            # failed due to missing deps/sibling objects.
+                            # These are NOT model defects; treat as a pass
+                            # so the merge isn't rejected on a linker issue
+                            # the model can't control.
+                            elif any(
+                                "collect2" in ln or "ld returned" in ln
+                                or linker_undefined_symbols(ln)
+                                for ln in err_lines
+                            ):
+                                # RR29-48: an undefined reference to
+                                # a symbol DEFINED in either
+                                # pristine side is merge-attributable
+                                # — the resolution DROPPED a
+                                # definition while the other side
+                                # kept a call; only the merge
+                                # produces it (both sides link).
+                                # Never-defined symbols stay infra
+                                # (the missing-deps class the arm
+                                # was built for).
+                                # RR31-05: the evidence bar is a
+                                # DEFINITION in a pristine side —
+                                # see _linker_definition_evidence
+                                # (module level) for the law.
+                                # The symbols come from the shared
+                                # reader, not a local spelling: it
+                                # accepts undefined|unresolved ×
+                                # reference|symbol across four quote
+                                # styles (lld and rust-lld print
+                                # "undefined symbol:" — a line the
+                                # binutils-only regex never saw).
+                                _drop_syms = set()
+                                for ln in err_lines:
+                                    for _sym in linker_undefined_symbols(ln):
+                                        if _linker_definition_evidence(
+                                                _sym,
+                                                pristine_side_texts or ()):
+                                            _drop_syms.add(_sym)
+                                if _drop_syms:
+                                    syntax_ok = False
                                     msg = (
-                                        f"build: infrastructure signature "
-                                        f"{_sig} — gate abstained (the check "
-                                        f"could not run; never a merge "
-                                        f"verdict); gcc -fsyntax-only: "
-                                        f"{_infra_fb}")
-                                    if _bs is not None:
-                                        _bs.emit("gate_infra_abstain", {
-                                            "signature": _sig,
-                                            "evidence": _sig_ev,
-                                            "path": path,
-                                            "site": "whole_file_build",
-                                            "cmd": (build_cmd or "")[:200],
-                                        })
-                                # Distinguish linker errors from compile errors.
-                                # Linker errors (collect2, ld returned, the
-                                # undefined reference/symbol wording) are
-                                # infrastructure failures — the model's code
-                                # compiled fine but the full-project link
-                                # failed due to missing deps/sibling objects.
-                                # These are NOT model defects; treat as a pass
-                                # so the merge isn't rejected on a linker issue
-                                # the model can't control.
-                                elif any(
-                                    "collect2" in ln or "ld returned" in ln
-                                    or linker_undefined_symbols(ln)
-                                    for ln in err_lines
-                                ):
-                                    # RR29-48: an undefined reference to
-                                    # a symbol DEFINED in either
-                                    # pristine side is merge-attributable
-                                    # — the resolution DROPPED a
-                                    # definition while the other side
-                                    # kept a call; only the merge
-                                    # produces it (both sides link).
-                                    # Never-defined symbols stay infra
-                                    # (the missing-deps class the arm
-                                    # was built for).
-                                    # RR31-05: the evidence bar is a
-                                    # DEFINITION in a pristine side —
-                                    # see _linker_definition_evidence
-                                    # (module level) for the law.
-                                    # The symbols come from the shared
-                                    # reader, not a local spelling: it
-                                    # accepts undefined|unresolved ×
-                                    # reference|symbol across four quote
-                                    # styles (lld and rust-lld print
-                                    # "undefined symbol:" — a line the
-                                    # binutils-only regex never saw).
-                                    _drop_syms = set()
-                                    for ln in err_lines:
-                                        for _sym in linker_undefined_symbols(ln):
-                                            if _linker_definition_evidence(
-                                                    _sym,
-                                                    pristine_side_texts or ()):
-                                                _drop_syms.add(_sym)
-                                    if _drop_syms:
-                                        syntax_ok = False
-                                        msg = (
-                                            "build: merge-attributable "
-                                            "undefined reference "
-                                            f"({', '.join(sorted(_drop_syms))} "
-                                            "defined in a pristine side; "
-                                            "the merge dropped it)")
+                                        "build: merge-attributable "
+                                        "undefined reference "
+                                        f"({', '.join(sorted(_drop_syms))} "
+                                        "defined in a pristine side; "
+                                        "the merge dropped it)")
+                                else:
+                                    syntax_ok = True  # compile passed; link is infra
+                                    msg = "build: linker error (not a model defect; compile succeeded)"
+                            elif _is_missing_build_system(
+                                    (proc.stderr or "") + (proc.stdout or "")):
+                                # The build system isn't materialized or
+                                # not configured in this context (no
+                                # Makefile — a rebase worktree carries
+                                # tracked sources but not generated build
+                                # artifacts; or the build dir was never
+                                # cmake-configured — S28-152, the libuv
+                                # class). The build check is
+                                # UNAVAILABLE, not failed: treating it as a
+                                # failure poisons every downstream candidate
+                                # and feeds garbage feedback to the repair
+                                # loop (protobuf-0043: the LLM declined the
+                                # meaningless "make: No targets specified"
+                                # feedback three times and the rebase
+                                # escalated). Fall back to the syntax/dup
+                                # checks that DID run.
+                                syntax_ok = True
+                                features["build_unavailable"] = True
+                                msg = (
+                                    "build: build system not materialized "
+                                    "or not configured — check skipped"
+                                )
+                            else:
+                                # Error localization (research §9): classify each
+                                # gcc error line by WHERE it occurs. A whole-tree
+                                # build (make/cmake) compiles many translation
+                                # units; a pre-existing error in a SIBLING file
+                                # (tool/lemon.c, deps/hiredis.c) is NOT caused by
+                                # the merge and must not reject a correct resolution.
+                                # Similarly, -Werror warning promotions (strict
+                                # flags turning warnings into errors) are not real
+                                # compile failures. Only a genuine error IN the
+                                # conflict file is a model defect.
+                                conflict_stem = Path(path).stem
+                                real_errors = []      # in conflict file, real
+                                sibling_errors = []   # in other files, infra
+                                werror_lines = []     # -Werror promotions, infra
+                                # C17 (sprint-26): make's missing-target
+                                # failure is invisible to the loop below
+                                # (no "error" substring, no file:line:col)
+                                # — classify it by the NAMED target file,
+                                # same doctrine as sibling compile errors.
+                                # protobuf-0051: upstream's own merge_sha
+                                # deleted field_access_listener.cc while
+                                # leaving it in src/Makefile.am — the gate
+                                # was unpassable for ANY content, and a
+                                # sim-0.999 resolution died in the repair
+                                # loop on the meaningless driver line.
+                                _nr_target = _missing_make_target(err_lines)
+                                if _nr_target is not None:
+                                    if Path(_nr_target).stem == conflict_stem:
+                                        real_errors.append(
+                                            "missing make target "
+                                            f"{_nr_target} (conflict file "
+                                            "absent from the build)")
                                     else:
-                                        syntax_ok = True  # compile passed; link is infra
-                                        msg = "build: linker error (not a model defect; compile succeeded)"
-                                elif _is_missing_build_system(
-                                        (proc.stderr or "") + (proc.stdout or "")):
-                                    # The build system isn't materialized or
-                                    # not configured in this context (no
-                                    # Makefile — a rebase worktree carries
-                                    # tracked sources but not generated build
-                                    # artifacts; or the build dir was never
-                                    # cmake-configured — S28-152, the libuv
-                                    # class). The build check is
-                                    # UNAVAILABLE, not failed: treating it as a
-                                    # failure poisons every downstream candidate
-                                    # and feeds garbage feedback to the repair
-                                    # loop (protobuf-0043: the LLM declined the
-                                    # meaningless "make: No targets specified"
-                                    # feedback three times and the rebase
-                                    # escalated). Fall back to the syntax/dup
-                                    # checks that DID run.
+                                        sibling_errors.append(
+                                            "missing make target "
+                                            f"{_nr_target} (build-system "
+                                            "inconsistency, not the "
+                                            "resolved file)")
+                                # make/cmake driver lines: ``make[2]: ***``,
+                                # ``CMake Error``, ``ninja: error``. These are
+                                # build-system summaries, not gcc diagnostics —
+                                # they don't carry a file:line:col: location and
+                                # shouldn't be attributed to the conflict file.
+                                # The actual gcc error line(s) appear separately
+                                # and ARE classified below.
+                                _joined_err = (
+                                    (proc.stderr or "")
+                                    + "\n"
+                                    + (proc.stdout or "")
+                                )
+                                for ln in err_lines:
+                                    if "error" not in ln.lower():
+                                        continue
+                                    # Skip make/cmake/ninja driver summary lines
+                                    # — they reference build targets, not source
+                                    # files. The gcc diagnostic lines are what
+                                    # carry the file:line:col: location.
+                                    if _is_build_driver_noise_line(ln):
+                                        continue
+                                    # -Werror warning promotion? Read
+                                    # from the build's own compile line
+                                    # (in this output): a plain [-W…]
+                                    # tag alone is a hard error on
+                                    # gcc 14+ (php-history-0037).
+                                    if _is_cc_werror_warning(
+                                            ln, _joined_err):
+                                        werror_lines.append(ln)
+                                        continue
+                                    _attr = _cc_attribution(
+                                        ln, path,
+                                        repo_root=repo_root,
+                                        build_output=_joined_err)
+                                    if _attr == "sibling":
+                                        sibling_errors.append(ln)
+                                    elif _attr == "conflict":
+                                        # Positively identified as in the conflict
+                                        # file → genuine defect.
+                                        real_errors.append(ln)
+                                    # else: file_stem is None (unparseable gcc
+                                    # line) — don't classify yet; we may find a
+                                    # parseable line later. If ALL error lines
+                                    # are unparseable, we fall through to the
+                                    # conservative fallback below.
+                                # TRIAL-R41 fix 5: the build's full error
+                                # count — the hard failure carries only the
+                                # first error, so a repair that ADDED errors
+                                # below it read as unchanged (sqlite-0080's
+                                # injected prototypes)
+                                features["build_error_count"] = (
+                                    len(set(real_errors))
+                                    + len(set(sibling_errors)))
+                                if real_errors:
+                                    # Genuine error in the conflict file → hard fail.
+                                    msg = real_errors[0]
+                                    _all_real_errors = list(
+                                        dict.fromkeys(real_errors))[:5]
+                                elif sibling_errors or werror_lines:
+                                    # All errors are in sibling files or -Werror
+                                    # promotions → the merge compiled fine; the
+                                    # build failure is pre-existing infrastructure.
                                     syntax_ok = True
-                                    features["build_unavailable"] = True
+                                    parts = []
+                                    if sibling_errors:
+                                        sib = sibling_errors[0]
+                                        sib_stem, _ = _parse_cc_error_location(sib)
+                                        parts.append(
+                                            f"sibling-file error in {sib_stem or '?'}"
+                                            f" (not the resolved file {conflict_stem})"
+                                        )
+                                    if werror_lines:
+                                        parts.append(
+                                            f"{len(werror_lines)} -Werror warning(s)"
+                                        )
                                     msg = (
-                                        "build: build system not materialized "
-                                        "or not configured — check skipped"
+                                        "build: infrastructure failure, not a merge "
+                                        f"defect ({'; '.join(parts)})"
                                     )
                                 else:
-                                    # Error localization (research §9): classify each
-                                    # gcc error line by WHERE it occurs. A whole-tree
-                                    # build (make/cmake) compiles many translation
-                                    # units; a pre-existing error in a SIBLING file
-                                    # (tool/lemon.c, deps/hiredis.c) is NOT caused by
-                                    # the merge and must not reject a correct resolution.
-                                    # Similarly, -Werror warning promotions (strict
-                                    # flags turning warnings into errors) are not real
-                                    # compile failures. Only a genuine error IN the
-                                    # conflict file is a model defect.
-                                    conflict_stem = Path(path).stem
-                                    real_errors = []      # in conflict file, real
-                                    sibling_errors = []   # in other files, infra
-                                    werror_lines = []     # -Werror promotions, infra
-                                    # C17 (sprint-26): make's missing-target
-                                    # failure is invisible to the loop below
-                                    # (no "error" substring, no file:line:col)
-                                    # — classify it by the NAMED target file,
-                                    # same doctrine as sibling compile errors.
-                                    # protobuf-0051: upstream's own merge_sha
-                                    # deleted field_access_listener.cc while
-                                    # leaving it in src/Makefile.am — the gate
-                                    # was unpassable for ANY content, and a
-                                    # sim-0.999 resolution died in the repair
-                                    # loop on the meaningless driver line.
-                                    _nr_target = _missing_make_target(err_lines)
-                                    if _nr_target is not None:
-                                        if Path(_nr_target).stem == conflict_stem:
-                                            real_errors.append(
-                                                "missing make target "
-                                                f"{_nr_target} (conflict file "
-                                                "absent from the build)")
-                                        else:
-                                            sibling_errors.append(
-                                                "missing make target "
-                                                f"{_nr_target} (build-system "
-                                                "inconsistency, not the "
-                                                "resolved file)")
-                                    # make/cmake driver lines: ``make[2]: ***``,
-                                    # ``CMake Error``, ``ninja: error``. These are
-                                    # build-system summaries, not gcc diagnostics —
-                                    # they don't carry a file:line:col: location and
-                                    # shouldn't be attributed to the conflict file.
-                                    # The actual gcc error line(s) appear separately
-                                    # and ARE classified below.
-                                    _joined_err = (
-                                        (proc.stderr or "")
-                                        + "\n"
-                                        + (proc.stdout or "")
+                                    # No parseable error lines at all — fall back
+                                    # to the first error-containing line.
+                                    msg = next(
+                                        (ln for ln in err_lines if "error" in ln.lower()),
+                                        err_lines[0] if err_lines else "build failed",
                                     )
-                                    for ln in err_lines:
-                                        if "error" not in ln.lower():
-                                            continue
-                                        # Skip make/cmake/ninja driver summary lines
-                                        # — they reference build targets, not source
-                                        # files. The gcc diagnostic lines are what
-                                        # carry the file:line:col: location.
-                                        if _is_build_driver_noise_line(ln):
-                                            continue
-                                        # -Werror warning promotion? Read
-                                        # from the build's own compile line
-                                        # (in this output): a plain [-W…]
-                                        # tag alone is a hard error on
-                                        # gcc 14+ (php-history-0037).
-                                        if _is_cc_werror_warning(
-                                                ln, _joined_err):
-                                            werror_lines.append(ln)
-                                            continue
-                                        _attr = _cc_attribution(
-                                            ln, path,
-                                            repo_root=repo_root,
-                                            build_output=_joined_err)
-                                        if _attr == "sibling":
-                                            sibling_errors.append(ln)
-                                        elif _attr == "conflict":
-                                            # Positively identified as in the conflict
-                                            # file → genuine defect.
-                                            real_errors.append(ln)
-                                        # else: file_stem is None (unparseable gcc
-                                        # line) — don't classify yet; we may find a
-                                        # parseable line later. If ALL error lines
-                                        # are unparseable, we fall through to the
-                                        # conservative fallback below.
-                                    # TRIAL-R41 fix 5: the build's full error
-                                    # count — the hard failure carries only the
-                                    # first error, so a repair that ADDED errors
-                                    # below it read as unchanged (sqlite-0080's
-                                    # injected prototypes)
-                                    features["build_error_count"] = (
-                                        len(set(real_errors))
-                                        + len(set(sibling_errors)))
-                                    if real_errors:
-                                        # Genuine error in the conflict file → hard fail.
-                                        msg = real_errors[0]
-                                        _all_real_errors = list(
-                                            dict.fromkeys(real_errors))[:5]
-                                    elif sibling_errors or werror_lines:
-                                        # All errors are in sibling files or -Werror
-                                        # promotions → the merge compiled fine; the
-                                        # build failure is pre-existing infrastructure.
-                                        syntax_ok = True
-                                        parts = []
-                                        if sibling_errors:
-                                            sib = sibling_errors[0]
-                                            sib_stem, _ = _parse_cc_error_location(sib)
-                                            parts.append(
-                                                f"sibling-file error in {sib_stem or '?'}"
-                                                f" (not the resolved file {conflict_stem})"
-                                            )
-                                        if werror_lines:
-                                            parts.append(
-                                                f"{len(werror_lines)} -Werror warning(s)"
-                                            )
-                                        msg = (
-                                            "build: infrastructure failure, not a merge "
-                                            f"defect ({'; '.join(parts)})"
-                                        )
-                                    else:
-                                        # No parseable error lines at all — fall back
-                                        # to the first error-containing line.
-                                        msg = next(
-                                            (ln for ln in err_lines if "error" in ln.lower()),
-                                            err_lines[0] if err_lines else "build failed",
-                                        )
-                        if _bs is not None:
-                            # Sprint-24 cycle-C: capture a bounded stderr tail
-                            # on failing probes. The protobuf-0051 side probes
-                            # failed in 0.1s with no diagnostic — whether that
-                            # is "No rule to make target", a missing Makefile,
-                            # or a real compile error was undeterminable from
-                            # cmd/duration/outcome alone. err_lines is defined
-                            # on every not-ok path (assigned right after the
-                            # returncode check).
-                            _probe_extra = {}
-                            if not syntax_ok:
-                                # Prefer the last ERROR-CONTAINING lines,
-                                # EXCLUDING make/ninja driver summaries
-                                # (``make[1]: *** [...] Error 1`` matches
-                                # "error" but carries zero diagnostic signal —
-                                # protobuf-0051's tails were all driver
-                                # lines). The gcc diagnostic (which the
-                                # driver line references) is the signal.
-                                _probe_err_sel = [
-                                    ln for ln in err_lines
-                                    if "error" in ln.lower()
-                                    and not _is_build_driver_noise_line(ln)
-                                ] or [
-                                    ln for ln in err_lines
-                                    if not _is_build_driver_noise_line(ln)
-                                ] or err_lines
-                                # S28-287 (redis-0032): HEAD-biased selection —
-                                # gcc's primary diagnostic precedes its caret/
-                                # source/caret render, and a tail slice can
-                                # keep only the caret (the `~~~` line with no
-                                # message), leaving the trigger and the model
-                                # nothing to match on.
-                                _probe_tail = "; ".join(_probe_err_sel[:3]) if _probe_err_sel else (msg or "")
-                                _probe_tail = _probe_tail[:300]
-                                if _probe_tail:
-                                    _probe_extra["errors"] = _probe_tail
-                            # TRIAL-R85 (duckdb-0483): THE FLAP DETECTION.
-                            # The ledger remembers the last verdict for this
-                            # exact (command, content); a contradiction is an
-                            # environment flap — the live evidence was
-                            # fail/pass pairs on IDENTICAL enum_util.cpp
-                            # content within the same second. Abstains carry
-                            # no verdict and skip the ledger. A flap on a
-                            # FAILING build stamps the failure message (the
-                            # repair loop's model prompt and the blame
-                            # classifiers both read it) so nobody chases the
-                            # phantom error (0189's five-call burn, 0483's
-                            # three); a flap on a PASS needs no defense.
-                            _flap_key = (_bs.flap_key(build_cmd, whole)
-                                         if not _build_infra_abstain else None)
-                            _flapped = _bs.note_build_outcome(
-                                _flap_key, bool(syntax_ok))
-                            if _flapped and not syntax_ok:
-                                _probe_extra["flap"] = True
-                                msg = (f"{msg}"
-                                       " [gate flap: identical content passed "
-                                       "this build earlier this session — the "
-                                       "failure is environmental, not content]")
-                            _bs.record_probe(
-                                build_cmd,
-                                _bs_time.monotonic() - _bs_t0,
-                                ("infra_abstain" if _build_infra_abstain
-                                 else "pass" if syntax_ok else "fail"),
-                                path=path, shared=_shared_adopt or None,
-                                kind=_build_infra_abstain,
-                                **_probe_extra)
-                    except FileNotFoundError as exc:
-                        # RR29-58: INFRA DEATH, not tool absence —
-                        # _run_shell_tree runs shell=True, so an
-                        # absent tool exits 127 and never raises this;
-                        # the real raise is a vanished repo_root/
-                        # worktree (the ccache docstring's own class).
-                        # UNKNOWN is not pass (s27-72): the vanished-cc
-                        # sibling below already recorded it correctly
-                        # via the unknown contract.
-                        syntax_ok = False
-                        syntax_checked = False
-                        features.pop("syntax_passed", None)
-                        features["syntax_outcome"] = "unknown"
-                        msg = f"build branch infra failure: {exc}"
-                    finally:
-                        # Restore the pre-check worktree state immediately; the
-                        # orchestrator writes the final buffer later iff validation
-                        # passes. The symlink leg is temp_worktree_file's
-                        # (RR17-13): the link is re-created on restore, never
-                        # replaced by a stray regular file.
-                        if _target_is_symlink and _symlink_dest is not None:
-                            target_path.unlink(missing_ok=True)
-                            os.symlink(_symlink_dest, target_path)
-                        elif saved is not None:
-                            target_path.write_bytes(saved)
-                        elif target_path.exists():
-                            target_path.unlink(missing_ok=True)
+                    if _bs is not None:
+                        # Sprint-24 cycle-C: capture a bounded stderr tail
+                        # on failing probes. The protobuf-0051 side probes
+                        # failed in 0.1s with no diagnostic — whether that
+                        # is "No rule to make target", a missing Makefile,
+                        # or a real compile error was undeterminable from
+                        # cmd/duration/outcome alone. err_lines is defined
+                        # on every not-ok path (assigned right after the
+                        # returncode check).
+                        _probe_extra = {}
+                        if not syntax_ok:
+                            # Prefer the last ERROR-CONTAINING lines,
+                            # EXCLUDING make/ninja driver summaries
+                            # (``make[1]: *** [...] Error 1`` matches
+                            # "error" but carries zero diagnostic signal —
+                            # protobuf-0051's tails were all driver
+                            # lines). The gcc diagnostic (which the
+                            # driver line references) is the signal.
+                            _probe_err_sel = [
+                                ln for ln in err_lines
+                                if "error" in ln.lower()
+                                and not _is_build_driver_noise_line(ln)
+                            ] or [
+                                ln for ln in err_lines
+                                if not _is_build_driver_noise_line(ln)
+                            ] or err_lines
+                            # S28-287 (redis-0032): HEAD-biased selection —
+                            # gcc's primary diagnostic precedes its caret/
+                            # source/caret render, and a tail slice can
+                            # keep only the caret (the `~~~` line with no
+                            # message), leaving the trigger and the model
+                            # nothing to match on.
+                            _probe_tail = "; ".join(_probe_err_sel[:3]) if _probe_err_sel else (msg or "")
+                            _probe_tail = _probe_tail[:300]
+                            if _probe_tail:
+                                _probe_extra["errors"] = _probe_tail
+                        # TRIAL-R85 (duckdb-0483): THE FLAP DETECTION.
+                        # The ledger remembers the last verdict for this
+                        # exact (command, content); a contradiction is an
+                        # environment flap — the live evidence was
+                        # fail/pass pairs on IDENTICAL enum_util.cpp
+                        # content within the same second. Abstains carry
+                        # no verdict and skip the ledger. A flap on a
+                        # FAILING build stamps the failure message (the
+                        # repair loop's model prompt and the blame
+                        # classifiers both read it) so nobody chases the
+                        # phantom error (0189's five-call burn, 0483's
+                        # three); a flap on a PASS needs no defense.
+                        _flap_key = (_bs.flap_key(build_cmd, whole)
+                                     if not _build_infra_abstain else None)
+                        _flapped = _bs.note_build_outcome(
+                            _flap_key, bool(syntax_ok))
+                        if _flapped and not syntax_ok:
+                            _probe_extra["flap"] = True
+                            msg = (f"{msg}"
+                                   " [gate flap: identical content passed "
+                                   "this build earlier this session — the "
+                                   "failure is environmental, not content]")
+                        _bs.record_probe(
+                            build_cmd,
+                            _bs_time.monotonic() - _bs_t0,
+                            ("infra_abstain" if _build_infra_abstain
+                             else "pass" if syntax_ok else "fail"),
+                            path=path, shared=_shared_adopt or None,
+                            kind=_build_infra_abstain,
+                            **_probe_extra)
+                except FileNotFoundError as exc:
+                    # RR29-58: INFRA DEATH, not tool absence —
+                    # _run_shell_tree runs shell=True, so an
+                    # absent tool exits 127 and never raises this;
+                    # the real raise is a vanished repo_root/
+                    # worktree (the ccache docstring's own class).
+                    # UNKNOWN is not pass (s27-72): the vanished-cc
+                    # sibling below already recorded it correctly
+                    # via the unknown contract.
+                    syntax_ok = False
+                    syntax_checked = False
+                    features.pop("syntax_passed", None)
+                    features["syntax_outcome"] = "unknown"
+                    msg = f"build branch infra failure: {exc}"
+                finally:
+                    # Restore the pre-check worktree state immediately; the
+                    # orchestrator writes the final buffer later iff validation
+                    # passes. The symlink leg is temp_worktree_file's
+                    # (RR17-13): the link is re-created on restore, never
+                    # replaced by a stray regular file.
+                    if _target_is_symlink and _symlink_dest is not None:
+                        target_path.unlink(missing_ok=True)
+                        os.symlink(_symlink_dest, target_path)
+                    elif saved is not None:
+                        target_path.write_bytes(saved)
+                    elif target_path.exists():
+                        target_path.unlink(missing_ok=True)
                 # TRIAL-R43 IC12: a compile_commands FAIL is a VERDICT on
                 # this exact TU under the project's own flags — the build
                 # legs below it (link-only, sibling-only, -Werror, the
