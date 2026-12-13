@@ -283,9 +283,13 @@ PROVENANCE_LABELS: dict[str, str] = {
         "suite-failure re-pose of a composed unit (the resolve prompt and the "
         "failing tests, one bounded ask per unit a deterministic seat "
         "composed; whole-file verified, then the gate)"),
+    # The repair that stamped this has left the tree. The stamp stays:
+    # a recorded candidate that carries it must keep loading, and still
+    # reads as model-made wherever a recorded pair is replayed.
     "model_arity_repair": (
         "compiler-named argument-count repair (one bounded model ask rewriting "
-        "only the broken call statement; whole-file verified)"),
+        "only the broken call statement; whole-file verified) — a repair that "
+        "has since left the tree"),
     "deterministic_delete_adjudicated": "S30-47 delete-vs-rewrite adjudication (the deletion stands)",
     "deterministic_replay_adjudicated": "S30-47 delete-vs-rewrite adjudication (the replayed rewrite stands, verify-gated)",
     "deterministic_source_cur_rep": "source portfolio (current + replayed)",

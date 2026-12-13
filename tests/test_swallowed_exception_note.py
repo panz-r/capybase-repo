@@ -26,7 +26,7 @@ from capybase.orchestrator import Orchestrator
 SEAT_CALLS = {
     "_whole_file_repair", "_try_generated_file_take",
     "_try_true_side_portfolio", "_defer_escalated_units_to_ladder",
-    "_try_side_takeover_rescue", "_try_arity_repair",
+    "_try_side_takeover_rescue",
     "_try_context_merge",
 }
 
@@ -45,13 +45,14 @@ def test_the_note_is_one_advisory_event_naming_the_seat(tmp_path):
     j = Journal.__new__(Journal)
     j.paths = NS(session_id="s", journal=tmp_path / "journal.jsonl")
     j._seq = 0
-    j.emit_swallowed(KeyError("units"), seat="arity_repair", path="src/a.c")
+    j.emit_swallowed(KeyError("units"), seat="context_merge",
+                     path="src/a.c")
     (event,) = j.read_events()
     assert event.event_type == "swallowed_exception"
     assert event.path == "src/a.c"
     assert event.payload == {"advisory": True,
                              "reason": "KeyError: 'units'",
-                             "seat": "arity_repair"}
+                             "seat": "context_merge"}
 
 
 def test_the_note_never_raises(tmp_path):

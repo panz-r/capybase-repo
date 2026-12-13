@@ -705,7 +705,7 @@ def _hard_failure_signature(failures) -> frozenset:
 def _failure_summary(val, *, limit: int = 600) -> str:
     """Format up to 4 hard failures, expanding detail['all_real_errors']
     so the retry and flip prompts see every conflict-file compiler
-    diagnostic. One home for the arity rung and the side-take reopen."""
+    diagnostic. The side-take reopen reads it."""
     hard = getattr(val, "hard_failures", None) or []
     out: list[str] = []
     for f in hard[:4]:

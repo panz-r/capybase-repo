@@ -237,7 +237,7 @@ SEAM_MODULE_SIDE_SITES = {
     "_safe_conf": {"consensus"},
     "_same_statement_head": {"deterministic_rungs"},
     "_scan_fn_definitions": {"cross_unit"},
-    "_scan_free_calls": {"arity_repair", "cross_unit"},
+    "_scan_free_calls": {"cross_unit"},
     "_side_failure_block": {"adjudication_prompts"},
     "_strip_boundary_echo": {"edit_patterns"},
     "_takeover_resurrection_blocks": {"takeover"},

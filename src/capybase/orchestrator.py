@@ -11095,29 +11095,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             {"path": path, "reason": reason, **extra},
             step_index=self.step, path=path)
 
-    def _try_arity_repair(self, path, language, original, units, accepted,
-                          buffer, file_validation, composed_ranges,
-                          wall_deadline=None):
-        """A compiler-named argument-count mismatch on a call outside every
-        unit: arity_repair.py derives the broken call and asks for that
-        statement alone; the whole-file gate judges."""
-        # The deadline check the house pattern requires around exhaustion-
-        # tail model calls: the rung's prompt/reply legs must not open
-        # past the file's wall.
-        if wall_deadline is not None:
-            if self._wall_active_now() >= wall_deadline:
-                self.journal.emit(
-                    "arity_repair_declined",
-                    {"path": path, "stage": "entry",
-                     "reason": "wall_deadline_exhausted"},
-                    step_index=self.step, path=path)
-                return None
-        from capybase.arity_repair import try_arity_repair
-        return try_arity_repair(
-            self, path, language, original, units, accepted, buffer,
-            file_validation, composed_ranges,
-            wall_deadline=wall_deadline)
-
     def _try_context_merge(
         self, path, language, original, units, accepted, buffer,
         file_validation, wall_deadline=None,
@@ -14573,24 +14550,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # resolution can fix it): ONE file-scope model
                         # merge, build-verified, landed like a takeover.
                         _cm = None
-                        # A call whose argument count the compiler named,
-                        # outside every unit: one surgical ask for that
-                        # statement alone, before the file-scope merge (whose
-                        # contract makes the model re-type the whole window
-                        # to change one line — php-history-0028).
                         if file_validation is not None:
-                            try:
-                                _cm = self._try_arity_repair(
-                                    path, language, original, units, accepted,
-                                    buffer, file_validation,
-                                    _composed_ranges_for(
-                                        original, accepted),
-                                    wall_deadline=_file_wall_deadline)
-                            except Exception as exc:  # noqa: BLE001 — never
-                                # breaks; the note says why the door declined
-                                _cm = None
-                                self._note_swallowed("arity_repair", exc, path)
-                        if _cm is None:
                             try:
                                 _cm = self._try_context_merge(
                                     path, language, original, units, accepted,

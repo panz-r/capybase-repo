@@ -168,7 +168,8 @@ def test_r35f1_already_taken_side_is_a_no_op(tmp_path, monkeypatch):
 def test_add_add_consult_exempts_any_model_made_candidate(tmp_path):
     """(fails pre-fix): the consult still ran the bare model test its
     two sibling seats dropped — model_name == the configured id, or a
-    provenance in ("model_context_merge", "model_arity_repair"). A
+    provenance in ("model_context_merge", "model_arity_repair") — the
+    second a repair that has since left the tree. A
     candidate from any OTHER LLM mechanism — here a micro_patch_repair
     patch holding the units, provenance stamped, model_name its own —
     passed the exclusion, the consult asked, and a confident

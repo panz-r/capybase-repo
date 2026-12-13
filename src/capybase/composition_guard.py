@@ -108,14 +108,9 @@ def scaffold_floor_bars(accepted) -> tuple[float | None, bool]:
     # floor's baseline includes exactly those lines, so the floor
     # structurally cannot judge it; the build + both-sides prompts are
     # the authority). Journaled — an exemption must never be silent.
-    # arity_repair is the same class by construction: its landing is a
-    # whole_file unit carrying the whole buffer, and the one line it
-    # changed is an auto-merged line the baseline includes — the floor
-    # cannot judge it; the whole-file build (already passed) is the
-    # authority. Journaled with its own provenance below.
     _context_merge = bool(accepted) and all(
         str(getattr(c, "provenance", "") or "")
-        in ("model_context_merge", "model_arity_repair")
+        == "model_context_merge"
         for _u, c in accepted)
     _designed_take = bool(accepted) and all(
         str(getattr(c, "provenance", "") or "").startswith(

@@ -633,29 +633,6 @@ def test_scaffold_floor_exempts_and_journals_context_merge(tmp_path, monkeypatch
     assert result2.escalated
 
 
-def test_scaffold_floor_exempts_and_journals_arity_repair(tmp_path, monkeypatch):
-    """The arity repair's landing is the same class: a whole_file unit
-    carrying the whole buffer whose one changed line is an auto-merged line
-    the floor's baseline includes. The floor exempts it and journals the
-    exemption under ITS provenance; the plain-provenance contrast above
-    still trips."""
-    from capybase.conflict_model import CandidateResolution
-    low_share = "int merged;\nint only_a_few_lines;\n"
-    orch, result = _floor_orch(tmp_path, monkeypatch)
-    accepted = [(_floor_unit(), CandidateResolution(
-        candidate_id="ar", unit_id="f.c:arity_repair",
-        model_name="arity_repair", prompt_version="arity_repair_v1",
-        resolved_text=low_share, provenance="model_arity_repair"))]
-    orch._write_and_stage("f.c", low_share, result, accepted=accepted)
-    kinds = [e.event_type for e in orch.journal.read_events()]
-    assert "scaffold_floor_exempt" in kinds
-    assert "semantic_assurance_floor" not in kinds
-    assert not result.escalated
-    (ev,) = [e for e in orch.journal.read_events()
-             if e.event_type == "scaffold_floor_exempt"]
-    assert ev.payload["provenance"] == "model_arity_repair"
-
-
 # ---------------------------------------------------------------------------
 # S30-195: THE duckdb-0002 FIXES — region tolerance (a missing region
 # splices verbatim), seed routing by composed-range ownership (never

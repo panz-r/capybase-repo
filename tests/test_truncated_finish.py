@@ -27,13 +27,12 @@ def test_the_constant_names_the_three_finishes():
 
 def test_every_seat_that_reads_a_finish_reason_reads_that_constant():
     from capybase import (
-        arity_repair,
         orchestrator,
         probes,
         resolution_engine,
         side_take_reopen,
     )
-    for mod in (arity_repair, side_take_reopen, probes, resolution_engine):
+    for mod in (side_take_reopen, probes, resolution_engine):
         src = inspect.getsource(mod)
         assert '"content_filter"' not in src, mod.__name__
         assert "TRUNCATED_FINISH" in src, mod.__name__

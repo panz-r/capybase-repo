@@ -9956,7 +9956,7 @@ def _cc_context_names_file(
     that function's code), and in the instantiation lines a template error
     was "required from" (``src/f.cc:4:19:   required from here``).
 
-    php-history-0028: an arity repair's answer put a pointer where a macro
+    php-history-0028: a repaired call passed a pointer where a macro
     dereferences a value. The error sat in a header's macro body under the
     resolved file's own function; the gate read the location alone,
     recorded a pass on the "sibling" excuse, and the repair landed a buffer

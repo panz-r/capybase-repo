@@ -635,9 +635,7 @@ Respond with ONLY a JSON object:
         # The marker test on the REPLACEMENTS' own lines too: the reply
         # is one JSON line, so a marker a replacement echoes rides
         # escaped inside that line, where the reply's line test cannot
-        # see it — and the splice would carry it into the buffer (the
-        # arity repair's reply guard reads its unescaped replacement
-        # the same way).
+        # see it — and the splice would carry it into the buffer.
         if any(is_marker_line(ln)
                for v in by_id.values() if isinstance(v, str)
                for ln in v.splitlines()):

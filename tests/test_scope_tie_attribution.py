@@ -7,8 +7,8 @@ around the diagnostic: the scope line above it (``src/store.c: In function
 here``). The build gate read the location alone and excused such an error as
 a sibling's, so a buffer that did not compile passed the whole-file gate.
 
-php-history-0028: an arity repair's first answer passed a pointer where a
-macro dereferences a value. The error sat in a header's macro body under the
+php-history-0028: a repaired call passed a pointer where a macro
+dereferences a value. The error sat in a header's macro body under the
 resolved file's own function, the gate recorded a pass, the repair landed on
 it, and the tree's build failed on that line a second later.
 """
@@ -175,49 +175,3 @@ def test_the_runner_keeps_the_line_for_the_merge(tmp_path):
     assert _classify_build_error_lines(
         [err], PATH, _group(tmp_path, HDR_ERR), repo_root=tmp_path
     ) == ([err], 0)
-
-
-def test_the_arity_rung_re_asks_when_the_build_fails_in_a_macro_body(
-        tmp_path, monkeypatch):
-    """The course of the stop, in synthetic code. The first answer fails the
-    build inside a header's macro, under the resolved file's own function:
-    the gate declines it and the rung spends its compiler-feedback re-ask
-    on a second answer, which compiles."""
-    import capybase.verification as V
-    from capybase.arity_repair import APPLIED, try_arity_repair
-    from tests.test_arity_repair import (
-        BUFFER, FAILURES, _Engine, _events, _orch, _reply, _unit)
-    rung_path = "ext/f.c"
-    first = _reply("const struct prop *p = resolve_prop(ref->prop, ref->name,\n"
-                   "\t\t\tce, HANDLE_OF(object));")
-    second = _reply("const struct prop *p = resolve_prop(ref->prop, ref->name,\n"
-                    "\t\t\tce, Z_OBJ_P(object));")
-    engine = _Engine([first, second])
-    orch = _orch(tmp_path, engine)
-    events: list = []
-    orch.verification = _engine(events)
-    macro_err = "inc/access.h:9:31: error: 'struct handle' has no member named 'ptr'"
-    builds = iter([
-        NS(returncode=1, stdout="", stderr=(
-            f"{tmp_path}/{rung_path}: In function 'second':\n"
-            f"{tmp_path}/{macro_err}\n"
-            "    9 | #define HANDLE_OF(o)   (o)->ptr\n"
-            "      |                         ^~~\n"
-            f"{tmp_path}/{rung_path}:30:17: note: in expansion of macro 'HANDLE_OF'\n"
-            f"make: *** [Makefile:4: f.o] Error 1\n")),
-        NS(returncode=0, stdout="", stderr=""),
-    ])
-    monkeypatch.setattr(V, "_run_shell_tree", lambda cmd, **kw: next(builds))
-    monkeypatch.setattr(V, "_compile_ccs", lambda whole, **kw: (True, "ok"))
-
-    out = try_arity_repair(orch, rung_path, "c", "int x;\n", [_unit()], [],
-                           BUFFER, NS(hard_failures=FAILURES), [])
-    assert out is not None
-    (landed, merged) = out
-    assert "HANDLE_OF(object)" not in merged and "Z_OBJ_P(object)" in merged
-    assert len(engine.asks) == 2
-    assert "has no member named 'ptr'" in engine.asks[1]
-    ev, = _events(orch, APPLIED)
-    assert ev["asks"] == 2 and ev["retried"] is True
-    # the caller writes and stages the landing
-    assert (tmp_path / rung_path).read_text() == BUFFER

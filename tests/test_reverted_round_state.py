@@ -5,17 +5,18 @@ one case, one day (php-history-0028, 2026-12-12).
 The text only went back. The unit pairs and the validation in the loop's
 hands stayed the discarded round's (15:05), so whatever followed the loop
 read one text and was handed the diagnostics of another: the final
-deterministic repair composed from the discarded pairs, and the surgical ask
-for a call whose argument count the compiler named was given the discarded
-buffer's diagnostic against the reverted text, found no such call, and
-declined without asking the model.
+deterministic repair composed from the discarded pairs, and the repair that
+asked the model for a call whose argument count the compiler named (since
+removed from the tree) was given the discarded buffer's diagnostic against
+the reverted text, found no such call, and declined without asking the
+model.
 
 And "fails harder" was read from the hard failures. The gate reports a
 failed build as ONE failure that carries the rest in its detail, so a round
 whose answer took the build from two errors to seven — adding a fault at
 another call — read as one failure before and one after and was kept
-(15:51). The surgical ask's right answer was then spliced into that buffer
-and declined for the fault the kept round had added.
+(15:51). A repair spliced into that buffer was then declined for the fault
+the kept round had added.
 """
 from __future__ import annotations
 
@@ -133,8 +134,8 @@ def _conflicted(tmp_path: Path) -> Path:
 def _drive(tmp_path, monkeypatch, gate):
     """The real step on a one-round repair budget: the first composition
     fails, the repair round's model answer is judged by ``gate``. Returns
-    what the arity door — the first door after the ladder, which takes the
-    loop's pairs, text and validation — was handed, with the journal's
+    what the first door after the ladder — the context merge, which takes
+    the loop's pairs, text and validation — was handed, with the journal's
     event names."""
     cfg = Config()
     cfg.model.model = "fake"
@@ -179,17 +180,17 @@ def _drive(tmp_path, monkeypatch, gate):
 
     monkeypatch.setattr(orch, "_guarded_whole_file_repair", model_answer)
     for door in ("_try_true_side_portfolio", "_try_side_takeover_rescue",
-                 "_try_context_merge", "_try_zero_resolution_round",
+                 "_try_zero_resolution_round",
                  "_try_context_fault_round", "_try_artifact_regeneration",
                  "_wholesale_winner_floor", "_f1_tier2_adjudicate"):
         monkeypatch.setattr(orch, door, lambda *a, **k: None)
 
-    def arity_door(path, language, original, units, accepted, buffer,
+    def merge_door(path, language, original, units, accepted, buffer,
                    file_validation, *rest, **kwargs):
         seen["door"] = (accepted, buffer, file_validation)
         return None
 
-    monkeypatch.setattr(orch, "_try_arity_repair", arity_door)
+    monkeypatch.setattr(orch, "_try_context_merge", merge_door)
     result = orch._resolve_step()
     kinds = [e.event_type for e in orch.journal.read_events()]
     return seen, result, kinds

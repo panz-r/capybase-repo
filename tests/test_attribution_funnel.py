@@ -504,10 +504,6 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # side-taken unit (side_take_reopen.py): every candidate decline
         # is journaled with its stage and reason; the landing shows as
         # side_take_reopened — admission telemetry, never a funnel stage
-        "arity_repair_declined",  # the compiler-named arity repair
-        # (arity_repair.py): every decline is journaled with its stage and
-        # reason; the landing shows as arity_repair_applied — admission
-        # telemetry, never a funnel stage
         "side_pick_declined",  # the side-pick rung's NAMED decline
         # (no_owning_unit): the pick changes the attributed unit only
         # — admission telemetry, never a funnel stage
