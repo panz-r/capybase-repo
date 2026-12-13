@@ -476,6 +476,47 @@ def test_line_repair_gate_still_passes_without_coherence_repair():
     assert rec["gate"] == "pass"
 
 
+def test_run_inner_skips_both_sides_line_check_when_step_already_continued():
+    """When _resolve_step already ran git rebase --continue (e.g.
+    patch_map_rescue or plan_rescue returning continued=True after passing
+    the suite gate), both_sides_line_check must not mutate and stage files
+    on top of the already-committed HEAD. When continued=False, it still runs."""
+    from capybase.orchestrator import StepResult
+
+    class _StopAfterCheck(Exception):
+        pass
+
+    def _run_with(continued: bool) -> list:
+        o = Orchestrator.__new__(Orchestrator)
+        o.step = 0
+        o.journal = _RecJ()
+        o._history_plan = object()
+        o.git = type("G", (), {
+            "rebase_in_progress": staticmethod(lambda: True),
+            "head_oid": staticmethod(lambda: "abc123"),
+            "_run_raw": staticmethod(lambda *a, **k: b""),
+        })()
+        o._preflight = lambda: (True, "")
+        o._reset_step_state = lambda: None
+        o._capture_both_sides_for_step = lambda: {"a.rs": (b"x\n", b"x\n")}
+        o._resolve_step = lambda: StepResult(
+            step_index=1, escalated=False, continued=continued)
+        o._semantic_capture_r = lambda r: None
+        o._accumulate_coverage_samples = lambda r: None
+        o._try_partial_transport = lambda r: None
+        seen = []
+        o._both_sides_line_check = lambda cap: seen.append(cap)
+        o._run_tests = lambda *a, **k: (_ for _ in ()).throw(_StopAfterCheck())
+        try:
+            o._run_inner()
+        except _StopAfterCheck:
+            pass
+        return seen
+
+    assert _run_with(continued=True) == []
+    assert _run_with(continued=False) == [{"a.rs": (b"x\n", b"x\n")}]
+
+
 def test_repair_helper_shapes():
     """RR57-08(b) truth-pass: the blank-between neighbors leg and the
     recovery of the exact RAW line with its indentation from the

@@ -10350,7 +10350,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # iMeta; int iGen;`, two `res = 0;`, and a `}` — every one
             # present in both sides); the census reads the event, nothing
             # gates on it.
-            self._both_sides_line_check(_both_sides)
+            # Skip when _resolve_step already ran git rebase --continue
+            # (patch_map_rescue / plan_rescue returning continued=True after
+            # passing the suite gate): mutating and staging after continue
+            # writes dirty changes on top of the already-committed HEAD.
+            if not result.continued:
+                self._both_sides_line_check(_both_sides)
             # Tests gate continue.
             test_ok = self._run_tests("pre_continue", result)
             if not test_ok and (
