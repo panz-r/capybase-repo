@@ -66,12 +66,12 @@ def _truncate_lines(text: str, max_lines: int = 5) -> str:
     # fence (everything after it rendered as code, headers included,
     # and layout-following models drifted). One closing fence
     # rebalances; an already-closed block is untouched. The opener
-    # test is fence_opens (the fence grammar's one home) — spelled
-    # here as a bare backtick prefix, a truncated ~~~ fence was never
-    # counted as open.
-    if sum(1 for ln in head
-           if fence_opens(ln)) % 2 == 1:
-        head.append("```")
+    # test is fence_opens (the fence grammar's one home), and the
+    # closer rides the same grammar: the token the last opener
+    # answered, since a backtick run does not close a tilde fence.
+    opened = [tok for ln in head if (tok := fence_opens(ln))]
+    if len(opened) % 2 == 1:
+        head.append(opened[-1])
     return "\n".join(head) + "\n..."
 
 

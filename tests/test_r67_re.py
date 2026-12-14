@@ -19,7 +19,7 @@ from capybase.conflict_model import (
     VerificationFailure,
 )
 from capybase.context_builder import ResolveContextBuilder
-from capybase.resolution_engine import build_repair_prompt
+from capybase.resolution_engine import _truncate_lines, build_repair_prompt
 
 _SECTION_HEAD = "### unresolved conflict regions in this file"
 _SECTION_TAIL = "say the failure belongs to the unresolved region."
@@ -107,3 +107,19 @@ def test_repair_region_spans_read_the_spliced_error_frame():
     assert "sit at/after line" not in section
     # the region still rides with its side heads
     assert "CURRENT side line 1: other_cur()" in section
+
+
+def test_truncation_closes_a_tilde_fence_with_tildes():
+    """A truncated head that opens a ~~~ fence is closed by a run of the
+    SAME fence character. A backtick run does not close a tilde fence:
+    appended after a cut ~~~ block, it left the rest of the prompt
+    inside the tilde fence with a stray backtick run inside it."""
+    head = "~~~rust\nfn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\nfn e() {}"
+    out = _truncate_lines(head, max_lines=5)
+    # the cut removes the body's tail with the fence still open; the
+    # appended closer is the opener's own token, before the "..."
+    assert out.endswith("~~~\n...")
+    assert "```" not in out
+    # the backtick case is untouched (the one the earlier law pinned)
+    back = "```rust\nfn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\nfn e() {}"
+    assert _truncate_lines(back, max_lines=5).endswith("```\n...")
