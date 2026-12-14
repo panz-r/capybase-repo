@@ -952,16 +952,3 @@ def test_case_timeout_default_is_2300():
     assert mm and int(mm.group(1)) == 2300
 
 
-
-
-def test_a_run_refused_for_want_of_a_compile_command_is_a_setup_failure():
-    """A C/C++ case whose tree this environment could not prepare names
-    no compile command, and the run entry refuses it before its first
-    model call. That is not a resolver outcome: it classifies with the
-    infrastructure failures, so summaries never count it as capability
-    (the verdict-less rows the harvest scripts already exclude)."""
-    from scripts.live_eval_realworld import _classify_terminal_reason
-    reason = ("no compile command for 2 C/C++ file(s) left unmerged "
-              "(src/a.c, src/b.c): a C/C++ file is judged only by a "
-              "command the project defines")
-    assert _classify_terminal_reason(reason) == "SETUP_FAILED"

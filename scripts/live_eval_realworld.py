@@ -1028,8 +1028,8 @@ class CaseResult:
     reason: str = ""
     verdict: str = ""  # PASS | WORKING | NEAR_MATCH | ORACLE_DIVERGENT | ESCALATE | ESCALATE_TOOLCHAIN | GATE_UNAVAILABLE | CASE_TIMEOUT
     # R-e: the era's configure RE-EXEC loop was killed at the prepare
-    # soft wall (CAPYBASE_PREPARE_SOFT_WALL) — the case then names no
-    # compile command and the run entry refuses it. The census class
+    # soft wall (CAPYBASE_PREPARE_SOFT_WALL) — the case is then era-dead
+    # at setup, its session never run. The census class
     # marker (environmental, distinct from resolver failures); stamped
     # post-execution by the _execute_case wrapper (_stamp_prepare_loop).
     prepare_loop: bool = False
@@ -1546,9 +1546,7 @@ def _classify_terminal_reason(
         completed its session (scoring builds blew the wall; S28-137)
       REPAIR_FAILURE      — whole-file repair couldn't resolve a unit
       TOOLCHAIN_ERA       — preflight: sides+oracle all fail the gate identically
-      SETUP_FAILED        — infrastructure/setup failure (not a resolver
-        outcome); also a run refused because no compile command stood for a
-        C/C++ file — the case's tree could not be prepared
+      SETUP_FAILED        — infrastructure/setup failure (not a resolver outcome)
       OTHER               — uncategorized
     """
     r = (reason or "").lower()
@@ -1580,7 +1578,7 @@ def _classify_terminal_reason(
     # clickhouse-0003 sat in the ESCALATE column for weeks on a
     # git-lock write failure; classified distinctly so summaries stop
     # counting infra as capability.
-    if r.startswith(_SETUP_FAILED_REASON_PREFIXES) or "no compile command" in r:
+    if r.startswith(_SETUP_FAILED_REASON_PREFIXES):
         return "SETUP_FAILED"
     if "too large" in r or "oversized" in r:
         return "OVERSIZED"
@@ -2378,10 +2376,10 @@ def _post_conflict_tail(case: Case, repo: Path,
                 # hard cap poisoned the case's gate) — UNBOUNDED up to
                 # the R-e SOFT WALL: the era's configure RE-EXEC loop
                 # (php-0014/0045/0094, 2298s+ to the case wall, the
-                # model never consulted) is killed at the ceiling, the
-                # gate degrades honestly (the S30-240 fallback below
-                # runs the session with the per-unit syntax gate), and
-                # the row carries loop_killed for the census.
+                # model never consulted) is killed at the ceiling; no
+                # build command then stands for the case and it is
+                # era-dead at setup, its session never run. The row
+                # carries loop_killed for the census.
                 proc = _run_shell_tree(prepare, cwd=str(repo),
                                        timeout=_PREPARE_SOFT_WALL)
                 prepare_ok = proc.returncode == 0
@@ -2425,31 +2423,16 @@ def _post_conflict_tail(case: Case, repo: Path,
                     print(
                         f"\n      [prepare SOFT WALL { _PREPARE_SOFT_WALL}s"
                         f" — the configure re-exec loop class; the case"
-                        f" names no compile command and the run refuses it]",
+                        f" is era-dead at setup]",
                         end="")
         # If prepare failed (missing autotools macros, no compiler, etc.),
-        # don't saddle the build gate with a command that can't work — it
-        # would reject every resolution, even perfect ones. Record ``true`` so
-        # _config_for sets no build command. No compile command then stands
-        # for the case's C/C++ files (unless a compile database does), and the
-        # run entry refuses the case before its first model call: a tree this
-        # environment could not prepare is not a verdict on any merge. The
-        # case classifies SETUP_FAILED, never a resolver outcome.
-        # Also verify the build directory exists when using cmake — a missing
-        # build/ dir causes a 900s timeout (cmake --build on a non-existent
-        # directory hangs or fails repeatedly inside the orchestrator loop).
-        if prepare_ok and "cmake --build" in build_cmd:
-            if not (repo / "build").is_dir():
-                prepare_ok = False
-        # Same honesty for make-based gates: a `make`/`make -jN` build
-        # command with no Makefile in the tree fails instantly with
-        # "No targets specified and no makefile found" — previously a
-        # poisoned hard failure in every Phase 2 verify. If prepare
-        # didn't actually leave a Makefile, degrade to "true": no compile
-        # command stands, and the run entry refuses the case up front.
-        if prepare_ok and build_cmd.strip().startswith("make"):
-            if not (repo / "Makefile").exists():
-                prepare_ok = False
+        # record ``true``: no build command stands for the case, and it is
+        # era-dead at setup — its session never runs (the guard in
+        # _execute_case). A prepare that succeeded leaves the build command
+        # as it stands, whatever files the tree holds: the harness does not
+        # look for a Makefile or a build directory. Whether the command can
+        # build the tree is what its exit code says; a tree it cannot build
+        # resolves nothing and ends era-dead like any other.
         _DETECTED_BUILD_CMD[case.id] = build_cmd if prepare_ok else "true"
         # Generate sqlite's derived headers (parse.h, opcodes.h, sqlite3.h,
         # keywordhash.h) after configure. These are needed by gcc -fsyntax-only
@@ -3192,7 +3175,8 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         # _DETECTED_BUILD_CMD). This handles C repos that changed build systems
         # across their history (cmake → autotools fallback). Falls back to the
         # per-dataset default from C_BUILD_COMMANDS, then "true" — which names
-        # no compile command: the run entry refuses such a case up front.
+        # no compile command: such a case is era-dead at setup and never
+        # reaches a session.
         cfg.tests.pre_continue = clamp_build_jobs(
             _DETECTED_BUILD_CMD.get(case.id)
             or C_BUILD_COMMANDS.get(case.dataset, "")
@@ -3464,11 +3448,12 @@ def _c_builds(repo: Path, case: Case,
             # The per-file target has no rule in this tree: sqlite names
             # its objects explicitly, so a file compiled through a
             # generated unit, or a header, has none. The targeted gate
-            # did not run. The session's own per-file probe reads this
-            # reply as not applicable (_run_raw_test), so the gate the
-            # resolver faced is the build the prepare step detected —
-            # the gate here too, then, as for a dataset without a
-            # template. Read as a build failed in sibling files only, it
+            # did not run. The session's own per-file seats take the
+            # full build's verdict on that reply too (_run_raw_test), so
+            # the gate the resolver faced is the build the prepare step
+            # detected — the gate here too, then, as for a dataset
+            # without a template. Read as a build failed in sibling
+            # files only, it
             # excused the shipped tree and the pristine baseline alike,
             # and cases whose suite had passed were ERA_DEAD,
             # "pristine_tree_does_not_build" (sqlite-history-0005..0007,
@@ -7400,10 +7385,6 @@ def _print_census(results_path: str) -> None:
         cat = _classify_ccs_parse_error(reason)
         if cat:
             return cat
-        # The run refused before its first model call: no compile command
-        # stood for a C/C++ file. The case's tree could not be prepared here.
-        if "no compile command" in reason:
-            return "no_compile_command"
         # Infrastructure / build-system categories
         if "build is not a directory" in reason or "cmake" in reason.lower():
             return "build_system_config"
