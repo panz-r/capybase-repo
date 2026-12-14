@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from capybase.adapters.language import is_header_path
 from capybase.decisions import (
     NONE_OF_THE_ABOVE,
     QUESTION_VERSION,
@@ -2088,7 +2089,7 @@ def _site_marker(repo_path: str) -> str:
     if _is_vendored(repo_path):
         return "[vendored]"
     p = (repo_path or "").lower()
-    if p.endswith((".h", ".hpp", ".hh")):
+    if is_header_path(repo_path):
         return "[header]"
     if p.endswith((".cpp", ".cc", ".cxx", ".c")):
         return "[impl]"

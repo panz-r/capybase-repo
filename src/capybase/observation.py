@@ -11,6 +11,7 @@ import re
 
 from dataclasses import dataclass, field
 
+from capybase.adapters.language import is_header_path
 from capybase.search_expansion import SearchExpander
 
 #: The bounded observation vocabulary. Each probe is a deterministic
@@ -117,7 +118,7 @@ class Observer:
         found = [{"repo_path": h.anchor.repo_path, "line": h.anchor.line,
                   "line_text": h.line_text}
                  for h in res.hits
-                 if h.anchor.repo_path.endswith((".h", ".hpp", ".hh"))]
+                 if is_header_path(h.anchor.repo_path)]
         return ObservationOutcome(
             observation=OBS_FIND_TARGET_ERA_DECLARATION, symbol=target,
             found=found,
