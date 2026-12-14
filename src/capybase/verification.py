@@ -7465,7 +7465,11 @@ def _pp_condition_signatures(masked_text: str) -> list[list[tuple[int, int]]]:
                 _next += 1
                 stack.append((_next, 0))
                 continue
-            if d in ("else", "elif"):
+            # C23/C++23's #elifdef/#elifndef ride the else arm — the
+            # balance's own law (_PP_ELSE_RE, RR21-58); without them the
+            # token never advances and alternative-arm definitions read
+            # as co-active.
+            if d in ("else", "elif", "elifdef", "elifndef"):
                 if stack:
                     _c, _t = stack[-1]
                     stack[-1] = (_c, _t + 1)

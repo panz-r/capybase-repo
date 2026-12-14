@@ -25,6 +25,7 @@ from capybase.orchestrator import (
 )
 from capybase.verification import (
     VerificationFailure,
+    _c_rawline_dupes,
     _preprocessor_imbalance_line,
     _try_balance_preprocessor,
 )
@@ -583,3 +584,29 @@ def test_rr21_58_elifdef_else_arm_and_continuation_rstrip():
     declines: list = []
     assert _try_balance_preprocessor(dropped_if, declines) is None
     assert declines and declines[-1] == "truncated_slice"
+
+
+def test_c_rawline_dupes_exclusive_across_c23_elif_arms():
+    """The duplicate scan's own spelling of the else-arm rule knew only
+    else|elif — the file's preprocessor balance treats #elifdef and
+    #elifndef as an else arm (same chain, next alternative), so two
+    definitions in legal alternative arms carried the SAME condition
+    signature, the exclusivity amnesty kept both rows, and the fallback
+    duplicate-definition check failed a file in which only one
+    definition is ever active. The balance side is pinned above
+    (RR21-58); this holds the duplicate-scan side of the same rule."""
+    two_arm = (
+        "#if HAVE_SSL\n"
+        "struct config{int a;};\n"
+        "#elifdef HAVE_TLS\n"
+        "struct config{int b;};\n"
+        "#endif\n"
+    )
+    assert _c_rawline_dupes(two_arm) is None
+    assert _c_rawline_dupes(two_arm.replace("#elifdef", "#elifndef")) is None
+    # the classic spellings never tripped — frozen
+    assert _c_rawline_dupes(
+        two_arm.replace("#elifdef HAVE_TLS", "#elif defined(HAVE_TLS)")
+    ) is None
+    assert _c_rawline_dupes(
+        two_arm.replace("#elifdef HAVE_TLS", "#else")) is None
