@@ -530,10 +530,10 @@ def test_the_embeddings_calibration_records_what_it_sets() -> None:
     cfg, _knobs, _report = apply_to_config(cfg, _resolved(
         embedding_min_similarity=0.42,
         embedding_calibration={"alpha": 0.9},
-        fusion_method="isr"))
+        fusion_method="dbsf"))
     assert cfg.memory.embedding_min_similarity == pytest.approx(0.42)
     assert cfg.memory.embedding_calibration == {"alpha": 0.9}
-    assert cfg.memory.fusion_method == "isr"
+    assert cfg.memory.fusion_method == "dbsf"
     for key in ("memory.embedding_min_similarity",
                 "memory.embedding_calibration",
                 "memory.fusion_method"):

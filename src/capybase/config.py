@@ -1099,6 +1099,13 @@ class StructuralConfig(_FloatWallBase):
 #: overrides this at runtime ("profile wins").
 DEFAULT_EMBEDDING_MIN_SIMILARITY = 0.35
 
+#: The valid hybrid-retrieval fusion methods, spelled ONCE: the config
+#: validator below (the TOML door) and the calibration profile's intake
+#: row (``RetrievalProfile.problems`` — the profile door) both read this
+#: tuple, so a value one door refuses is the same value the other
+#: refuses.
+FUSION_METHODS: tuple[str, ...] = ("rrf", "dbsf")
+
 
 class MemoryConfig(_FloatWallBase):
     """RAG experience replay: retrieve past successful merges as few-shot.
@@ -1176,9 +1183,10 @@ class MemoryConfig(_FloatWallBase):
         # no word of the substitution. Refuse the unknown choice at
         # load, like the retriever choice above (the unknown --task
         # precedent).
-        if v not in ("rrf", "dbsf"):
+        if v not in FUSION_METHODS:
             raise ValueError(
-                f"memory.fusion_method must be one of 'rrf', 'dbsf' "
+                f"memory.fusion_method must be one of "
+                f"{', '.join(repr(m) for m in FUSION_METHODS)} "
                 f"(got {v!r})")
         return v
     # Persisted vector cache for the embedding retriever.

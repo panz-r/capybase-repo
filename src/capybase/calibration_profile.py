@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from capybase.config import ModelConfig
+from capybase.config import FUSION_METHODS, ModelConfig
 from capybase.prompt_profile import DEFAULT_PROFILE, PromptProfile
 
 
@@ -172,6 +172,17 @@ class RetrievalProfile:
                 f"embedding_min_similarity={self.embedding_min_similarity} "
                 f"(must be a finite value in (0, 1] — the measured-floor "
                 f"domain; 0.0 admits every non-negative cosine)")
+        # memory.fusion_method's OTHER writer: the config validator
+        # refuses an unknown choice at the TOML door, but this value
+        # rides from_dict and apply_to_config assigns it onto the live
+        # config where no validator runs — an unknown choice would rank
+        # every hybrid retrieval by rrf, silently. Same tuple as the
+        # config door (FUSION_METHODS). The empty string is the absent
+        # marker (no method stated) and is not refused.
+        if self.fusion_method and self.fusion_method not in FUSION_METHODS:
+            out.append(
+                f"fusion_method={self.fusion_method!r} (must be one of "
+                f"{', '.join(repr(m) for m in FUSION_METHODS)})")
         return out
 
 

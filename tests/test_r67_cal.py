@@ -33,3 +33,39 @@ def test_r67_07_non_object_safety_section_fails_the_load():
         warnings.simplefilter("error")
         mp = ModelProfile.from_dict(dict(base))
     assert mp.safety.is_default
+
+
+# ---------------------------------------------------------------- 08
+
+def test_r67_08_profile_fusion_method_outside_the_two_choices_refused():
+    """memory.fusion_method was walled at the TOML door only: the config
+    validator refuses an unknown choice when the TOML loads, but the
+    calibration profile is the knob's other writer — from_dict took any
+    string, and the provider path assigns it onto the live config where
+    pydantic runs no validator on assignment. So the same typo the
+    config door refuses ("dbfs") loaded clean from a profile and every
+    hybrid retrieval ranked by rrf, silently, while the applied report
+    named the retrieval section. RetrievalProfile.problems() now
+    refuses anything outside the two choices, with the tuple spelled
+    once in the config module and read by both doors. The empty string
+    is the absent marker ("no method stated") and is not refused."""
+    import pytest
+
+    from capybase.calibration_profile import ModelProfile
+
+    base = {"model": "m1", "prompt": {},
+            "capability": {"max_tokens": 4096,
+                           "generation_timeout_seconds": 60}}
+    # the profile door takes the typo clean (red on the tree)
+    with pytest.warns(UserWarning, match="fusion_method"):
+        assert ModelProfile.from_dict(
+            {**base, "retrieval": {"fusion_method": "dbfs"}}) is None
+    # one tuple, two readers
+    from capybase.config import FUSION_METHODS
+    assert FUSION_METHODS == ("rrf", "dbsf")
+    from capybase.calibration_profile import RetrievalProfile
+    assert RetrievalProfile(fusion_method="dbfs").problems()
+    assert RetrievalProfile(fusion_method="isr").problems()
+    assert RetrievalProfile(fusion_method="").problems() == []
+    assert RetrievalProfile(fusion_method="rrf").problems() == []
+    assert RetrievalProfile(fusion_method="dbsf").problems() == []
