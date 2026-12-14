@@ -41,7 +41,8 @@ from capybase.conflict_model import (
 from capybase.brace_depth import agreed_arms_depth, depth_feedback, net_brace_depth
 from capybase.future_obligations import _KEY_RE as _EXTRACTOR_KEY_RE
 from capybase.provenance import provenance_mechanism
-from capybase.langs import DUPLICATE_CHECK_LANGUAGES, LITERAL_MASK_LANGUAGES, has_structural_tooling, is_c_family, is_cpp
+from capybase.langs import DUPLICATE_CHECK_LANGUAGES, LITERAL_MASK_LANGUAGES, STRUCTURAL_GATE_LANGUAGES, has_structural_tooling, is_c_family, is_cpp
+from capybase.adapters.language import extensions_of
 
 
 @dataclass
@@ -2522,10 +2523,18 @@ def _mask_strings_and_comments(
 #: rejects perfect merges because a code fence or template placeholder had an
 #: unbalanced brace (axum CHANGELOG.md ×4 at sim 1.000, sprint-16 census).
 #: Extensionless files (LICENSE, README, CHANGELOG) are not code either.
-_STRUCTURAL_CODE_EXTS = frozenset({
-    ".rs", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".ipp",
-    ".inl", ".py", ".pyi", ".java", ".go", ".ts", ".tsx", ".js", ".mjs",
-})
+#:
+#: The catalog's suffixes for the languages the gates cover
+#: (``langs.STRUCTURAL_GATE_LANGUAGES``), so a suffix the catalog gives one of
+#: them is gated the day it is listed — the hand-kept list carried two of
+#: JavaScript's four. The catalog's other families are not supported languages
+#: and are gated nowhere. Four suffixes the catalog does not name stay by
+#: hand, each source the gates read: ``.hxx`` (a C++ header spelling),
+#: ``.ipp`` and ``.inl`` (C++ implementation includes), ``.pyi`` (a Python
+#: stub).
+_STRUCTURAL_CODE_EXTS = frozenset(
+    extensions_of(*STRUCTURAL_GATE_LANGUAGES)
+    | {".hxx", ".ipp", ".inl", ".pyi"})
 
 
 def structural_gate_applies(path: str | None) -> bool:

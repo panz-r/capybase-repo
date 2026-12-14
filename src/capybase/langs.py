@@ -42,6 +42,17 @@ def has_structural_tooling(language: str | None) -> bool:
     return canonical_language(language) in STRUCTURAL_LANGUAGES
 
 
+#: Languages the language-structural gates cover (brace balance, the parse
+#: sanity checks). Their file suffixes, read from the language catalog, are
+#: what ``verification.structural_gate_applies`` admits. The catalog also
+#: parses ruby, csharp, kotlin, swift, scala, dart and php as brace or
+#: indentation families for the generic parser — they are not supported
+#: languages, and no structural gate covers them.
+STRUCTURAL_GATE_LANGUAGES = (
+    "python", "rust", "javascript", "typescript", "go", "java", "c", "cpp",
+)
+
+
 #: Languages where the literal repair uses MASKED parity (the language-aware
 #: masker handles quote-in-char-literal / apostrophe-in-comment correctly).
 #: Same value as DUPLICATE_CHECK_LANGUAGES today but they evolve for

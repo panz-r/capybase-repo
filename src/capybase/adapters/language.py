@@ -55,6 +55,11 @@ from typing import Any, Protocol
 # (indentation-delimited, ``#`` comments). ``None`` marks non-source languages
 # (text/config) that the extractor tags but the structural parser does not
 # handle — they have no family and never participate in brace/comment dispatch.
+#
+# An entry says how the generic parser reads a language's files; it is not a
+# claim that the language is supported. Ruby, C#, Kotlin, Swift, Scala, Dart
+# and PHP are parsed here as families and are not supported languages: the
+# language-structural gates cover ``langs.STRUCTURAL_GATE_LANGUAGES`` only.
 
 @dataclass(frozen=True)
 class LanguageSpec:
@@ -167,6 +172,17 @@ _DERIVED = _DerivedViews.build(_LANGUAGE_CATALOG)
 #: could drift from the family maps. ``conflict_extractor.detect_language`` and
 #: the abstract parser's family dispatch both read this.
 EXTENSION_TO_LANGUAGE: dict[str, str] = _DERIVED.extension_to_language
+
+
+def extensions_of(*language_ids: str) -> frozenset[str]:
+    """The catalog's file suffixes for ``language_ids``, folded to lower
+    case as the extension map's keys are. A language the catalog does not
+    list contributes nothing."""
+    wanted = {lid.strip().lower() for lid in language_ids}
+    return frozenset(
+        e.strip().lower()
+        for spec in _LANGUAGE_CATALOG if spec.language_id in wanted
+        for e in spec.extensions)
 
 #: The C-family declaration homes. Spelled beside the catalog (the
 #: extension authority) so the next header suffix lands in this file,

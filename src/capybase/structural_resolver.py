@@ -4352,6 +4352,13 @@ def _try_text_additive_union(unit, current: str, replayed: str) -> str | None:
     path = getattr(unit, "path", "") or ""
     if structural_gate_applies(path):
         return None  # code file — the code rules own it
+    # The gates' suffixes are not the whole of "code". A language the value
+    # rules class as code (`_CODE_LANGUAGES_FOR_TEXT_RULE`) that no
+    # structural gate covers — PHP, Kotlin, C# and their like, none of them
+    # supported languages — is still no place for a changelog's union: both
+    # sides' additions were spliced into one buffer as if they were entries.
+    if getattr(unit, "language", None) in _CODE_LANGUAGES_FOR_TEXT_RULE:
+        return None
     # Whole-file sides: the orchestrator stashes the pristine merge-index
     # texts in structural_metadata (marker units carry conflict-block-only
     # current/replayed; diffing a block vs the whole-file base reads as a

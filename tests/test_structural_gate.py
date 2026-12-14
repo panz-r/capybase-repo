@@ -122,6 +122,47 @@ def test_text_union_declines_code_files():
     assert got is None
 
 
+def test_text_union_declines_a_language_the_value_rules_call_code():
+    """The gates' suffix list is not the whole of "code": a language the
+    value rules class as code but no structural gate covers is still no
+    place for a prose union. Both sides' additions were spliced into one
+    buffer — the shape the rule has for changelogs — on source."""
+    from types import SimpleNamespace
+    from capybase.structural_resolver import _try_text_additive_union
+    base = "<?php\nfunction a() {}\n"
+    cur = base + "function b() {}\n"
+    rep = base + "function c() {}\n"
+    unit = SimpleNamespace(
+        path="src/app.php", language="php",
+        base=SimpleNamespace(text=base),
+        current=SimpleNamespace(text=cur),
+        replayed=SimpleNamespace(text=rep))
+    assert _try_text_additive_union(unit, cur, rep) is None
+
+
+def test_every_suffix_of_a_gated_language_is_gated():
+    """The gate's suffixes are the catalog's for the languages the
+    structural gates cover: a suffix the catalog gives one of them is
+    gated the day it is listed. The hand-kept list carried `.js` and
+    `.mjs` and neither of the catalog's other two JavaScript suffixes."""
+    from capybase.adapters.language import _LANGUAGE_CATALOG
+    from capybase.langs import STRUCTURAL_GATE_LANGUAGES
+    for spec in _LANGUAGE_CATALOG:
+        if spec.language_id in STRUCTURAL_GATE_LANGUAGES:
+            for ext in sorted(spec.extensions):
+                assert structural_gate_applies(f"src/a{ext}") is True, ext
+    assert structural_gate_applies("src/a.cjs") is True
+    assert structural_gate_applies("src/a.jsx") is True
+
+
+def test_an_unsupported_language_gets_no_structural_gate():
+    """The catalog parses other languages as brace families for the generic
+    parser. They are not supported languages, and no structural gate
+    covers them."""
+    for ext in (".php", ".kt", ".cs", ".rb", ".swift", ".scala", ".dart"):
+        assert structural_gate_applies(f"src/a{ext}") is False, ext
+
+
 def test_text_union_declines_real_rewrites():
     # tokio-0105: current rewrote (+726/-370) — deletions over budget.
     base = "\n".join(f"line {i}" for i in range(100))
