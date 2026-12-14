@@ -995,7 +995,6 @@ def build_comment_reconcile_prompt(
     replayed: str,
     lang: str,
     *,
-    attempt: int = 0,
     feedback: list | None = None,
 ) -> str:
     """Build the comment-reconciliation prompt (§8 of the design doc).
@@ -1012,11 +1011,11 @@ def build_comment_reconcile_prompt(
       ``build_repair_prompt``'s feedback threading: without it, the retry
       budget burns the same prompt against the same buffer.
 
-    The first iteration of the ORDINARY pass (``attempt=0, feedback=None``)
-    is byte-identical to the pre-G2 signature, so callers that haven't been
-    updated see no change. RR-N-13: feedback present AT attempt 0 renders
-    too — the jury re-loop's seed failures make attempt 0 a
-    prior-rejection iteration (the old ``attempt >= 1`` gate dropped them).
+    Without ``feedback`` the prompt is byte-identical to the pre-G2
+    rendering. RR-N-13: feedback present at the first attempt renders
+    too — the jury re-loop's seed failures make that first pass a
+    prior-rejection iteration (the old ``attempt >= 1`` gate dropped
+    them).
 
     The model returns a CommentPlan JSON; ``parse_resolution_json`` parses it.
     """
@@ -1088,10 +1087,10 @@ def build_comment_reconcile_prompt(
     if comment_lines:   # no degenerate empty sealed region
         lines.append(wrap_untrusted("\n".join(comment_lines)))
     # Prior-attempt feedback: the §9 verifier counterexamples from the previous
-    # iteration. Rendered only when feedback is non-empty — for the ordinary
-    # first pass that means attempt >= 1 (byte-identical to the legacy prompt
-    # at attempt 0); for the RR-N-13 jury re-loop the SEED failures make
-    # attempt 0 a prior-rejection iteration and the block renders there.
+    # iteration. Rendered only when feedback is non-empty — the ordinary
+    # first pass carries none (byte-identical to the legacy prompt); the
+    # RR-N-13 jury re-loop's SEED failures make even a first pass a
+    # prior-rejection iteration and the block renders there.
     if feedback:
         lines.extend([
             "",
@@ -1518,7 +1517,7 @@ def run_comment_cegis(
         attempts_made = attempt + 1
         prompt = build_comment_reconcile_prompt(
             frontier, current_buffer, base, current, replayed, lang,
-            attempt=attempt, feedback=feedback,
+            feedback=feedback,
         )
         # FR1b: capture the comment-model prompt.
         trace.append({"boundary": f"attempt_{attempt}", "kind": "prompt",

@@ -203,33 +203,11 @@ def test_apply_keep_is_noop():
 
 
 # ---------------------------------------------------------------------------
-# Attempt-aware prompt + feedback block (Part G2)
+# Feedback-block prompt (Part G2)
 # ---------------------------------------------------------------------------
 
 
-def test_build_prompt_first_attempt_is_byte_identical_to_legacy():
-    """The first iteration (attempt=0, feedback=None) produces the exact same
-    prompt as the pre-G2 signature — backward-compatible for any caller that
-    hasn't been updated."""
-    from capybase.comment_reconciler import build_comment_reconcile_prompt
-    base = "fn foo() {\n    // old\n    1\n}\n"
-    rep = "fn foo() {\n    // new\n    1\n}\n"
-    resolved = base
-    ledger = build_comment_ledger(base, base, rep, resolved, "rust")
-    frontier = _frontier(ledger)
-    # Old-style call (no attempt/feedback kwargs) and new-style with attempt=0
-    # and feedback=None must produce the same prompt.
-    legacy = build_comment_reconcile_prompt(
-        frontier, resolved, base, base, rep, "rust",
-    )
-    new_style = build_comment_reconcile_prompt(
-        frontier, resolved, base, base, rep, "rust",
-        attempt=0, feedback=None,
-    )
-    assert legacy == new_style
-
-
-def test_build_prompt_renders_feedback_block_on_second_attempt():
+def test_build_prompt_renders_feedback_block_when_feedback_present():
     """When feedback (from the §9 verifiers) is non-empty, the prompt includes
     a `### prior-attempt feedback` block with each failure's message — the
     counterexample the model must address on this attempt."""
@@ -246,20 +224,19 @@ def test_build_prompt_renders_feedback_block_on_second_attempt():
     )]
     prompt = build_comment_reconcile_prompt(
         frontier, resolved, base, base, rep, "rust",
-        attempt=1, feedback=feedback,
+        feedback=feedback,
     )
     assert "prior-attempt feedback" in prompt
     assert "REMOVED_CONST" in prompt
     assert "STALE_IDENTIFIER" in prompt
 
 
-def test_build_prompt_omits_feedback_block_on_first_attempt():
+def test_build_prompt_omits_feedback_block_without_feedback():
     """RR-N-13 adjusted the contract: the feedback block keys on feedback
-    PRESENCE, not the attempt counter. The ordinary first pass
-    (attempt=0, feedback=None) still omits it byte-identically; feedback
-    AT attempt 0 now renders — the jury re-loop's seed failures make
-    attempt 0 a prior-rejection iteration (the old attempt>=1 gate
-    dropped them and the re-loop started feedback-blind)."""
+    PRESENCE. The ordinary first pass (no feedback) still omits it
+    byte-identically; feedback on a first pass now renders — the jury
+    re-loop's seed failures make it a prior-rejection iteration (the old
+    attempt gate dropped them and the re-loop started feedback-blind)."""
     from capybase.comment_reconciler import build_comment_reconcile_prompt
     from capybase.comment_verifiers import CommentFailure, STALE_IDENTIFIER
     base = "fn foo() {\n    // old\n    1\n}\n"
@@ -270,16 +247,16 @@ def test_build_prompt_omits_feedback_block_on_first_attempt():
     # The ordinary first pass: no feedback → no block (byte-identical).
     prompt = build_comment_reconcile_prompt(
         frontier, resolved, base, base, rep, "rust",
-        attempt=0, feedback=None,
+        feedback=None,
     )
     assert "prior-attempt feedback" not in prompt
-    # The seeded re-loop: feedback at attempt 0 RENDERS (RR-N-13).
+    # The seeded re-loop: feedback on the first pass RENDERS (RR-N-13).
     feedback = [CommentFailure(
         kind=STALE_IDENTIFIER, lineage_id="LC1", message="should appear",
     )]
     prompt = build_comment_reconcile_prompt(
         frontier, resolved, base, base, rep, "rust",
-        attempt=0, feedback=feedback,
+        feedback=feedback,
     )
     assert "prior-attempt feedback" in prompt
     assert "should appear" in prompt
