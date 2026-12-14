@@ -4080,6 +4080,55 @@ def _missing_symbol_decl_guard(failures) -> str:
         "guessed type breaks the build differently. Fix ONLY the merge code.\n")
 
 
+def _repair_error_line_note(
+    unit: ConflictUnit,
+    candidate: CandidateResolution,
+    failures: Iterable[VerificationFailure],
+) -> str:
+    """When a reported error line for ``unit.path`` falls inside the previous
+    attempt's file-line span, tell the model the snippet's file-line range and
+    quote the failing line(s) so large snippets (e.g. 95-line tables) do not
+    need line-number prefixes inside the code block (redis-history-0051)."""
+    text = getattr(candidate, "resolved_text", None) or ""
+    if not text or unit.marker_span is None:
+        return ""
+    cand_lines = text.split("\n")
+    if cand_lines and cand_lines[-1] == "":
+        cand_lines.pop()
+    if not cand_lines:
+        return ""
+    start_1 = unit.marker_span[0] + 1
+    judged = getattr(unit, "_composed_worktree_text", None)
+    if isinstance(judged, str) and judged:
+        jlines = judged.split("\n")
+        n = len(cand_lines)
+        hits = [i for i in range(len(jlines) - n + 1)
+                if jlines[i] == cand_lines[0] and jlines[i:i + n] == cand_lines]
+        if len(hits) == 1:
+            start_1 = hits[0] + 1
+    end_1 = start_1 + len(cand_lines) - 1
+    from capybase.context_builder import SharedBuilderCore
+    matched: list[int] = []
+    seen: set[int] = set()
+    for f in failures or ():
+        if getattr(f, "validator", None) == "coherence":
+            continue
+        ln = SharedBuilderCore.parse_failure_line(f, path=unit.path)
+        if ln is not None and start_1 <= ln <= end_1 and ln not in seen:
+            seen.add(ln)
+            matched.append(ln)
+            if len(matched) >= 3:
+                break
+    if not matched:
+        return ""
+    rows = [f"\nNote: YOUR PREVIOUS ATTEMPT above spans file lines {start_1}-{end_1}."]
+    for ln in matched:
+        excerpt = cand_lines[ln - start_1].strip()[:140]
+        rows.append(
+            f"  - line {ln} (snippet line {ln - start_1 + 1}): {excerpt}")
+    return "\n".join(rows) + "\n"
+
+
 def build_repair_prompt(
     unit: ConflictUnit,
     context: ContextBundle,
@@ -4351,6 +4400,7 @@ def build_repair_prompt(
     # subsequent code far more likely to actually address the failure instead of
     # regenerating the same mistake. The plan is emitted in a `plan` field the
     # candidate parser ignores, so it doesn't change the resolved_text contract.
+    _err_line_note = _repair_error_line_note(unit, candidate, failures)
     return f"""Your previous merge attempt had errors. Fix the SPECIFIC errors in
 your code below — do not rewrite from scratch unless necessary. Keep all parts
 that were correct; change only what the validator flagged.
@@ -4368,7 +4418,7 @@ YOUR PREVIOUS ATTEMPT (needs fixing):
 {candidate.resolved_text}
 
 ### validator feedback (fix these specific issues)
-{feedback}{unresolved_block}
+{feedback}{_err_line_note}{unresolved_block}
 {_decl_guard}
 {_side_note}
 {_side_pref}

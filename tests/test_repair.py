@@ -1017,3 +1017,42 @@ def test_rr19_41_deletion_span_is_the_survivor_anchor():
     c3 = "b\nc\n"
     e3 = edits_from_diffs({"u.py": t3}, {"u.py": c3})[0]
     assert e3.span[0] >= 1, e3.span  # never 1-based line 0
+
+
+def test_repair_prompt_locates_error_line_inside_previous_attempt():
+    """redis-history-0051: when a repair snippet spans dozens of lines
+    (e.g. a 95-line table at file lines 704-798) and the compiler reports
+    an error at file line 763, the repair prompt must tell the model the
+    snippet's file-line span and quote the exact failing line — without
+    mutating YOUR PREVIOUS ATTEMPT's heading or adding line prefixes that
+    a model could echo into resolved_text. Foreign-file errors must not
+    point into the snippet."""
+    rows = [f'    {{"cmd{i}", cmd{i}Fn, 2, 0, NULL}},' for i in range(95)]
+    rows[59] = '    {"badcmd", badFn, -4, 0},'  # file line 704 + 59 = 763
+    table = "\n".join(rows) + "\n"
+    unit = _unit()
+    unit.path = "redis.c"
+    unit.language = "c"
+    unit.marker_span = (703, 797)  # 0-based -> file line 704
+    cand = _candidate(text=table)
+    fails = [
+        VerificationFailure(
+            validator="syntax", severity="error",
+            message="redis.c:763:18: error: initialization from incompatible type",
+        )
+    ]
+    prompt = build_repair_prompt(unit, _ctx(), cand, fails)
+    assert "YOUR PREVIOUS ATTEMPT (needs fixing):" in prompt
+    assert "704-798" in prompt
+    assert "line 763" in prompt
+    assert '{"badcmd", badFn, -4, 0},' in prompt.split("validator feedback")[1]
+
+    # Foreign-file error at the same line number must NOT point into redis.c.
+    foreign = [
+        VerificationFailure(
+            validator="syntax", severity="error",
+            message="adlist.h:763:18: error: unknown member",
+        )
+    ]
+    prompt_foreign = build_repair_prompt(unit, _ctx(), cand, foreign)
+    assert "704-798" not in prompt_foreign
