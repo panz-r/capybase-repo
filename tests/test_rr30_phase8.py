@@ -67,8 +67,8 @@ def _s27_ctx(base, cur, rep, path="Cargo.toml", lang="toml"):
 
 _S27_TABLE = (
     '[features]\nalpha = ["a"]\nbeta = ["a", "b"]\n',
-    '[features]\nalpha = ["a", "c"]\nbeta = ["a", "b", "c"]\n',
-    '[features]\nalpha = ["a", "z"]\nbeta = ["a", "b", "d"]\n',
+    '[features]\nalpha = ["c"]\nbeta = ["x"]\n',
+    '[features]\nalpha = ["z"]\nbeta = ["y"]\n',
 )
 
 
