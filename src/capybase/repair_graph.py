@@ -298,10 +298,6 @@ class RepairGraph:
         lst = self._entity_spans.get((path, sym)) or []
         return lst[0][1] if lst else None
 
-    def _spans_for(self, path: str, sym: str) -> list[tuple[int, int]]:
-        """RR37-36: EVERY same-named entity's span."""
-        return [sp for _k, sp in self._entity_spans.get((path, sym)) or []]
-
     # -- construction -----------------------------------------------------
 
     def add_node(self, kind: str, key: str) -> Node:

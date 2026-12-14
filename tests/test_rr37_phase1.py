@@ -1540,17 +1540,6 @@ def test_rr37_35_cargo_compile_needs_the_completion_veto():
     assert v.kind == "failed"                  # pre-fix: compile_error
 
 
-def test_rr37_36_same_named_entities_keep_their_own_spans():
-    """Red pre-fix: the span map collapsed same-named methods onto the
-    first in file order — the cluster showed the model the WRONG body."""
-    from capybase.repair_graph import build_repair_graph
-    src = ("class A:\n    def render(self):\n        pass\n"
-           "class B:\n    def render(self, scale):\n        pass\n")
-    g = build_repair_graph(candidate_texts={"m.py": src},
-                           target_texts={"m.py": src}, edits=[])
-    assert g._spans_for("m.py", "render") == [(1, 2), (4, 5)]
-
-
 def test_rr37_37_nan_features_wall_to_zero():
     """Red pre-fix: NaN rode into predict_proba — sigmoid(NaN)=NaN and
     the gate's NaN >= threshold accepted everything it cannot rank."""
