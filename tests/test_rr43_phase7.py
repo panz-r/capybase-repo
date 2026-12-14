@@ -142,10 +142,15 @@ def test_rr43_36_hostile_path_worktree_clean_completes(tmp_path):
         subprocess.run = _orig
     # the probe completes (a Path or None), never a decode crash
     assert cd is None or isinstance(cd, Path)
-    # and the four git seats carry the decode law (same UTF-8-mode
-    # caveat — the source shape is the pin this box can drive)
+    # and the git seats carry the decode law (same UTF-8-mode caveat —
+    # the source shape is the pin this box can drive): every git output
+    # the module reads is path-valued and goes through os.fsdecode — the
+    # common dir, the worktree's path, the rebase-state path and the
+    # worktree list — and the abort seats read a returncode alone and
+    # decode nothing; no git call in the module is a bare subprocess.run
     csrc = (REPO / "src" / "capybase" / "cleanup.py").read_text()
-    assert csrc.count('errors="replace"') >= 4
+    assert csrc.count("os.fsdecode(") >= 4
+    assert "subprocess.run(" not in csrc
 
 
 def test_rr43_37_hostile_include_returns_false_not_crash(tmp_path):
