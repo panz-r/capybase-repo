@@ -17,10 +17,11 @@ and two C++ cases exercising the g++ path.
 Every case is a single-hunk conflict producing exactly one conflict block (the
 ``build_markers`` + ``_span`` contract). ``expected_resolved`` / ``broken_resolved``
 are block-interior text — exactly what replaces the marker span, not the whole
-file. Cases are standalone ``-fsyntax-only`` compilations (no build system, no
-scaffold) so they need no ``Cargo.toml``/``lib.rs`` analog — the ``needs_cargo``
-/ ``scaffold`` / ``edition`` / ``shadow_test`` fields of ``RustConflict`` are
-omitted (they would always be False/empty).
+file. Each case is one self-contained file whose compile command is a single
+``-fsyntax-only`` line (no build system, no scaffold), so the cases need no
+``Cargo.toml``/``lib.rs`` analog — the ``needs_cargo`` / ``scaffold`` /
+``edition`` / ``shadow_test`` fields of ``RustConflict`` are omitted (they
+would always be False/empty).
 
 Complemented later by repo-mined C/C++ conflicts (the
 ``test_realworld_conflicts.py`` / external-dataset path), as was done for rust.

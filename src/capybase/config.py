@@ -509,22 +509,30 @@ class ValidationConfig(_FloatWallBase):
     rust_suppress_codes: list[str] = []
     # C/C++ compile floor (gcc/clang -fsyntax-only). Mirrors the Rust fields
     # above: a per-unit validator (Phase A) catches parse errors in the CEGIS
-    # loop; a whole-file gate (Phase B) runs on the spliced TU. ``cc_path`` /
-    # ``cxx_path`` select the compiler (gcc/g++ primary; clang/clang++ also
-    # work — the resolver honors whichever is on PATH). ``c_std`` / ``cpp_std``
-    # set the ``-std=`` flag; defaults (c11 / c++17) are widely supported
-    # baselines. Degrades to "not checked" (never crashes) when the compiler is
-    # absent — the same graceful-degrade contract as rustc.
+    # loop on a conflict fragment. The whole-file gate (Phase B) does not
+    # stand on these: it judges the spliced file by the project's own compile
+    # command (``cc_build_command`` below, or a compile database) and refuses
+    # the file when none stands — a single file compiled alone is a syntax
+    # check, never the answer to whether it builds in its project. What is
+    # left for these fields beside the unit validator is the syntax pre-check
+    # ahead of a build. ``cc_path`` / ``cxx_path`` select the compiler
+    # (gcc/g++ primary; clang/clang++ also work — the resolver honors
+    # whichever is on PATH). ``c_std`` / ``cpp_std`` set the ``-std=`` flag;
+    # defaults (c11 / c++17) are widely supported baselines. Degrades to
+    # "not checked" (never crashes) when the compiler is absent — the same
+    # graceful-degrade contract as rustc.
     cc_path: str = "gcc"
     cxx_path: str = "g++"
     c_std: str = "c11"
     cpp_std: str = "c++17"
     # When set, the whole-file C/C++ verify_file branch runs this build command
-    # in the repo dir (save/write/restore the resolved file) instead of
-    # standalone gcc -fsyntax-only. The authoritative oracle for real-world C
-    # (resolves sibling #include headers standalone gcc can't). Empty (default)
-    # = standalone gcc (the existing behavior). The orchestrator propagates
-    # ``tests.pre_continue`` here automatically for C/C++ languages.
+    # in the repo dir (save/write/restore the resolved file): the oracle for
+    # real-world C, which resolves sibling #include headers the way the
+    # project does. Empty (default) = no build command: a C/C++ file is then
+    # judged by its compile database entry alone, and with neither the gate
+    # REFUSES the file (no compile command, no verdict). The orchestrator
+    # propagates ``tests.pre_continue`` here automatically for C/C++
+    # languages.
     cc_build_command: str = ""
     # Build-target narrowing template for C/C++ per-file verification. When
     # set, verify_file formats this with the conflict file's stem and runs

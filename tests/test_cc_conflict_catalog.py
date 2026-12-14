@@ -3,8 +3,8 @@
 Mirrors ``tests/test_rust_conflict_catalog.py``: three parametrized test sets
 driven by ``CC_CONFLICTS``.
 
-- **Accept** — the known-good merge (``expected_resolved``) passes the gcc/g++
-  compile floor (``syntax_checked is True`` and ``res.passed``).
+- **Accept** — the known-good merge (``expected_resolved``) passes its compile
+  command (``syntax_checked is True`` and ``res.passed``).
 - **Reject** — the known-broken merge (``broken_resolved``) is caught as a
   syntax hard failure.
 - **Well-formed** (toolchain-free) — ``build_markers`` yields exactly one marker
@@ -17,11 +17,15 @@ only one toolchain is present.
 
 The catalog path uses ``verify_file`` against ``build_markers`` output written
 into ``tmp_path`` — no real git repo, no rebase (that's the separate conftest
-end-to-end path).
+end-to-end path). Each case's compile command is one ``compile_commands.json``
+entry in that ``tmp_path``: the gate judges a C/C++ file only by a command the
+project defines, and a self-contained catalog file's project is exactly one
+entry.
 """
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -53,6 +57,11 @@ def _span(original: str) -> tuple[int, int]:
 def _verify(conflict: CConflict, resolved: str, tmp_path: Path):
     """Run verify_file on a catalog case with a given resolved span text."""
     original = build_markers(conflict.base, conflict.current, conflict.replayed)
+    compiler, std = (("g++", "c++17") if conflict.language == "cpp"
+                     else ("gcc", "c11"))
+    (tmp_path / "compile_commands.json").write_text(json.dumps([{
+        "directory": str(tmp_path), "file": conflict.path,
+        "command": f"{compiler} -std={std} -fsyntax-only {conflict.path}"}]))
     eng = VerificationEngine.default(ValidationConfig())
     (tmp_path / conflict.path).parent.mkdir(parents=True, exist_ok=True)
     return eng.verify_file(
@@ -77,7 +86,7 @@ def _compiler_for(conflict: CConflict) -> str | None:
     "conflict", CC_CONFLICTS, ids=[c.id for c in CC_CONFLICTS],
 )
 def test_cc_conflict_expected_resolved_passes(conflict: CConflict, tmp_path):
-    """The catalog's known-good merge passes the gcc/g++ compile floor."""
+    """The catalog's known-good merge passes its compile command."""
     if _compiler_for(conflict) is None:
         pytest.skip(f"{conflict.language} compiler not installed")
     res = _verify(conflict, conflict.expected_resolved, tmp_path)

@@ -164,11 +164,14 @@ def test_rr40_06_sibling_resolutions_and_glue_are_accounted():
 
 @pytest.mark.skipif(shutil.which("g++") is None or shutil.which("gcc") is None,
                     reason="drives the real compilers")
-def test_rr40_10_default_no_oracle_path_parses_cpp_header_as_cpp(tmp_path):
-    """The DEFAULT path (no compile_commands, no build command) still
-    compiled a C++ .h header as gcc/c11/.c after the round — the
-    report's exact harm, on the primary path (the round fixed only the
-    infra-death fallback)."""
+def test_rr40_10_the_syntax_pre_check_parses_a_cpp_header_as_cpp(tmp_path):
+    """A C++ .h header that the conflict language calls "c" must be
+    compiled as C++ wherever a single file is compiled. The seat that
+    still compiles a file alone is the syntax pre-check ahead of a build:
+    gcc -std=c11 rejected ``template<...>``, ``namespace`` and ``std::``
+    on sight, failing PASSING C++ candidates at the syntax gate. (The
+    old default path — no compile database, no build command — is a
+    refusal now; nothing is compiled there to get wrong.)"""
     import capybase.verification as V
     from capybase.verification import ValidationConfig, VerificationEngine
     seen: list = []
@@ -180,8 +183,8 @@ def test_rr40_10_default_no_oracle_path_parses_cpp_header_as_cpp(tmp_path):
 
     V._compile_ccs = _rec
     try:
-        eng = VerificationEngine.default(ValidationConfig())
-        eng.config.require_syntax_if_supported = True
+        eng = VerificationEngine.default(
+            ValidationConfig(cc_build_command="true"))
         hdr = ("#pragma once\nnamespace buf {\n"
                "template<typename T> class Buffer { T* data; };\n}\n")
         r = eng.verify_file("include/buffer.h", "c", hdr, [],

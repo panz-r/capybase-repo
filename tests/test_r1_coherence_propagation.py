@@ -67,7 +67,21 @@ def _verify_py(tmp_path, resolved: str):
     )
 
 
-def _verify_c(tmp_path, resolved: str):
+def _compile_database(tmp_path, path: str) -> None:
+    """One compile database entry: the project's own compile command for
+    the file. The gate judges a C/C++ file only by a command the project
+    defines."""
+    import json
+    (tmp_path / "compile_commands.json").write_text(json.dumps([{
+        "directory": str(tmp_path), "file": path,
+        "command": f"gcc -std=c11 -fsyntax-only {path}"}]))
+
+
+def _verify_c(tmp_path, resolved: str, *, compile_command: bool = True):
+    """The C splice through the gate. ``compile_command=False`` leaves the
+    file with no compile command at all."""
+    if compile_command:
+        _compile_database(tmp_path, "src/f.c")
     eng = VerificationEngine.default(ValidationConfig())
     return eng.verify_file(
         "src/f.c", "c", _C_ORIG, [(_span(_C_ORIG), resolved)],
@@ -101,15 +115,15 @@ def test_resolved_text_none_when_no_repair(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 2. Fail-closed: repaired + unverifiable (no compiler) is NOT accepted.
+# 2. Fail-closed: repaired + unverifiable is NOT accepted.
 # ---------------------------------------------------------------------------
 
-def test_repaired_without_compiler_fails_closed(tmp_path, monkeypatch):
-    import capybase.adapters.lsp as lsp_mod
-    # No build command is configured by default; remove the C compiler so
-    # the standalone gcc fallback cannot run either → syntax not checked.
-    monkeypatch.setattr(lsp_mod, "_resolve", lambda _name: None)
-    res = _verify_c(tmp_path, _C_RESOLVED_UNCLOSED)
+def test_repaired_without_a_compile_command_fails_closed(tmp_path):
+    """No compile command stands for the file: nothing can verify the
+    repaired buffer, and the gate refuses it — the refusal and the R1
+    fail-closed note both stand. (The gate no longer improvises a
+    single-file compile to verify it with.)"""
+    res = _verify_c(tmp_path, _C_RESOLVED_UNCLOSED, compile_command=False)
     assert res.features.get("coherence_repair_applied"), res.features
     assert not res.features.get("syntax_checked"), res.features
     assert not res.passed, "repaired candidate accepted without verification"
@@ -118,13 +132,15 @@ def test_repaired_without_compiler_fails_closed(tmp_path, monkeypatch):
         "without compiler verification" in f.message
         for f in res.hard_failures
     ), [f.message for f in res.hard_failures]
+    assert any("no compile command" in f.message for f in res.hard_failures)
 
 
 def test_repaired_with_compiler_passes_when_verified(tmp_path):
-    """Sanity: with gcc present the repaired C buffer is compiler-backed.
+    """Sanity: with gcc present the repaired C buffer is compiler-backed
+    by the file's own compile command.
 
     Skips when gcc is unavailable so the fail-closed test above stays the
-    authoritative no-tool path."""
+    authoritative no-command path."""
     import shutil
     if shutil.which("gcc") is None:
         import pytest
@@ -172,8 +188,14 @@ _C_DEAD_BRANCH_SPLICED = _C_DEAD_BRANCH_ORIG.replace(
 )
 
 
-def _verify_c_text(tmp_path, original, resolved):
-    eng = VerificationEngine.default(ValidationConfig())
+# The project's build IS this file's compile: a real compiler reading the
+# file the gate wrote at its real path. (The gate refuses a C file for
+# which no compile command stands, so these tests name one.)
+_C_BUILD = "gcc -std=c11 -fsyntax-only src/f.c"
+
+
+def _verify_c_text(tmp_path, original, resolved, build: str = _C_BUILD):
+    eng = VerificationEngine.default(ValidationConfig(cc_build_command=build))
     return eng.verify_file(
         "src/f.c", "c", original, [(_span(original), resolved)],
         repo_root=str(tmp_path),

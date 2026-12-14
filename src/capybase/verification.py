@@ -194,11 +194,12 @@ class ValidationConfig:
     c_std: str = "c11"
     cpp_std: str = "c++17"
     # When set, the whole-file C/C++ verify_file branch runs this build command
-    # in the repo dir (save/write/restore the resolved file) instead of
-    # standalone gcc -fsyntax-only. The authoritative oracle for real-world C
-    # (resolves sibling #include headers standalone gcc can't). Empty (default)
-    # = standalone gcc (the existing behavior). Set by the orchestrator from
-    # tests.pre_continue, or by the live-eval driver from C_BUILD_COMMANDS.
+    # in the repo dir (save/write/restore the resolved file): the oracle for
+    # real-world C, which resolves sibling #include headers the way the
+    # project does. Empty (default) = no build command: a C/C++ file is then
+    # judged by its compile database entry alone, and with neither the gate
+    # REFUSES the file. Set by the orchestrator from tests.pre_continue, or
+    # by the live-eval driver from C_BUILD_COMMANDS.
     cc_build_command: str = ""
     # S28-345 sequenced syntax-first preflight (mirrors config.ValidationConfig
     # — the config twin is the LIVE flag, default True since the pilot
@@ -8641,9 +8642,9 @@ def _try_compile_commands(
     if _cc_include_resolution_failure(err):
         # RR39-04: the None hole is a verdict LAUNDERING seat when the
         # missing include is the MERGE'S OWN. A None ("check mis-ran")
-        # unfences the standalone arm, whose out-of-context tolerance
-        # list excuses the identical "fatal error: ...: No such file"
-        # class wholesale — and with no build command configured the
+        # used to unfence a standalone compile, whose out-of-context
+        # tolerance list excused the identical "fatal error: ...: No such
+        # file" class wholesale — and with no build command configured the
         # candidate-introduced broken include shipped
         # passed: True / syntax_passed: True while the pre-merge text
         # carried the header the flags resolve fine. The include's
@@ -11029,27 +11030,31 @@ class VerificationEngine:
         elif is_c_family(language):
             # UNKNOWN is not pass (P3-slice): the vanished-tool path marks it
             # (the init itself moved to the dispatch head — RR39-22).
-            _cc_syntax_tool = None
-            _cc_syntax_ms = None
             # S30-4a: the infra-signature abstention state (None when the
             # build gate never abstained) — the probe census reads it at
             # the branch tail.
             _build_infra_abstain: str | None = None
-            # C/C++ whole-file verification. Two paths:
+            # C/C++ whole-file verification. One oracle: a compile command
+            # the project itself defines —
             #
-            # 1. When a user-supplied build command (``cc_build_command``) is
-            #    configured: write the resolved file to its real path in the repo
-            #    and run the build (make/cmake) there — the authentic whole-tree
-            #    oracle. This resolves sibling ``#include`` headers standalone
-            #    gcc can't (``server.h``, ``sqliteInt.h``), which the live-eval
-            #    proved is the only honest signal for real-world C. Mirrors the
-            #    cargo/clippy save-write-restore dance.
-            # 2. Fallback (no build command, e.g. loose files / no build system):
-            #    standalone ``gcc``/``g++ -fsyntax-only`` on the spliced file. A
-            #    missing compiler → "not checked" (never a false fail).
+            # 1. the compile database's entry for the file (``-fsyntax-only``
+            #    under the project's own flags), when there is one; else
+            # 2. the user-supplied build command (``cc_build_command``): write
+            #    the resolved file to its real path in the repo and run the
+            #    build (make/cmake) there — the authentic whole-tree oracle,
+            #    which resolves sibling ``#include`` headers the way the
+            #    project does. Mirrors the cargo/clippy save-write-restore
+            #    dance.
             #
-            # No semantic filter here: the whole file has full translation-unit
-            # context (in either path), so an undeclared identifier IS a real
+            # With neither, the file is REFUSED (the arm below): a single
+            # file compiled alone is a syntax check at best and was never
+            # able to answer whether the file builds in its project. The
+            # only single-file compile left in this arm is the syntax
+            # pre-check ahead of a full build — a parse failure there saves
+            # the build, and its pass decides nothing.
+            #
+            # No semantic filter on the verdicts: the whole file has full
+            # translation-unit context, so an undeclared identifier IS a real
             # defect (mirrors how the cargo path doesn't suppress E0432).
             build_cmd = self.config.cc_build_command or ""
             # Build-target narrowing: if a target template is configured,
@@ -11061,7 +11066,7 @@ class VerificationEngine:
             target_tmpl = getattr(self.config, "cc_build_target_template", "") or ""
             # Don't use build-target narrowing for header files — headers
             # aren't compiled to objects (make vdbe.lo has no rule for vdbe.h).
-            # The full build or gcc fallback handles headers correctly.
+            # The full build handles headers correctly.
             if target_tmpl and not path.endswith((".h", ".hpp", ".hh", ".hxx")):
                 _stem = Path(path).stem
                 try:
@@ -11078,34 +11083,26 @@ class VerificationEngine:
             _cc_result = _try_compile_commands(
                 repo_root, path, whole, language, original_text=original)
             _cc_skip_build = False
-            # RR-N-02: a compile_commands VERDICT (either way) fences
-            # the standalone-gcc fallback below — the standalone runs
-            # with no project flags and an out-of-context tolerance
-            # list that both erased real cc failures and overwrote
-            # real cc passes with spurious ones. The cc-FAIL →
+            # A compile_commands VERDICT (either way) is the file's
+            # oracle: the project's own flags decided. The cc-FAIL →
             # full-build fallthrough stays (deliberate: better
-            # diagnostics); only the STANDALONE is fenced.
+            # diagnostics from the build).
             _cc_done = _cc_result is not None
             if _cc_result is not None:
                 _cc_ok, _cc_msg = _cc_result
                 syntax_checked = True
                 syntax_ok = _cc_ok
-                # RR-N-02: the tool stamp (absent until now — the
-                # S30-151a guard could not even name this oracle).
-                # The build branch re-stamps over it when it runs
-                # (it then owns the final verdict).
+                # The tool stamp names the oracle that decided. The
+                # build branch re-stamps over it when it runs (it then
+                # owns the final verdict).
                 features["syntax_tool"] = "compile_commands"
                 if _cc_ok:
                     features["syntax_checked"] = True
                     features["syntax_passed"] = True
                     _cc_skip_build = True  # skip the full build
                 elif not build_cmd:
-                    # RR-N-02 (the fence's other half): with no build
-                    # to supersede it, the cc failure IS the verdict —
-                    # the standalone used to run here and excuse it
-                    # away; nothing converted the standing failure
-                    # into a hard one. Append it exactly as the
-                    # standalone branch would have.
+                    # With no build to supersede it, the cc failure IS
+                    # the verdict: append it as a hard failure.
                     features["syntax_checked"] = True
                     if self.config.require_syntax_if_supported:
                         hard.append(
@@ -11908,113 +11905,31 @@ class VerificationEngine:
                             )
                         )
             elif not _cc_done:
-                # RR-N-02: the standalone gcc fallback is the NO-oracle
-                # fallback — it runs ONLY when compile_commands produced
-                # no verdict and no build command is configured. The old
-                # bare `else` ran it after EVERY compile_commands
-                # verdict: its tolerance list erased real cc failures
-                # (no build_cmd) and its flag-less compile overwrote
-                # real cc passes (build_cmd configured) with spurious
-                # syntax failures.
-                # Fallback: standalone gcc/g++ -fsyntax-only (the original path).
-                from capybase.adapters.lsp import _resolve as _resolve_cc
-                _cpp_lang = _speaks_cpp(language, path, whole)
-                cc = _resolve_cc(self.config.cxx_path if _cpp_lang else self.config.cc_path)
-                if cc is not None:
-                    syntax_checked = True
-                    std = self.config.cpp_std if _cpp_lang else self.config.c_std
-                    suffix = ".cpp" if _cpp_lang else ".c"
-                    # Header files (#include "sibling.h") need -I paths to
-                    # resolve project-internal type definitions (u8, BtCursor,
-                    # sqlite3_vfs defined in sqliteInt.h etc.). Pass the repo
-                    # root and the conflict file's directory as include paths so
-                    # standalone gcc can resolve sibling includes it otherwise
-                    # can't (research §5: anchored local context). For .c/.cpp
-                    # files this is harmless (gcc adds search paths, never
-                    # removes error-detection capability).
-                    _include_paths = []
-                    if repo_root:
-                        _include_paths.append(str(repo_root))
-                        file_dir = (Path(repo_root) / path).parent
-                        if str(file_dir) != str(repo_root):
-                            _include_paths.append(str(file_dir))
-                    import time as _ev_time
-                    _ev_t0 = _ev_time.perf_counter()
-                    try:
-                        ok, msg = _compile_ccs(
-                            whole, cc_path=cc, std=std, suffix=suffix,
-                            include_paths=_include_paths or None,
-                        )
-                    except FileNotFoundError:
-                        ok = True  # tool vanished between resolve & run → skip
-                        msg = "C/C++ compiler not available; syntax not checked"
-                        _cc_syntax_unknown = True  # UNKNOWN is not pass
-                    finally:
-                        # Evidence envelope (s27-extend-42): fingerprint the
-                        # oracle that ran (or attempted) — tool + duration.
-                        _cc_syntax_tool = cc
-                        _cc_syntax_ms = int(
-                            (_ev_time.perf_counter() - _ev_t0) * 1000)
-                    # Standalone gcc runs with the resolved -I paths
-                    # (repo root + conflict dir — the sibling-include
-                    # cure four lines up; RR51-07: the no-flags premise
-                    # retired). A missing-header fatal error is an artifact
-                    # of compiling the fragment out of translation-unit context,
-                    # NOT a parse defect — the same principle the per-unit
-                    # CcsSyntaxValidator applies via _CCS_SEMANTIC_PATTERNS.
-                    # Without this tolerance, the gcc fallback (which fires when
-                    # no build command is configured) escalates correct merges
-                    # whose only "error" is an unresolved sibling header. The
-                    # whole-file build command (make/cmake) is the authoritative
-                    # oracle for header resolution; the gcc fallback is a cheap
-                    # structural gate, not a header-resolution gate.
-                    if not ok and _CCS_SEMANTIC_RE.search(msg):
-                        ok = True
-                        msg = f"cc: semantic/missing-header pattern skipped in standalone mode ({msg[:60]})"
-                    # -Werror warning promotions (research §9): gcc emits
-                    # 'error: ... [-Werror=category]' for warnings the project's
-                    # build flags promoted to errors. The code compiled
-                    # successfully but triggered a strictness flag — not a real
-                    # compile failure and not a merge defect. The trailing
-                    # [-Werror=...] tag is the only signal that distinguishes
-                    # these from genuine errors (gcc emits 'error:' for both).
-                    # the standalone command adds no -Werror: a plain tag
-                    # is a real error; only [-Werror=…] is a promotion
-                    if not ok and _is_cc_werror_warning(msg):
-                        ok = True
-                        msg = f"cc: -Werror warning promotion skipped in standalone mode ({msg[:60]})"
-                    if not ok and original:
-                        # Pre-existing parse error (sqlite-0039, the lemon-
-                        # template class): a file that is not valid C by
-                        # CONSTRUCTION fails standalone gcc on the ORIGINAL
-                        # conflicted text too — first-error comparison, since
-                        # the original's later errors include the markers.
-                        # The merge introduced nothing; excuse it (the same
-                        # principle as Python's no-worse-than-before delta).
-                        try:
-                            _bok, _bmsg = _compile_ccs(
-                                original, cc_path=cc, std=std, suffix=suffix,
-                                include_paths=_include_paths or None)
-                        except Exception:  # noqa: BLE001
-                            _bok, _bmsg = True, ""
-                        if (not _bok
-                                and _first_error_line(_bmsg) == _first_error_line(msg)
-                                and _first_error_line(msg)):
-                            ok = True
-                            msg = (
-                                "cc: pre-existing parse error excused "
-                                "(original fails identically: "
-                                f"{_first_error_line(msg)[:60]})")
-                    syntax_ok = ok
-                    if not ok and self.config.require_syntax_if_supported:
-                        hard.append(
-                            VerificationFailure(
-                                validator="syntax",
-                                severity="error",
-                                message=msg,
-                                detail={"std": std},
-                            )
-                        )
+                # No compile command stands for this file: no build
+                # command is configured, and the compile database gave
+                # no verdict. capybase does not improvise one. A single
+                # file compiled alone is a syntax check at best — its
+                # undeclared names and missing headers are artifacts of
+                # the missing translation unit as often as real defects
+                # — so it can never answer whether the file builds in
+                # its project, and the pass once stamped on it shipped
+                # merges that dropped a declaration.
+                features.pop("syntax_passed", None)
+                features["syntax_outcome"] = "unknown"
+                hard.append(
+                    VerificationFailure(
+                        validator="syntax",
+                        severity="error",
+                        message=(
+                            f"no compile command for {path}: no build command "
+                            f"is configured and compile_commands.json gave no "
+                            f"verdict — set [tests] pre_continue to the "
+                            f"repository's build command, or provide a compile "
+                            f"database (a single-file compile is a syntax "
+                            f"check, never the verdict)"),
+                        detail={"source": "no_compile_command"},
+                    )
+                )
             features["syntax_checked"] = syntax_checked
             # s27-72 (sixth pass): the tool-absent paths leave the local
             # syntax_ok=True init — record the UNKNOWN contract, not a pass
@@ -12026,10 +11941,6 @@ class VerificationEngine:
                 features.pop("syntax_passed", None)
                 features.setdefault("syntax_outcome", "unknown")
             features["syntax_scope"] = "file"
-            if _cc_syntax_tool:
-                features["syntax_tool"] = _tool_version(_cc_syntax_tool)
-            if _cc_syntax_ms is not None:
-                features["syntax_duration_ms"] = _cc_syntax_ms
             if _cc_syntax_unknown:
                 # UNKNOWN is not pass: absent syntax_passed + explicit outcome.
                 features.pop("syntax_passed", None)
@@ -12096,10 +12007,9 @@ class VerificationEngine:
         # resolution and TU semantics (its own branch runs with no
         # semantic filter, by design); standalone-gcc evidence with the
         # out-of-context tolerance list (missing-include fatals among
-        # them) must not reverse a build failure into a pass. The
-        # standalone-fallback world stays covered: there the gate itself
-        # applies the identical tolerances to the repaired text, so the
-        # revert's mirror is symmetric and correct.
+        # them) must not reverse a build failure into a pass. A C/C++
+        # file with no compile command at all is refused before this
+        # block and never reaches it.
         # RR-N-08: the revert runs BEFORE the post-syntax validators
         # (duplicate_definition, unreachable_code, lsp_diagnostics,
         # clippy, shadow tests) so they inspect the FINAL buffer —

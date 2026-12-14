@@ -374,10 +374,12 @@ Every accepted resolution passes through:
 - **No conflict markers** left in the splice.
 - **Exact splice scope** — the merge didn't bleed outside the conflict region.
 - **Compile floor** — the fully-spliced file is compile-checked after every
-  resolution. Python: `py_compile`. Rust: `cargo check` or `rustc`. C/C++:
-  per-unit `gcc`/`g++ -fsyntax-only` plus an optional whole-tree build
-  (`make`/`cmake`) when configured — the authoritative build check that
-  resolves sibling headers standalone `gcc` can't. Compiler gates compare errors
+  resolution. Python: `py_compile`. Rust: `cargo check` or `rustc`. C/C++: the
+  project's own compile command — the file's `compile_commands.json` entry, or
+  a whole-tree build (`make`/`cmake`) supplied as `[tests] pre_continue`. A
+  C/C++ file with neither is refused: no compile command, no verdict. A single
+  file compiled alone is a syntax check ahead of a build, never the answer to
+  whether it builds in its project. Compiler gates compare errors
   against a pre-conflict baseline (a merge fails only on errors it
   introduces); when the delta cannot be determined, the gate abstains
   rather than failing the merge. This is causal differential

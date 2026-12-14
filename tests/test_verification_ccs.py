@@ -404,9 +404,22 @@ def _span_of_markers(original: str) -> tuple[int, int]:
     return (start, end)
 
 
+def _compile_database(tmp_path, *entries: tuple[str, str, str]) -> None:
+    """Write a compile database with one entry per ``(path, compiler, std)``.
+
+    The gate judges a C/C++ file by a compile command the project itself
+    defines — its compile database, or a build command. A self-contained
+    file has no build system, so its project is exactly one entry."""
+    (tmp_path / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(tmp_path), "file": path,
+         "command": f"{compiler} -std={std} -fsyntax-only {path}"}
+        for path, compiler, std in entries]))
+
+
 @skip_no_gcc
 def test_verify_file_c_accepts_compiling_merge(tmp_path):
     span = _span_of_markers(_C_FILE_CONFLICT)
+    _compile_database(tmp_path, ("src/cfg.c", "gcc", "c11"))
     eng = VerificationEngine.default(ValidationConfig())
     res = eng.verify_file(
         "src/cfg.c", "c", _C_FILE_CONFLICT, [(span, _C_FILE_CORRECT)],
@@ -415,11 +428,13 @@ def test_verify_file_c_accepts_compiling_merge(tmp_path):
     assert res.passed, [f.message for f in res.hard_failures]
     assert res.features["syntax_checked"] is True
     assert res.features["syntax_passed"] is True
+    assert res.features["syntax_tool"] == "compile_commands"
 
 
 @skip_no_gcc
 def test_verify_file_c_rejects_noncompiling_merge(tmp_path):
     span = _span_of_markers(_C_FILE_CONFLICT)
+    _compile_database(tmp_path, ("src/cfg.c", "gcc", "c11"))
     eng = VerificationEngine.default(ValidationConfig())
     res = eng.verify_file(
         "src/cfg.c", "c", _C_FILE_CONFLICT, [(span, _C_FILE_BROKEN)],
@@ -434,6 +449,7 @@ def test_verify_file_c_rejects_noncompiling_merge(tmp_path):
 @skip_no_gxx
 def test_verify_file_cpp_rejects_noncompiling_merge(tmp_path):
     span = _span_of_markers(_CPP_FILE_CONFLICT)
+    _compile_database(tmp_path, ("src/cfg.cpp", "g++", "c++17"))
     eng = VerificationEngine.default(ValidationConfig())
     res = eng.verify_file(
         "src/cfg.cpp", "cpp", _CPP_FILE_CONFLICT, [(span, _CPP_FILE_BROKEN)],
@@ -443,27 +459,12 @@ def test_verify_file_cpp_rejects_noncompiling_merge(tmp_path):
     assert any(f.validator == "syntax" for f in res.hard_failures)
 
 
-def test_verify_file_c_missing_compiler_is_not_checked(monkeypatch, tmp_path):
-    # The graceful-degrade contract: a missing compiler is NEVER a false fail.
-    # Not skip-gated — runs unconditionally via monkeypatch. Feeds BROKEN source
-    # and asserts the tool didn't run and no syntax failure was added.
-    import capybase.adapters.lsp as lsp_mod
-    monkeypatch.setattr(lsp_mod, "_resolve", lambda cmd: None)
-    span = _span_of_markers(_C_FILE_CONFLICT)
-    eng = VerificationEngine.default(ValidationConfig())
-    res = eng.verify_file(
-        "src/cfg.c", "c", _C_FILE_CONFLICT, [(span, _C_FILE_BROKEN)],
-        repo_root=str(tmp_path),
-    )
-    assert res.features["syntax_checked"] is False
-    assert not any(f.validator == "syntax" for f in res.hard_failures)
-
-
 @skip_no_gcc
 def test_verify_file_c_disabled_when_require_syntax_off(tmp_path):
     # With require_syntax_if_supported=False, a broken merge is NOT hard-failed
     # (the check still runs and records syntax_passed=False, but no failure).
     span = _span_of_markers(_C_FILE_CONFLICT)
+    _compile_database(tmp_path, ("src/cfg.c", "gcc", "c11"))
     cfg = ValidationConfig()
     cfg.require_syntax_if_supported = False
     eng = VerificationEngine.default(cfg)
@@ -495,6 +496,7 @@ def test_verify_file_c_unbalanced_braces_get_rich_diagnostic(tmp_path):
     )
     # resolved_text opens an inner brace but never closes it → unbalanced.
     span = _span_of_markers(conflict)
+    _compile_database(tmp_path, ("src/cfg.c", "gcc", "c11"))
     eng = VerificationEngine.default(ValidationConfig())
     res = eng.verify_file(
         "src/cfg.c", "c", conflict, [(span, "    if (n > 0) {\n        return n;\n")],
@@ -585,19 +587,88 @@ def test_verify_file_c_build_command_restores_file(tmp_path):
 
 
 @skip_no_gcc
-def test_verify_file_c_build_command_empty_falls_back_to_gcc(tmp_path):
-    """When cc_build_command is empty (the default), verify_file falls back to
-    standalone gcc -fsyntax-only (the existing behavior, unchanged)."""
-    span = _span_of_markers(_C_FILE_CONFLICT)
-    cfg = ValidationConfig()
-    assert cfg.cc_build_command == ""  # default
-    eng = VerificationEngine.default(cfg)
+def test_verify_file_c_without_a_compile_command_is_refused(tmp_path):
+    """No build command stands and the compile database gave no verdict:
+    the gate refuses the file. It used to improvise a single-file compile
+    and stamp that as the verdict — a PASS for this buffer, which the
+    compiler rejects on an undeclared function, because the message
+    matched the out-of-context tolerance list. A single file compiled
+    alone is a syntax check at best; it is never the answer to whether
+    the file builds in its project."""
+    conflict = (
+        "<<<<<<< H\n"
+        "=======\n"
+        "int helper(void);\n"
+        ">>>>>>> b\n"
+        "int main(void) { return helper(); }\n"
+    )
+    eng = VerificationEngine.default(ValidationConfig())
     res = eng.verify_file(
-        "src/cfg.c", "c", _C_FILE_CONFLICT, [(span, _C_FILE_CORRECT)],
+        "src/main.c", "c", conflict, [((0, 3), "")],
         repo_root=str(tmp_path),
     )
-    assert res.features["syntax_checked"] is True
-    assert res.passed  # valid C compiles under standalone gcc
+    assert not res.passed, res.features
+    refusal = [f for f in res.hard_failures if f.validator == "syntax"]
+    assert len(refusal) == 1, [f.message for f in res.hard_failures]
+    assert "no compile command" in refusal[0].message
+    assert refusal[0].detail == {"source": "no_compile_command"}
+    assert "syntax_passed" not in res.features
+    assert res.features["syntax_outcome"] == "unknown"
+
+
+def test_verify_file_a_compile_command_that_cannot_run_gives_no_verdict(tmp_path):
+    """The database entry names a compiler that is not installed. The
+    command ran to no verdict, no build stands behind it, and the gate
+    refuses the file: a check that could not run is never a pass."""
+    (tmp_path / "compile_commands.json").write_text(json.dumps([{
+        "directory": str(tmp_path), "file": "src/main.c",
+        "command": "no-such-compiler -std=c11 -fsyntax-only src/main.c"}]))
+    src = "int main(void) { return 0; }\n"
+    eng = VerificationEngine.default(ValidationConfig())
+    res = eng.verify_file(
+        "src/main.c", "c", src, [], repo_root=str(tmp_path), whole_text=src)
+    assert not res.passed, res.features
+    refusal = [f for f in res.hard_failures if f.validator == "syntax"]
+    assert len(refusal) == 1, [f.message for f in res.hard_failures]
+    assert "no compile command" in refusal[0].message
+    assert "syntax_passed" not in res.features
+
+
+@skip_no_gcc
+def test_verify_file_c_refusal_does_not_honour_a_lenient_gate(tmp_path):
+    """require_syntax_if_supported=False turns a compile FAILURE soft; it
+    does not license a run with no compile command at all. The refusal is
+    categorical: the same hard failure stands with the flag off."""
+    conflict = "<<<<<<< H\n=======\n>>>>>>> b\nint main(void) { return 0; }\n"
+    cfg = ValidationConfig()
+    cfg.require_syntax_if_supported = False
+    eng = VerificationEngine.default(cfg)
+    res = eng.verify_file(
+        "src/main.c", "c", conflict, [((0, 2), "")],
+        repo_root=str(tmp_path),
+    )
+    assert not res.passed, res.features
+    refusal = [f for f in res.hard_failures if f.validator == "syntax"]
+    assert len(refusal) == 1, [f.message for f in res.hard_failures]
+    assert "no compile command" in refusal[0].message
+
+
+@skip_no_gxx
+def test_verify_file_cpp_header_without_a_compile_command_is_refused(tmp_path):
+    """A header is judged by the same law as a source file: no compile
+    command, no verdict. The improvised compile used to take a .h with no
+    command and answer for it."""
+    hdr = "#pragma once\nnamespace buf { int widget_count(void); }\n"
+    eng = VerificationEngine.default(ValidationConfig())
+    res = eng.verify_file(
+        "include/buffer.h", "cpp", hdr, [],
+        repo_root=str(tmp_path), whole_text=hdr,
+    )
+    assert not res.passed, res.features
+    refusal = [f for f in res.hard_failures if f.validator == "syntax"]
+    assert len(refusal) == 1, [f.message for f in res.hard_failures]
+    assert "no compile command" in refusal[0].message
+    assert "syntax_passed" not in res.features
 
 
 # ---------------------------------------------------------------------------
