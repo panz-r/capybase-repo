@@ -2053,7 +2053,7 @@ def run_calibration(
         # comparison that never ran.
         if "skipped" in (mech_result.detail or ""):
             _note(
-                "mechanisms skipped (%s); defaults recorded"
+                "mechanisms skipped (%s); base config recorded"
                 % mech_result.detail.split("(")[-1].split(")")[0])
         elif "corpus too small" in (mech_result.detail or ""):
             # RR61-07: the third shape — the too-small-corpus guard

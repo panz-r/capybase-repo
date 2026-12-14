@@ -69,3 +69,30 @@ def test_r67_08_profile_fusion_method_outside_the_two_choices_refused():
     assert RetrievalProfile(fusion_method="").problems() == []
     assert RetrievalProfile(fusion_method="rrf").problems() == []
     assert RetrievalProfile(fusion_method="dbsf").problems() == []
+
+
+# ---------------------------------------------------------------- 105
+
+def test_r67_105_mechanisms_skipped_note_names_the_base_config():
+    """The mechanisms-skipped note extracted the detail's last
+    parenthetical — which, since the keep paths began recording the
+    base configuration, reads "samples=3, mechanisms two_pass" — and
+    still suffixed "defaults recorded": the note a calibration
+    persisted read, verbatim, "mechanisms skipped (samples=3,
+    mechanisms two_pass); defaults recorded" — self-contradictory and
+    false about what the profile carries. The note names what was
+    recorded now. The elided sweep (the --dry-run path) feeds the same
+    template the early-exit path feeds."""
+    from tests.test_probes import CalibClient
+    from capybase.config import ModelConfig
+    from capybase.probes import run_calibration
+
+    cfg = ModelConfig(model="vibethink", samples=3, two_pass=True)
+    report = run_calibration(
+        CalibClient(), cfg,
+        run_mechanisms=False, run_prompt_profile=False)
+    note = next(n for n in report.profile.notes
+                if n.startswith("mechanisms skipped"))
+    assert "defaults recorded" not in note, note
+    assert "base config recorded" in note, note
+    assert "samples=3" in note, note
