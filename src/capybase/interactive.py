@@ -562,7 +562,13 @@ def _is_interactive_terminal() -> bool:
 
 
 def _toml_dump_config(config: Config) -> str:
-    """Minimal TOML serializer for the config snapshot (stdlib only)."""
+    """Minimal TOML serializer for the config snapshot (stdlib only).
+
+    One loop over the configuration's dictionary-valued fields: a hand
+    list ages against the schema, and the one here had already dropped
+    the mechanism-bearing sections (structural, memory, systemone,
+    calibration, routing, budget, counterfactual) from the session's
+    record."""
     lines: list[str] = []
 
     def emit_section(name: str, d: dict) -> None:
@@ -571,13 +577,9 @@ def _toml_dump_config(config: Config) -> str:
             lines.append(f"{k} = {_toml_value(v)}")
         lines.append("")
 
-    emit_section("features", config.features.model_dump())
-    emit_section("model", config.model.model_dump())
-    emit_section("policy", config.policy.model_dump())
-    emit_section("tests", config.tests.model_dump())
-    emit_section("validation", config.validation.model_dump())
-    emit_section("journal", config.journal.model_dump())
-    emit_section("future", config.future.model_dump())
+    for name, section in config.model_dump().items():
+        if isinstance(section, dict):
+            emit_section(name, section)
     return "\n".join(lines)
 
 

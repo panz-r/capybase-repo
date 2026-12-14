@@ -178,3 +178,21 @@ def test_run_level_resolved_event_has_its_own_name(py_repo_before_rebase):
               if e.event_type == "interactive_resolved"]
     assert shared, "the per-unit/per-file emits keep the shared name"
     assert all("paths" not in e.payload for e in shared)
+
+
+def test_config_snapshot_carries_every_section():
+    """The session's config snapshot is the run's record for a person
+    and a harvest. The hand-written section list emitted seven of the
+    configuration's fourteen sections and dropped the mechanism-bearing
+    ones (structural, memory, systemone, calibration, routing, budget,
+    counterfactual); the dump loops over the dictionary-valued fields,
+    so it cannot age against the schema."""
+    from capybase.config import Config
+    from capybase.interactive import _toml_dump_config
+
+    cfg = Config()
+    text = _toml_dump_config(cfg)
+    sections = {k for k, v in cfg.model_dump().items()
+                if isinstance(v, dict)}
+    missing = [s for s in sorted(sections) if f"[{s}]" not in text]
+    assert not missing, missing
