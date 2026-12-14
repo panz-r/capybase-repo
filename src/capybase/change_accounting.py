@@ -436,9 +436,6 @@ _CONTAINER_HEAD_RE = re.compile(
     r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+|async\s+)*"
     r"(?:impl|trait|class|fn)\s+[A-Za-z_<(\[]"
 )
-_TOML_TABLE_HEADER_RE = re.compile(
-    r"^\s*(\[\[?\s*[A-Za-z0-9_.\-\"'()\s]+\s*\]?\]?)\s*(?:#.*)?$"
-)
 
 
 def _is_toml_table_header(line: str) -> str | None:
