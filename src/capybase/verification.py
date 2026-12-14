@@ -11288,14 +11288,14 @@ class VerificationEngine:
                     target_path.write_bytes(
                         whole.encode("utf-8", "surrogateescape"))
                     syntax_checked = True
-                    # RR-F-02: stamp the strong oracle. Without this,
-                    # syntax_tool stays unset after a project-build
-                    # failure, and the S30-151a Repair-Damage Revert
-                    # (gated only on != "cargo") would re-judge the
-                    # pre-repair text with STANDALONE gcc + its
-                    # out-of-context tolerances (missing-include fatals
-                    # included) — a weak-oracle pass reversing a
-                    # strong-oracle failure into passed=True.
+                    # Stamp the oracle before it runs: a build that dies
+                    # leaves the journal the name of the command that was
+                    # to judge the buffer. (The stamp once also fenced the
+                    # tail's repair-damage revert, which re-judged the
+                    # pre-repair text with a single-file compile after a
+                    # build failure; that arm is gone — a C/C++ buffer's
+                    # revert lives in this branch, where the build judges
+                    # the restored text.)
                     features["syntax_tool"] = "cc_build_command"
                     proc = None
                     # S28-345: sequenced syntax-first arbitration — a
