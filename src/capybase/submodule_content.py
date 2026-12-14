@@ -325,7 +325,7 @@ def demanded(output: str, links, repo) -> tuple[str, list]:
 
 
 def vet_url(url: str, *, allow_local: bool = False) -> str:
-    """"" when the URL may be fetched, else the refusal."""
+    """The empty string when the URL may be fetched, else the refusal."""
     if not url:
         return "no URL declared in .gitmodules"
     if url.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in url):
@@ -339,9 +339,9 @@ def vet_url(url: str, *, allow_local: bool = False) -> str:
 
 
 def _target_refusal(repo: Path, rel: str) -> str:
-    """"" when ``rel`` may be written: absent or an empty directory,
-    reached through real directories only, with nothing tracked
-    beneath it."""
+    """The empty string when ``rel`` may be written: absent or an
+    empty directory, reached through real directories only, with
+    nothing tracked beneath it."""
     why = _path_refusal(rel)
     if why:
         return why
@@ -461,11 +461,12 @@ def _snapshot(repo: Path, links) -> dict:
 
 
 def _tripwire(before: dict, after: dict, written=()) -> str:
-    """"" when nothing pre-existing changed. Exempt: a written path's
-    OWN status line (an absent gitlink directory reads ` D` until its
-    content lands) and its own new listing, and a parent listing's
-    entries under a written path (an earlier round's content gaining
-    its nested submodule). Anything tracked BENEATH a written path
+    """The empty string when nothing pre-existing changed. Exempt:
+    a written path's OWN status line (an absent gitlink directory
+    reads ` D` until its content lands) and its own new listing, and
+    a parent listing's entries under a written path (an earlier
+    round's content gaining its nested submodule). Anything tracked
+    BENEATH a written path
     stays watched."""
     written = set(written)
 
