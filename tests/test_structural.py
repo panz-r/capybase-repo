@@ -188,6 +188,31 @@ def test_referenced_symbols_unknown_language_degrades_gracefully():
     assert "col" in syms and "tbl" in syms
 
 
+def test_referenced_symbols_no_two_letter_prefix_or_underscore_run_leak():
+    """String blanking runs from the quote, not the prefix, so a raw/byte/f
+    string prefix rides into the tokenizer as a bare 2-char token; and the
+    raw-string blanker writes underscores, which the tokenizer read as one
+    long identifier. The prefix pairs are reserved in every case spelling
+    (the set held twelve of the sixteen — rB/Br/rF/Fr leaked), and a token
+    made only of underscores is not a name."""
+    assert S.referenced_symbols('x = rB"foo bar"', "python") == []
+    assert S.referenced_symbols('x = Br"foo bar"', "python") == []
+    assert S.referenced_symbols('x = rF"foo bar"', "python") == []
+    assert S.referenced_symbols('x = Fr"foo bar"', "python") == []
+    # every case spelling of the four pairs, and the raw body's underscore
+    # run, stay out of the reference set
+    for base in ("rb", "br", "rf", "fr"):
+        for spelling in (base, base.upper(), base.upper()[0] + base[1],
+                         base[0] + base[1].upper()):
+            names = S.referenced_symbols(f'x = {spelling}"foo bar"', "python")
+            assert spelling not in names, (spelling, names)
+            assert not any(n.strip("_") == "" for n in names), (spelling, names)
+    # an underscore-prefixed IDENTIFIER is still a name (only a token made
+    # ONLY of underscores is refused)
+    names = S.referenced_symbols("_private_helper(_x)", "python")
+    assert "_private_helper" in names and "_x" in names, names
+
+
 def test_referenced_symbols_keeps_types_and_values_for_real_code():
     """Realistic multi-language snippets: keywords filtered, real call targets
     and identifiers kept. Guards against an over-broad keyword set suppressing

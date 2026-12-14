@@ -1766,11 +1766,15 @@ def referenced_symbols(text: str, language: str) -> list[str]:
     """
     reserved = _reserved_keywords(language)
     # String-prefix runes that ``_STRING_LIT_RE`` leaves as bare tokens (it
-    # matches from the quote, not the prefix): ``rf``/``fr``/``rb``/``br`` and
-    # case variants. A lone ``f``/``r``/``b`` is already filtered by the
-    # ``len > 1`` guard, but these 2-char prefixes would leak as bogus refs.
+    # matches from the quote, not the prefix): the raw/byte/f-prefix pairs
+    # ``rb``/``br``/``rf``/``fr`` in every case spelling. A lone
+    # ``f``/``r``/``b`` is already filtered by the ``len > 1`` guard, but
+    # these 2-char prefixes would leak as bogus refs.
     reserved = reserved | {
-        "rb", "br", "rf", "fr", "Rb", "bR", "Rf", "fR", "RB", "BR", "RF", "FR",
+        f"{a}{b}"
+        for base in ("rb", "br", "rf", "fr")
+        for a in (base[0], base[0].upper())
+        for b in (base[1], base[1].upper())
     }
     # Blank string-literal contents so identifiers inside strings (docstrings,
     # error messages) don't enter the reference set. Reuses the parser's regex
@@ -1801,13 +1805,16 @@ def referenced_symbols(text: str, language: str) -> list[str]:
             cur += ch
         else:
             if cur and cur not in seen and cur not in reserved:
-                # Skip trivially short / all-digit tokens.
-                if len(cur) > 1 and not cur.isdigit():
+                # Skip trivially short / all-digit tokens — and a token made
+                # only of underscores: the raw-string blanker writes
+                # underscores for every Rust-shaped raw string body, and a
+                # run of them would leak as a bogus ref.
+                if len(cur) > 1 and not cur.isdigit() and cur.strip("_"):
                     out.append(cur)
                     seen.add(cur)
             cur = ""
     if cur and cur not in seen and cur not in reserved:
-        if len(cur) > 1 and not cur.isdigit():
+        if len(cur) > 1 and not cur.isdigit() and cur.strip("_"):
             out.append(cur)
     return out
 
