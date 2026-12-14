@@ -1050,6 +1050,21 @@ def _try_member_split_decline(
         return None
     cur_pts = _class_member_split_points(cur_text, lang)
     rep_pts = _class_member_split_points(rep_text, lang)
+    # Preprocessor safety: the member points go through the same depth
+    # filter as the entity rungs' points. The #if line itself is never a
+    # member point (preprocessor lines are skipped), but the member that
+    # opens on the NEXT line is — the ordinary shape of a platform-
+    # conditional member — and slicing there divides the conditional
+    # across two sub-units, the unbalanced tree the filter exists to
+    # prevent. A side that loses every point declines (resolve as one
+    # block), the safe direction.
+    if is_c_family(lang):
+        if cur_pts:
+            cur_pts = _drop_points_inside_preprocessor_conditional(
+                cur_text, cur_pts)
+        if rep_pts:
+            rep_pts = _drop_points_inside_preprocessor_conditional(
+                rep_text, rep_pts)
     n = max(len(cur_pts), len(rep_pts)) + 1
     if n < 2:
         return None

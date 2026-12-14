@@ -220,6 +220,35 @@ def test_member_split_no_points_still_declines():
     assert out == [unit]
 
 
+def test_member_split_points_depth_filtered_no_fragment_ends_on_conditional():
+    """The member rung's points ride the same preprocessor depth filter as
+    the entity rungs': a member that opens right after a conditional
+    opener is a split point at depth > 0, and slicing there puts the
+    #ifdef in one sub-unit and its #endif in the next — the unbalanced
+    preprocessor tree the filter exists to prevent. No fragment may end
+    on a preprocessor line; a side that loses its points to the filter
+    declines (resolve as one block), the safe direction.
+    """
+    from capybase.conflict_extractor import _try_member_split_decline
+    cls = "\n".join([
+        "class C {",
+        "public:",
+        "  void a() { }",
+        "#ifdef BUILD_X",
+        "  void b() { }",
+        "#endif",
+        "};",
+        "",
+    ])
+    unit = _unit(cls, cls)
+    subs = _try_member_split_decline(unit, cls, cls, "cpp")
+    assert subs is not None and len(subs) >= 2
+    for sub in subs:
+        for side in (sub.current, sub.replayed):
+            tail = [ln for ln in (side.text or "").split("\n") if ln.strip()]
+            assert tail and not tail[-1].lstrip().startswith("#")
+
+
 def test_rr_n19_witness_parent_meta_and_fragmented_base():
     """RR-N-19 witness (the report's claims were FALSE at its own cut —
     the member points and the parent_meta computation were already in
