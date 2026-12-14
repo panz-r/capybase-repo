@@ -108,7 +108,9 @@ def test_context_fault_round_restores_carrier_bytes_on_failed_regate(tmp_path):
 
     events = []
     orch = Orchestrator.__new__(Orchestrator)
-    orch.git = NS(repo=repo, stage_paths=lambda paths: None)
+    orch.git = NS(repo=repo, stage_paths=lambda paths: None,
+                  write_worktree_file=lambda path, data:
+                  (repo / path).write_bytes(data))
     orch.step = 1
     orch.journal = NS(emit=lambda *a, **kw: events.append((a, kw)))
     orch._micro_patched_paths = []

@@ -116,6 +116,7 @@ class CandidateFile:
     def __init__(self, orch, target: Path) -> None:
         self.orch = orch
         self.target = target
+        self.path = target.relative_to(orch.git.repo)
         try:
             self.snapshot: "bytes | None" = target.read_bytes()
         except FileNotFoundError:
@@ -127,7 +128,9 @@ class CandidateFile:
     def restore(self) -> None:
         """The pre-rung bytes and the gate's verdict on them."""
         if self.snapshot is not None:
-            self.target.write_bytes(self.snapshot)
+            # atomic like the landings: the interrupted handback must
+            # not leave a truncated file in the stopped rebase's worktree
+            self.orch.git.write_worktree_file(self.path, self.snapshot)
         else:
             self.target.unlink(missing_ok=True)
         gate_restore(self.orch, self._verdict)
@@ -140,8 +143,8 @@ class CandidateFile:
 
         def _verify(spans, buffer):
             try:
-                self.target.write_bytes(
-                    buffer.encode("utf-8", "surrogateescape"))
+                self.orch.git.write_worktree_file(
+                    self.path, buffer.encode("utf-8", "surrogateescape"))
                 return self.orch.verification.verify_file(
                     path, language, original, spans,
                     repo_root=str(self.orch.git.repo), whole_text=buffer,

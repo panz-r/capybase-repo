@@ -213,6 +213,13 @@ def test_rollback_skips_the_restage_of_a_refused_restore(tmp_path):
         class _Git:
             repo = str(tmp_path)
 
+            # the rollback's handback writes through the backend's
+            # atomic write; the fake answers it with a plain in-place
+            # write so the refused write (the chmod'd file below)
+            # still raises OSError
+            def write_worktree_file(self, path, data):
+                (tmp_path / path).write_bytes(data)
+
             def stage_paths(self, paths):
                 stages.append(list(paths))
 

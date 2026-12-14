@@ -32,6 +32,21 @@ def test_the_landing_protocol_is_written_once():
         assert step in common, step
 
 
+def test_the_handbacks_write_through_the_atomic_write():
+    """The seats that put the pre-run state back — the pre-rung
+    restore and the gauntlet's candidate write — write through
+    write_worktree_file like the landings do: an in-place write left a
+    truncated file standing when a crash or ENOSPC landed mid-write,
+    and the restore's whole job is handing back whole bytes."""
+    import inspect
+
+    from capybase import reopen_common
+
+    src = inspect.getsource(reopen_common.CandidateFile)
+    assert "write_bytes(" not in src, "in-place write in a handback seat"
+    assert src.count("write_worktree_file(") >= 2
+
+
 class _Orch:
     """The minimum the landing touches: a repo directory, the git backend
     the landing writes through (the real one, git calls off — the file the

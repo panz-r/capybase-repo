@@ -116,6 +116,11 @@ def _declined_stage(tmp_path, make_stage):
         repo = repo_path
         stage_paths = staticmethod(stage)
 
+        @staticmethod
+        def write_worktree_file(path, data):
+            # the backend's atomic write; the stand-in answers a plain write
+            (repo / path).write_bytes(data)
+
     orch.git = _G()
     orch._run_tests = lambda label, result: True
     orch._step_merged_paths = lambda result: ["a.c", "b.c"]

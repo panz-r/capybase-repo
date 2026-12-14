@@ -156,6 +156,10 @@ class _FakeGit:
     def stage_paths(self, paths):
         self.staged.extend(paths)
 
+    def write_worktree_file(self, path: str, data: bytes) -> None:
+        # the backend's atomic write; the stand-in answers a plain write
+        (Path(self.repo) / path).write_bytes(data)
+
 
 def _micro_orch(tmp_path, *, engine=None, flag=True, gate_results=None):
     orch = object.__new__(Orchestrator)

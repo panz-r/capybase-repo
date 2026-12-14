@@ -15707,7 +15707,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                         if blob is None:
                             f.unlink(missing_ok=True)
                         else:
-                            f.write_bytes(blob)
+                            # atomic like the landings: the interrupted
+                            # handback must not leave a truncated file
+                            self.git.write_worktree_file(p, blob)
                     except OSError as exc:
                         # Said here, with the path: the outer handler only
                         # declines the waiver, and the file now holds a
@@ -15969,8 +15971,10 @@ attach_brief_advisory(prompt, _brief, _budget)
             if not ok:
                 # restore: the honest escalation judges the pre-round tree
                 try:
-                    file_p.write_bytes(
-                        buffer.encode("utf-8", "surrogateescape"))
+                    # atomic like the landings: the interrupted handback
+                    # must not leave a truncated file standing
+                    self.git.write_worktree_file(
+                        path, buffer.encode("utf-8", "surrogateescape"))
                 except OSError:
                     pass
                 # RR-F-04: the declined entry must not ride as a stale
@@ -16082,9 +16086,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # decline must hand the honest escalation the
                         # PRE-SEAM tree, byte-identical — bytes of the
                         # snapshot's own domain (the read above
-                        # mints nothing to launder).
-                        _fp.write_bytes(
-                            _text.encode("utf-8", "surrogateescape"))
+                        # mints nothing to launder). Atomic like the
+                        # landings: the interrupted handback must not
+                        # leave a truncated file standing.
+                        self.git.write_worktree_file(
+                            _p, _text.encode("utf-8", "surrogateescape"))
                 except OSError:
                     # a refused write (git can still read the file)
                     # leaves the worktree holding whatever it holds —
@@ -30362,7 +30368,9 @@ attach_brief_advisory(prompt, _brief, _window)
                     if target.exists():
                         target.unlink()      # created by the attempt
                 else:
-                    (Path(self.git.repo) / f).write_bytes(data)
+                    # atomic like the landings: the interrupted handback
+                    # must not leave a truncated file standing
+                    self.git.write_worktree_file(f, data)
             except OSError:  # noqa: BLE001 — best-effort restore
                 continue
         self.journal.emit(

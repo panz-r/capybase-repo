@@ -48,6 +48,10 @@ class _Git:
     def stage_paths(self, paths):
         self.staged.extend(paths)
 
+    def write_worktree_file(self, path, data):
+        # the backend's atomic write; the stand-in answers a plain write
+        (self.repo / path).write_bytes(data)
+
 
 @dataclass
 class _Result:
