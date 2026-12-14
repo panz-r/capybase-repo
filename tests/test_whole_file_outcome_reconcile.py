@@ -213,3 +213,41 @@ def test_acceptance_decide_skips_superseded():
     assert live.decision == "STOP" and live.tier == "C"  # disagreement stops
     skipped = acc.decide([_mk(True)], tests_passed=True)
     assert not (skipped.decision == "STOP" and skipped.tier == "C")
+
+
+def test_a_repaired_buffer_is_recorded_as_one_whole_file_pair():
+    """The coherence rung's ride-out, the import dedup and the verifier's
+    repair of a portfolio side each replace the buffer after the pairs
+    were accepted. Landed with the side's pairs, the accepted map, the
+    accept report and the experience store described a composition whose
+    re-splice the gate refused. The repaired text is recorded as one
+    whole-file pair, and the reconciliation supersedes the stale ones."""
+    from capybase.orchestrator import _repaired_buffer_pairs
+    from capybase.provenance import provenance_mechanism
+
+    stale_unit = _unit()
+    stale = UnitOutcome(
+        unit=stale_unit, accepted=_cand("stale-llm", "plain_llm"))
+    result = StepResult(step_index=0, outcomes=[stale])
+    repaired = "fn a() {}\nfn b() {}\n"
+    pairs = _repaired_buffer_pairs(
+        "f.rs", [stale_unit], "fn a() {}\n", [(stale_unit, stale.accepted)],
+        repaired, provenance="deterministic_coherence_repair",
+        model_name="coherence_repair")
+    (wf_unit, wf_cand), = pairs
+    assert wf_unit.unit_kind == "whole_file" and wf_unit.marker_span is None
+    assert wf_cand.resolved_text == repaired
+    assert provenance_mechanism(wf_cand.provenance) == "deterministic"
+    reconcile_whole_file_outcomes(result, {"f.rs": pairs})
+    assert stale.superseded is True
+    fresh = [x for x in result.outcomes if x is not stale]
+    assert len(fresh) == 1 and fresh[0].accepted is wf_cand
+    assert fresh[0].accepted.resolved_text == repaired
+
+    # the unit-loop seats write the repaired pairs into the accepted map
+    src = Path(__file__).parent.joinpath(
+        "..", "src", "capybase", "orchestrator.py").read_text()
+    i = src.index("buffer = file_validation.resolved_text")
+    assert "accepted_by_path[path] = _repaired_buffer_pairs(" in src[i:i + 700]
+    j = src.index("buffer = deduped")
+    assert "accepted_by_path[path] = _repaired_buffer_pairs(" in src[j:j + 300]

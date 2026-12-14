@@ -270,3 +270,16 @@ def test_the_loop_writes_the_woven_bytes_before_the_per_file_build():
     assert "self._write_worktree_only(" in window, (
         "the woven buffer is not written before the build test")
     assert "_wf_buf" in window.split("_write_worktree_only(", 1)[1][:200]
+
+
+def test_the_loop_carries_the_verifier_repaired_pairs():
+    """When the verifier itself repairs the portfolio buffer (a coherence
+    repair) and the verdict passes, the loop adopts the repaired text and
+    kept the pre-repair pairs — the divergence the dup-weave fix named and
+    left. The write and the passers must carry the repaired pairs."""
+    src = Path(orch_mod.__file__).read_text()
+    i = src.index("if (_wf_val.passed")
+    j = src.index("if not _wf_val.passed:", i)
+    window = src[i:j]
+    assert "accepted=_wf_cand_list" in window, window
+    assert "accepted=_cand_list)" not in window, window

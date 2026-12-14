@@ -926,6 +926,53 @@ def _portfolio_dup_weave(orch, path, language, original, cand_list, val):
     return buf, rval, repaired
 
 
+def _repaired_buffer_pairs(path, units, original, accepted, buffer,
+                           provenance, model_name):
+    """One whole-file pair carrying a buffer a repair produced after the
+    pairs were accepted — the coherence rung's ride-out, the import
+    dedup, or the verifier's own repair of a portfolio side.
+
+    The loop writes ``buffer``; the pairs still hold the texts the
+    PRE-repair composition was spliced from. Landed as they stand, the
+    accepted map, the accept report and the experience store describe a
+    composition whose re-splice the gate refused — the shape the
+    whole-side-repair rung already mints whole-file pairs for. Re-deriving
+    per-unit pairs from the repaired buffer is the larger repair and is
+    not attempted here."""
+    from capybase.conflict_model import (
+        CandidateResolution as _RBP_CR,
+        ConflictSide as _RBP_CS,
+        ConflictUnit as _RBP_CU,
+    )
+    first = units[0] if units else None
+    unit = _RBP_CU(
+        session_id=getattr(first, "session_id", ""),
+        step_index=getattr(first, "step_index", 0),
+        path=path,
+        language=getattr(first, "language", None),
+        unit_id=f"{path}:repaired_buffer",
+        unit_kind="whole_file",
+        base=_RBP_CS(label=SIDE_LABEL_BASE, text=original or ""),
+        current=_RBP_CS(label=SIDE_LABEL_CURRENT_UPSTREAM,
+                        text=getattr(first, "current", None) and
+                        first.current.text or ""),
+        replayed=_RBP_CS(label=SIDE_LABEL_REPLAYED,
+                         text=getattr(first, "replayed", None) and
+                         first.replayed.text or ""),
+        original_worktree_text=original or "",
+        marker_span=None,
+    )
+    cand = _RBP_CR(
+        candidate_id=f"{unit.unit_id}:{model_name}",
+        unit_id=unit.unit_id,
+        model_name=model_name,
+        resolved_text=buffer,
+        provenance=provenance,
+        prompt_version=f"{model_name}.v1",
+    )
+    return [(unit, cand)]
+
+
 def _pick_portfolio_side(passing: list):
     """The cross-unit side portfolio's pick among the sides that build.
 
@@ -12608,6 +12655,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # fail-on-same-duplicates bug). Pass whole_text so
                             # verify_file bypasses its internal splice.
                             buffer = deduped
+                            accepted_by_path[path] = _repaired_buffer_pairs(
+                                path, units, original, accepted, buffer,
+                                provenance="deterministic_import_dedup",
+                                model_name="import_dedup")
                             self.journal.emit(
                                 "file_linker_dedup",
                                 {"duplicates_removed": dedup_count},
@@ -12717,6 +12768,14 @@ attach_brief_advisory(prompt, _brief, _budget)
                     if (file_validation.passed
                             and getattr(file_validation, "resolved_text", None) is not None):
                         buffer = file_validation.resolved_text
+                        # The repaired buffer is the text that ships; the
+                        # accepted pairs still describe the splice the gate
+                        # refused. Record the repaired text as the file's
+                        # resolution, as the whole-side-repair rung does.
+                        accepted_by_path[path] = _repaired_buffer_pairs(
+                            path, units, original, accepted, buffer,
+                            provenance="deterministic_coherence_repair",
+                            model_name="coherence_repair")
                     # FU-RR45R-c: keep-the-better-buffer — on a FAILING
                     # round, a strictly-worse count reverts to the best
                     # known buffer, so the next repair round and the
@@ -13330,8 +13389,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     and getattr(_wf_val, "resolved_text", None) is not None
                                     and getattr(_wf_val, "resolved_text", None) != _wf_buf):
                                 _wf_buf = _wf_val.resolved_text
+                                # The verifier repaired the buffer: the
+                                # side's pairs describe the text the gate
+                                # refused, so the repaired text ships as one
+                                # whole-file pair, as the weave's does.
+                                _wf_cand_list = _repaired_buffer_pairs(
+                                    path, units, original, _cand_list, _wf_buf,
+                                    provenance="deterministic_coherence_repair",
+                                    model_name="portfolio_coherence_repair")
                                 self._write_worktree_only(
-                                    path, _wf_buf, accepted=_cand_list)
+                                    path, _wf_buf, accepted=_wf_cand_list)
                             if not _wf_val.passed:
                                 # A whole-file side failing only on the
                                 # duplicate class gets one eradication
