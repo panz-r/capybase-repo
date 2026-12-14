@@ -9,7 +9,8 @@ Tests for three fixes targeting failing eval cases:
    restore lines added by ONE side (not just common to both).
 
 3. **Lint transform frequency detection** — detects lint transforms by
-   frequency (>5 occurrences) even when _is_mechanical_side rejects.
+   frequency (five or more occurrences of the same transform in one
+   side) even when _is_mechanical_side rejects.
 """
 
 from __future__ import annotations
@@ -134,8 +135,9 @@ def test_restore_does_not_restore_structural_tokens():
 
 
 def test_lint_transform_frequency_detection():
-    """When a lint transform appears >5 times, it's detected even if
-    _is_mechanical_side would reject it."""
+    """When a lint transform appears five or more times (the >= 5
+    comparison below is deliberate — 5 exactly is a pass), it's
+    detected even if _is_mechanical_side would reject it."""
     from capybase.structural_resolver import _try_lint_transform
     # Base uses 'and' many times
     base_lines = [f"    if (a{i} and b{i}) result++;"

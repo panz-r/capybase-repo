@@ -369,9 +369,10 @@ def test_rr19_24_weak_before_strong_after_is_ambiguous_not_misanchored(
     strong-after, no-before-map) — in both, 'before if b_map else after'
     selects the STRONG side. The blueprint is a no-op on every reachable
     state. Leg 2 (line-1 changes 'drop boundary evidence') names evidence
-    that does not exist: a boundary anchor carries target_line=None by
-    construction and cannot flip any mapping kind; the designed boundary
-    case is the empty-source INSERT branch. This witness pins the mixed
+    that does not exist: the one boundary anchor the classifier mints
+    carries target_line=1 by construction and cannot flip any mapping
+    kind; the designed boundary case is the empty-source INSERT branch.
+    This witness pins the mixed
     state's actual outcome: AMBIGUOUS with the weak-anchor reason — never
     a one-sided anchor at a duplicate site."""
     repo = tmp_path / "r"
