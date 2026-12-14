@@ -400,6 +400,12 @@ class InvestigationLoop:
                         res.notes.append(
                             f"round {round_no}: NONE_MATCH (not termination)")
                         rejected.extend(texts)
+                        # A grounded rejection retires everything shown
+                        # for good; clear what an earlier cannot-decide
+                        # screen carried, or the pool rebuild below puts
+                        # refused sites back into the offering. The
+                        # unshown tail is the only undecided set left.
+                        carried = list(unshown)
                         if unshown:
                             # RR-F-12: the unshown tail is NOT rejected —
                             # the screen never offered it. Screen the next

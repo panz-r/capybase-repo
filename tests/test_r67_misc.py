@@ -4,8 +4,15 @@ fix, green after it. Synthetic code only."""
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
-from capybase.config import Config
+from capybase.config import Config, SystemOneConfig
+from capybase.decisions import (
+    NONE_OF_THE_ABOVE,
+    VERDICT_INSUFFICIENT_EVIDENCE,
+    SystemOneClient,
+)
+from capybase.investigation import Correspondence, InvestigationLoop
 from capybase.orchestrator import Orchestrator, StepResult
 from capybase.test_execution import SUITE_FAILED
 
@@ -48,3 +55,65 @@ def test_a_regate_with_no_build_command_keeps_the_suite_s_reason(tmp_path):
     assert orch._run_tests("pre_continue", result) is False
     assert orch._last_gate_reason.startswith(SUITE_FAILED), (
         orch._last_gate_reason)
+
+
+def test_a_rejection_retires_the_carried_candidates():
+    """Round 1 cannot decide (the carry is taken); round 2 answers NONE
+    over everything shown. The question defines NONE as a grounded
+    rejection — the candidate never returns — so the third screen must
+    not offer the round-2 refused sites again."""
+    initial = [
+        Correspondence(symbol="Transform",
+                       repo_path="src/old/factory.cpp", line=2,
+                       line_text="void F::Transform(Token &t) {",
+                       chosen_by="deterministic"),
+        Correspondence(symbol="Transform",
+                       repo_path="src/old/other.cpp", line=5,
+                       line_text="void G::Transform(Token &t) {",
+                       chosen_by="deterministic"),
+    ]
+
+    class StubExpander:
+        """One new site per expansion, in call order."""
+
+        def __init__(self):
+            self.calls = 0
+
+        def expand(self, strategy, symbol):
+            self.calls += 1
+            n = self.calls
+            return SimpleNamespace(hits=[SimpleNamespace(
+                anchor=SimpleNamespace(
+                    repo_path=f"src/new/site{n}.cpp", line=n * 10,
+                    symbol="Transform"),
+                line_text=f"void H{n}::Transform(Token &t) {{")])
+
+    screens: list[list[str]] = []
+
+    def transport(url, body, headers, timeout):
+        import json
+        q = json.loads(body.decode("utf-8"))["questions"]["q"]
+        if q.get("instructions", "").startswith(
+                "Which candidate is the evolved form"):
+            keys = [k for k in q.get("criteria", {})
+                    if k not in (VERDICT_INSUFFICIENT_EVIDENCE,
+                                 NONE_OF_THE_ABOVE)]
+            screens.append(keys)
+            if len(screens) == 1:
+                return {"choice": VERDICT_INSUFFICIENT_EVIDENCE}
+            return {"choice": NONE_OF_THE_ABOVE}
+        # the strategy chooser cannot decide; the deterministic order
+        # continues
+        return {"choice": VERDICT_INSUFFICIENT_EVIDENCE}
+
+    client = SystemOneClient(
+        SystemOneConfig(base_url="http://d:1/v1", model="decision",
+                        retry_attempts=1),
+        transport=transport)
+    loop = InvestigationLoop(client, StubExpander())
+    loop.investigate("Transform", initial,
+                     subject_path="src/old/factory.cpp")
+    assert len(screens) >= 3, screens
+    refused = set(screens[1])
+    assert refused, screens[1]
+    assert not (set(screens[2]) & refused), screens[2]
