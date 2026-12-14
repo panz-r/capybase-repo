@@ -70,17 +70,23 @@ def policy_registry() -> dict:
     }
 
 
-def _journal_events(path) -> list[tuple[str, object]]:
+def _journal_events(path, *, count_unreadable=False):
     # RR21-52: project from the CANONICAL tolerant reader (EF-M /
     # S29-255's partial-states doctrine — its own docstring: 'a
     # second tolerant parser is a defect'). The hand-rolled twin
     # caught only JSONDecodeError (a torn line raising anything
     # else crashed the whole replay) and passed non-dict payloads
-    # through to consumers that assume dicts.
+    # through to consumers that assume dicts. ``count_unreadable``
+    # mirrors the reader's own convention: the return becomes
+    # (events, unreadable_lines) — the non-blank physical lines
+    # that parsed to nothing, which this projection would otherwise
+    # drop with their count discarded.
     from capybase.journal import iter_journal_events
-    return [(event_type, payload)
-            for _session_id, event_type, payload
-            in iter_journal_events(path)]
+    rows, unreadable = iter_journal_events(path,
+                                           count_unreadable=True)
+    events = [(event_type, payload)
+              for _session_id, event_type, payload in rows]
+    return (events, unreadable) if count_unreadable else events
 
 
 def replay_decisions(path, *, policies: dict | None = None,
@@ -94,8 +100,12 @@ def replay_decisions(path, *, policies: dict | None = None,
       wrong-shaped events (reported, never fatal)
     - fabric: {claims, records} — what the journal's fabric events
       rebuilt (the replay's evidentiary base)
+    - unreadable_lines: journal lines that died in the canonical
+      reader (torn, non-JSON, wrong shapes) — NAMED, never folded
+      into a clean count
     """
-    events = _journal_events(path)
+    events, unreadable_lines = _journal_events(
+        path, count_unreadable=True)
     fab = Fabric.from_events(
         (et, p) for et, p in events
         if et != EVENT_DECISION_MADE)
@@ -103,6 +113,7 @@ def replay_decisions(path, *, policies: dict | None = None,
         else policy_registry()
     report = {"decisions": 0, "agreed": 0, "diverged": [],
               "unresolved": [],
+              "unreadable_lines": unreadable_lines,
               "fabric": {"claims": len(fab.claims),
                          "records": len(fab.records)}}
     for et, payload in events:
@@ -188,6 +199,10 @@ def render_replay(report: dict) -> str:
              f"  agreed: {report['agreed']}",
              f"  diverged: {len(report['diverged'])}",
              f"  unresolved: {len(report['unresolved'])}"]
+    if report.get("unreadable_lines"):
+        lines.append(f"  ! {report['unreadable_lines']} journal "
+                     "line(s) unreadable (torn / non-JSON / wrong "
+                     "shape) — the canonical reader skipped them")
     for d in report["diverged"][:10]:
         lines.append(
             f"    ~ {d['policy']}: recorded "

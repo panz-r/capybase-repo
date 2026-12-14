@@ -36,26 +36,35 @@ from capybase.evidence_fabric import (
 )
 
 
-def _load(path):
+def _load(path, *, count_unreadable=False):
     """(fabric_events, decisions, unreadable_decisions) from one
-    journal. RR30-39: projected from the canonical iter_journal_events
-    (EF-M/RR21-52's law — every journal consumer projects from the ONE
-    iterator; this hand-rolled twin accepted non-dict payloads into
-    the decision path, converging with the canonical reader only by
-    downstream tolerance) and keyed on the EVENT_DECISION_MADE constant
-    (a literal rename used to silently break this leg alone).
+    journal — with ``count_unreadable`` (the canonical reader's own
+    convention) the return gains a fourth element,
+    ``unreadable_lines``. RR30-39: projected from the canonical
+    iter_journal_events (EF-M/RR21-52's law — every journal consumer
+    projects from the ONE iterator; this hand-rolled twin accepted
+    non-dict payloads into the decision path, converging with the
+    canonical reader only by downstream tolerance) and keyed on the
+    EVENT_DECISION_MADE constant (a literal rename used to silently
+    break this leg alone).
 
     RR38-40's census at this seat too: a decision event that fails to
     parse is COUNTED, never silently dropped — the sibling readers
     carry theirs (explain prints how many are unreadable, replay names
     each drop), and a silent undercount let the honesty guard certify
-    agreement over the survivors alone."""
+    agreement over the survivors alone. The census has a physical
+    axis as well: a line that dies IN the canonical reader (torn,
+    non-JSON, no event type, wrong payload shape) never reaches this
+    projection, so its count is asked from the reader's own
+    ``count_unreadable`` census and carried as its own row."""
     from capybase.journal import iter_journal_events
 
     events: list[tuple[str, object]] = []
     decisions: list[Decision] = []
     unreadable_decisions = 0
-    for _sid, et, payload in iter_journal_events(path):
+    rows, unreadable_lines = iter_journal_events(
+        path, count_unreadable=True)
+    for _sid, et, payload in rows:
         if et == EVENT_DECISION_MADE:
             dec = Decision.from_dict(
                 payload if isinstance(payload, dict) else {})
@@ -65,7 +74,8 @@ def _load(path):
                 unreadable_decisions += 1
         else:
             events.append((et, payload))
-    return events, decisions, unreadable_decisions
+    out = (events, decisions, unreadable_decisions)
+    return (out + (unreadable_lines,)) if count_unreadable else out
 
 
 def _producers_of(events, admitted=None) -> dict[str, int]:
@@ -143,7 +153,8 @@ def attribute(path, *, producers: list | None = None) -> dict:
     restricts the counterfactuals to a named subset."""
     from capybase.evidence_replay import policy_registry
 
-    events, decisions, unreadable_decisions = _load(path)
+    events, decisions, unreadable_decisions, unreadable_lines = \
+        _load(path, count_unreadable=True)
     registry = policy_registry()
     base_fab = Fabric.from_events(events)
     # RR30-33: the fabric's admission set governs the producer scans —
@@ -267,6 +278,11 @@ def attribute(path, *, producers: list | None = None) -> dict:
         # theirs; a silent undercount certified agreement over a
         # subset).
         "unreadable_decisions": unreadable_decisions,
+        # the physical axis of the same census: lines the canonical
+        # reader dropped (torn, non-JSON, wrong shapes) never reached
+        # the projection above — the count is the reader's own, NAMED
+        # here so the report never certifies over an unseen loss.
+        "unreadable_lines": unreadable_lines,
         # RR30-33: the skipped count is NAMED, never silently folded
         # into a producer's support.
         "fabric_skipped_records": sum(
@@ -356,6 +372,10 @@ def render_attribution(report: dict) -> str:
         lines.append(f"  ! {report['unreadable_decisions']} decision "
                      "event(s) unreadable (wrong-shaped) — the "
                      "decisions count is survivors only")
+    if report.get("unreadable_lines"):
+        lines.append(f"  ! {report['unreadable_lines']} journal "
+                     "line(s) unreadable (torn / non-JSON / wrong "
+                     "shape) — the canonical reader skipped them")
     # RR30-33: the fabric-skipped count is human-visible too — a
     # torn journal's producers report with zero admitted records.
     if report.get("fabric_skipped_records"):

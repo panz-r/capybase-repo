@@ -154,7 +154,8 @@ def test_tolerance_missing_and_empty(tmp_path):
     # sibling readers carry theirs)
     assert attribute(tmp_path / "nowhere.jsonl") == {
         "baseline_agreed": True, "decisions": 0, "producers": [],
-        "unreadable_decisions": 0, "fabric_skipped_records": 0,
+        "unreadable_decisions": 0, "unreadable_lines": 0,
+        "fabric_skipped_records": 0,
         "unresolved_key_decisions": 0, "untested_decisions": 0}
     empty = tmp_path / "journal.jsonl"
     empty.write_text("corrupt\n", encoding="utf-8")
@@ -184,6 +185,27 @@ def test_a_torn_decision_event_is_counted_not_silently_dropped(tmp_path):
         "the torn decision event left no trace in the report")
     text = render_attribution(report)
     assert "1 decision event(s) unreadable" in text
+
+
+def test_a_line_the_canonical_reader_drops_is_counted_too(tmp_path):
+    """(fails pre-fix): the wrong-shaped-payload census never sees a
+    line that dies IN the canonical reader — a truncated copy of a
+    good decision line is not JSON at all, so the journal row is
+    dropped with its count discarded and the report certified
+    agreement over the survivors alone. The reader's own census
+    (count_unreadable) counts the non-blank physical lines that
+    parsed to nothing; the report carries it as its own row."""
+    path = _journal(tmp_path)
+    torn = path.read_text(encoding="utf-8")
+    torn += torn.splitlines()[-1][:60] + "\n"   # a truncated copy
+    path.write_text(torn, encoding="utf-8")
+    report = attribute(path)
+    assert report.get("unreadable_lines") == 1, (
+        "a line the canonical reader dropped left no trace in the "
+        "report")
+    assert report["decisions"] == 2      # the survivors, unchanged
+    text = render_attribution(report)
+    assert "1 journal line(s) unreadable" in text
 
 
 def test_the_restricted_producer_subset(tmp_path):
