@@ -364,6 +364,47 @@ def test_guard_rewriting_the_edits_own_lines_is_legitimate():
     assert repair_erases_edits(app, [edit]) == []
 
 
+def test_guard_scoped_rewrite_leaves_the_unscoped_lines_standing():
+    """THE scoped twin: the applier confined the rename to one line
+    OUTSIDE the edit (the model scoped it because the old name must
+    survive on lines 2-3), so the edit's lines stand verbatim in the
+    applied text. The projection rewrote every occurrence in the
+    after-text regardless of that scope, the projected fragment
+    matched nothing, and a correct scoped repair was declined as an
+    erasure that did not happen."""
+    from capybase.cluster_repair import repair_erases_edits
+    from capybase.repair_graph import CandidateEdit
+
+    edit = CandidateEdit(
+        id="manager.py:2-3", file="manager.py", span=(2, 3),
+        before="    dflt = CurrentDefaultDatabase()\n"
+               "    keep = CurrentDefaultDatabase()",
+        after="    dflt = CurrentDefaultDatabase()\n"
+              "    keep = CurrentDefaultDatabase()",
+        provenance="resolver")
+    # the rename applied only on line 13 — lines 2 and 3 keep the
+    # old name, the ordinary scoped-rename case
+    app = RepairApplication(
+        file="manager.py",
+        new_text="class DatabaseManager:\n"
+                 "    dflt = CurrentDefaultDatabase()\n"
+                 "    keep = CurrentDefaultDatabase()\n"
+                 "    def one(self):\n"
+                 "        return 1\n"
+                 "    def two(self):\n"
+                 "        return 2\n"
+                 "    def three(self):\n"
+                 "        return 3\n"
+                 "    def four(self):\n"
+                 "        return 4\n"
+                 "    def current(self):\n"
+                 "        return self.GetDefaultDatabase()\n",
+        mechanism="typed_REPLACE_SYMBOL", evidence=(),
+        changed_lines=(13,),
+        rewrites=(("CurrentDefaultDatabase", "GetDefaultDatabase"),))
+    assert repair_erases_edits(app, [edit]) == []
+
+
 def test_guard_still_declines_the_revert():
     """Without the rewrite (the free-form revert), the after-text's
     disappearance is a true erasure — the original P39(b) semantics."""

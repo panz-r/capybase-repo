@@ -748,7 +748,9 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
     return apps
 
 def project_expected_after_rewrites(
-        after_text: str, rewrites, language: str | None = None) -> str:
+        after_text: str, rewrites,
+        target_lines: "set[int] | None" = None,
+        language: str | None = None) -> str:
     """RF-23 (the RR12-52 law, ONE place): project an obligation's
     expected content through a repair's rewrite pairs with the SAME
     boundary semantics the applier uses — identifier-shaped pairs
@@ -766,13 +768,22 @@ def project_expected_after_rewrites(
     included — so the projection cannot judge the applier by a laxer
     model (an obligation whose after-text carried the old name inside
     a string was projected as rewritten, then flagged
-    repair_erases_edits against the applier's correct output)."""
+    repair_erases_edits against the applier's correct output).
+    ``target_lines`` (1-based, in the FRAGMENT's own coordinates)
+    scopes the identifier leg the way the applier was scoped: a
+    rewrite the applier confined to explicit lines leaves the old
+    name standing on every line the scope never named, and the
+    projection must not rewrite those occurrences either. The
+    substring leg stays whole-fragment (a region preimage occurring
+    twice inside one fragment needs the same coordinate mapping —
+    noted, not modeled here)."""
     expected = after_text
     for old, new in rewrites or ():
         if not old:
             continue
         if _IDENT_LINE_RE.fullmatch(old):
             expected = _rewrite_identifier(expected, old, new,
+                                           target_lines=target_lines,
                                            language=language)[0]
         elif old in expected:
             expected = expected.replace(old, new)
@@ -795,8 +806,21 @@ def repair_erases_edits(application, edits) -> list[str]:
         after = (e.after or "").strip()
         if not after:
             continue
+        # the applier's own line scope, mapped into the fragment's
+        # coordinates (fragment line i is file line span[0] + i - 1):
+        # a scoped rewrite leaves the old name standing on lines its
+        # scope never named, so the projection must judge by the same
+        # scope — rewriting every occurrence would decline a repair
+        # whose confined lines stand verbatim. Without a span or
+        # declared changed lines the scope cannot be mapped; the
+        # whole-fragment projection of before stands.
+        span = getattr(e, "span", None)
+        changed = getattr(application, "changed_lines", None)
+        scoped = ({ln - span[0] + 1 for ln in changed
+                   if span[0] <= ln <= span[1]}
+                  if span and changed is not None else None)
         expected = project_expected_after_rewrites(
-            after, application.rewrites,
+            after, application.rewrites, target_lines=scoped,
             language=language_for(application.file))
         if expected not in application.new_text:
             erased.append(e.id)
