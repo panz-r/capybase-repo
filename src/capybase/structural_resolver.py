@@ -2837,10 +2837,14 @@ _LINT_TRANSFORMS: list[tuple[str, str]] = [
     ("and", "&&"),
     ("or", "||"),
     ("not", "!"),
+    ("not_eq", "!="),
     ("bitand", "&"),
     ("bitor", "|"),
     ("xor", "^"),
     ("compl", "~"),
+    ("and_eq", "&="),
+    ("or_eq", "|="),
+    ("xor_eq", "^="),
 ]
 
 

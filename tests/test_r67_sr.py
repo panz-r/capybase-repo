@@ -87,3 +87,32 @@ def test_additive_union_retraction_control_plain_line():
     assert "section note" not in out, (
         "the plain retraction was already guarded — this shape must "
         "not regress")
+
+
+# ---------------------------------------------------------------------------
+# The lint-transform application table must carry every comparison pair
+# ---------------------------------------------------------------------------
+
+def test_lint_frequency_detection_covers_the_eq_family():
+    """A `not_eq` → `!=` lint pass must be detected by the frequency
+    path and re-applied to the refactor side. The comparison side of
+    the family folds all eleven C++ alternative tokens, so the pass is
+    classified as lint; the application table carried seven — the four
+    ``_eq`` rows were missing — so nothing was detected, the dispatch
+    fell back to verbatim, and an accepted merge dropped the
+    project-wide conversion on those lines."""
+    base = "\n".join(
+        f"    if (a{i} not_eq b{i}) result{i}++;" for i in range(6))
+    # current is the refactor (a comment churn, keeps `not_eq`)
+    current = "\n".join(
+        f"    if (a{i} not_eq b{i}) result{i}++;  // reviewed"
+        for i in range(6))
+    # replayed is the lint pass
+    replayed = "\n".join(
+        f"    if (a{i} != b{i}) result{i}++;" for i in range(6))
+    result = _try_lint_transform(base, current, replayed)
+    assert result is not None, (
+        "the not_eq → != pass must be re-applied to the refactor side "
+        "(pre-fix: the application table had no row for it)")
+    assert "not_eq" not in result, "the migration must land on the refactor"
+    assert "!=" in result
