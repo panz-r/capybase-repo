@@ -13964,14 +13964,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # takeover on the FAILURE path — when one side's
                         # churn <= 15 lines, the other side IS the merge.
                         _f1_side = None
-                        # F1-smart: always-on with 4 precise conditions:
+                        # F1-smart: always-on with 3 precise conditions:
                         # (a) all repair rounds exhausted (wf_retries >= budget)
-                        # (b) not heading to interactive (a human decides)
-                        # (c) not the first attempt (model got its retries)
-                        # (d) the wholesale floor already declined
+                        # (b) not the first attempt (model got its retries)
+                        # (c) the wholesale floor already declined (this arm)
                         _f1_eligible = (
                             wf_retries >= max(1, wf_budget)
-                            and not getattr(self, "_interactive_pending", False)
                             and (wf_retries >= 1
                                  or getattr(self, "_phase2_model_used", False))
                         )
@@ -13983,8 +13981,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                             "f1_tier1_trigger_check",
                             {"wf_retries": wf_retries,
                              "wf_budget": wf_budget,
-                             "interactive_pending": getattr(
-                                 self, "_interactive_pending", False),
                              "phase2_model_used": getattr(
                                  self, "_phase2_model_used", False),
                              "eligible": _f1_eligible,
