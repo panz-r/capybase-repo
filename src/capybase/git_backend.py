@@ -1143,8 +1143,11 @@ class GitBackend:
         group-kill law): the child leads its own session and the wall
         kills the whole group, and the capped reader bounds what is
         buffered. Expiry raises the existing GitError. A returned stream
-        that carries the capped reader's truncation marker raises
-        GitError too: a cut patch must not parse as whole.
+        LONGER than the capture cap that carries the capped reader's
+        truncation marker raises GitError too: a cut patch must not
+        parse as whole. A short stream whose text merely spells the
+        marker reads as present — the capped reader appends the marker
+        only past the cap, so a short stream cannot be cut.
         """
         cmd = ["git", "-C", str(self.repo), *args]
         # RR15-22: the same sanitization _run applies — stable locale,
@@ -1152,7 +1155,7 @@ class GitBackend:
         # environment could block on inherited stdin mid-blob-read.
         # RF-752: and the same context scrub (session_git_env).
         from capybase.process_hygiene import (
-            _TRUNCATION_MARKER, _run_bounded)
+            _CAPTURE_CAP_BYTES, _TRUNCATION_MARKER, _run_bounded)
         full_env = session_git_env()
         _wall = self.timeout_seconds or None
         try:
@@ -1180,7 +1183,13 @@ class GitBackend:
                 f"{proc.stderr.decode('utf-8', errors='replace').strip()}"
             )
         raw = proc.stdout or b""
-        if _TRUNCATION_MARKER.encode() in raw:
+        # the capped reader appends the marker only when it DISCARDED
+        # overflow, and it holds each stream at the capture cap first —
+        # so a cut stream is always longer than the cap. Gate the scan on
+        # size: a short blob, patch or log whose TEXT spells the marker is
+        # not a cut stream and must read as present.
+        if (len(raw) > _CAPTURE_CAP_BYTES
+                and _TRUNCATION_MARKER.encode() in raw):
             # the capped reader discarded overflow: the head is not the
             # whole output and must not parse as one
             raise GitError(
