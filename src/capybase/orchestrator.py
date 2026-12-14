@@ -816,6 +816,21 @@ def _is_c_build_command(cmd: str) -> bool:
     return bool(_C_BUILD_RUNNERS.match(prog.rsplit("/", 1)[-1]))
 
 
+def c_build_command_from_pre_continue(pre: str | None) -> str:
+    """The ``[tests] pre_continue`` command when it can be the whole-file
+    gate's C/C++ compile command, else ``""``.
+
+    One derivation for the two readers that must agree: the orchestrator's
+    bridge, which sets the gate's ``cc_build_command`` from it, and the
+    rebase preflight's compile-command check, which refuses a run whose
+    C/C++ files would reach the gate with no command. A preflight that
+    spelled its own rule could pass a run the gate then refuses.
+    """
+    if not pre or pre.strip() in ("", "true", "pytest"):
+        return ""
+    return pre if _is_c_build_command(pre) else ""
+
+
 def _stash_prefallback_snapshot(journal, path, original, accepted) -> str:
     """TRIAL-R43 IC6b: preserve the COMPOSED buffer a side fallback
     supersedes. An escalated session ships its last buffer — when that
@@ -1543,9 +1558,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # authoritative oracle resolving sibling #include headers. Set
         # from C_BUILD_COMMANDS (live driver) or [tests] pre_continue.
         _pre = getattr(config.tests, "pre_continue", None)
-        if (_pre and _pre.strip() not in ("", "true", "pytest")
-                and _is_c_build_command(_pre)):
-            _val_cfg.cc_build_command = _pre
+        _bridged_build = c_build_command_from_pre_continue(_pre)
+        if _bridged_build:
+            _val_cfg.cc_build_command = _bridged_build
         # Build-target narrowing (if configured): verify_file compiles
         # only the conflict file's translation unit.
         _target_tmpl = config.validation.cc_build_target_template

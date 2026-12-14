@@ -14,6 +14,12 @@ Two entry points:
 - :func:`run_rebase_preflight` (``llm_ping=True``) — additionally pings the LLM
   endpoint (used by ``capybase check``). The rebase path itself stays git-only.
 
+One check reads the configuration together with the replay:
+:func:`_check_compile_command` refuses a rebase whose commits touch C/C++
+files no compile command stands for — the whole-file gate refuses such a
+file when it conflicts, and a stopped rebase per file is the dear way to
+learn it.
+
 Each check is a :class:`PreflightCheck` with ``blocking`` semantics: a blocking
 failure aborts the rebase (raises :class:`~capybase.git_backend.GitError` with
 the detail); a non-blocking check is informational (e.g. "this will fast-forward")
@@ -197,7 +203,8 @@ def _check_clean_worktree(git: "GitBackend", *, autostash: bool) -> PreflightChe
 # no target to probe). Kept beside the builders so a renamed check is
 # renamed here with it.
 TARGET_DEPENDENT_CHECKS: frozenset[str] = frozenset(
-    {"target-resolves", "not-self-rebase", "rebase-shape"})
+    {"target-resolves", "not-self-rebase", "rebase-shape",
+     "compile-command"})
 
 
 def _check_target_resolves(git: "GitBackend", target: str) -> PreflightCheck:
@@ -299,6 +306,86 @@ def _check_ff_report(git: "GitBackend", target: str) -> PreflightCheck:
     )
 
 
+def _check_compile_command(
+    git: "GitBackend", config: "Config", target: str,
+) -> PreflightCheck:
+    """Refuse a rebase that may conflict in a C/C++ file no compile
+    command stands for.
+
+    The whole-file gate judges a C/C++ file only by a command the project
+    defines — a build command (``[tests] pre_continue``) or the file's
+    compile database entry — and refuses the file when neither exists.
+    This check reads the commits the rebase will replay and refuses the
+    whole run before the repository is touched. It predicts no conflict:
+    a C/C++ file the replay merely touches counts, because the run is not
+    lawful without a compile command for that file either way. The
+    recognition of a build command and the database lookup are the gate's
+    own functions — a rule spelled here could pass a run the gate refuses.
+    """
+    from capybase.conflict_extractor import detect_language
+    from capybase.langs import is_c_family
+
+    head_oid = git.resolve_ref("HEAD")
+    target_oid = git.resolve_ref(target)
+    if head_oid is None or target_oid is None:
+        return PreflightCheck(
+            name="compile-command", ok=False, blocking=False,
+            detail="cannot determine (refs unresolvable)")
+    if target_oid == head_oid or git.is_ancestor(target_oid, head_oid):
+        return PreflightCheck(
+            name="compile-command", ok=True, blocking=True,
+            detail="nothing to replay — no compile command can be needed")
+    if git.is_ancestor(head_oid, target_oid):
+        return PreflightCheck(
+            name="compile-command", ok=True, blocking=True,
+            detail="fast-forward, no conflict — no compile command can be needed")
+    touched = git.files_touched_by_commits(target_oid, head_oid)
+    if touched is None:
+        # a check that could not run is UNKNOWN, never a pass; it moves no
+        # gate, because the gate itself refuses an uncovered file
+        return PreflightCheck(
+            name="compile-command", ok=False, blocking=False,
+            detail="could not list the files the replay touches — a C/C++ "
+                   "file that conflicts with no compile command is refused "
+                   "at the gate")
+    sources = sorted({p for p in touched if is_c_family(detect_language(p))})
+    if not sources:
+        return PreflightCheck(
+            name="compile-command", ok=True, blocking=True,
+            detail="the replay touches no C/C++ file")
+    from capybase.orchestrator import c_build_command_from_pre_continue
+    from capybase.verification import (
+        _C_HEADER_SUFFIXES, _compile_command_for)
+
+    # declared fields, read as such (no getattr fallback: a second
+    # spelling of the default)
+    build = (
+        config.validation.cc_build_command
+        or c_build_command_from_pre_continue(config.tests.pre_continue))
+    template = config.validation.cc_build_target_template or ""
+    uncovered = [
+        path for path in sources
+        if not build
+        and not (template and not path.endswith(_C_HEADER_SUFFIXES))
+        and _compile_command_for(str(git.repo), path) is None]
+    if not uncovered:
+        what = (f"build command {build[:80]!r}" if build else
+                "a per-file build template or the compile database")
+        return PreflightCheck(
+            name="compile-command", ok=True, blocking=True,
+            detail=f"compile command for the {len(sources)} C/C++ file(s) "
+                   f"the replay touches: {what}")
+    shown = ", ".join(uncovered[:3]) + (" …" if len(uncovered) > 3 else "")
+    return PreflightCheck(
+        name="compile-command", ok=False, blocking=True,
+        detail=(
+            f"no compile command for {len(uncovered)} C/C++ file(s) this "
+            f"rebase replays ({shown}): a C/C++ file is judged only by a "
+            f"command the project defines — set [tests] pre_continue to "
+            f"the repository's build command, or provide "
+            f"compile_commands.json with an entry per file"))
+
+
 def _check_llm_ping(config: "Config") -> PreflightCheck:
     """Ping the LLM endpoint. Only run when explicitly requested (capybase check)."""
     # Imported lazily so the rebase path (which never pings) has no network dep.
@@ -364,6 +451,7 @@ def run_rebase_preflight(
     report.checks.append(_check_target_resolves(git, target))
     report.checks.append(_check_not_self_rebase(git, target))
     report.checks.append(_check_ff_report(git, target))
+    report.checks.append(_check_compile_command(git, config, target))
     if llm_ping:
         report.checks.append(_check_llm_ping(config))
     return report

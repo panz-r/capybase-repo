@@ -519,6 +519,15 @@ def _c_repo(tmp_path: Path, name: str) -> Path:
     return repo
 
 
+def _c_config(tmp_path) -> Config:
+    """The config for a C rebase. A C/C++ rebase is lawful only with a
+    compile command for the files it touches (the preflight refuses one
+    without): this file's own compile stands for the project's build."""
+    cfg = _config(tmp_path)
+    cfg.tests.pre_continue = "cc -fsyntax-only f.c"
+    return cfg
+
+
 def test_the_c_conflict_shadows_s29_377(tmp_path):
     """S29-377's ACCEPTANCE: a C conflict — a whole class that
     declined 'no python surface' since SA21 — now runs the
@@ -534,9 +543,9 @@ def test_the_c_conflict_shadows_s29_377(tmp_path):
     os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
     try:
         report = run_candidate_rebase(
-            _config(tmp_path), repo, "main",
+            _c_config(tmp_path), repo, "main",
             resolution_engine=ResolutionEngine(
-                _config(tmp_path).model, client=_CClient()))
+                _c_config(tmp_path).model, client=_CClient()))
     finally:
         for k, v in saved.items():
             if v is None:
@@ -574,9 +583,9 @@ def test_the_c_conflict_shadows_s29_377(tmp_path):
     os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
     try:
         report2 = run_candidate_rebase(
-            _config(tmp_path), repo2, "main",
+            _c_config(tmp_path), repo2, "main",
             resolution_engine=ResolutionEngine(
-                _config(tmp_path).model, client=_CClient()))
+                _c_config(tmp_path).model, client=_CClient()))
     finally:
         for k, v in saved.items():
             if v is None:

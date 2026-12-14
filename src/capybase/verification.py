@@ -8391,6 +8391,12 @@ def _is_ccache_failure(stderr: str) -> bool:
     return any(p in stderr for p in _CCACHE_FAILURE_PATTERNS)
 
 
+#: Header suffixes. A per-file build template compiles one source's
+#: translation unit; a header is not compiled to an object, so the gate
+#: never narrows a header to the template — it needs the full build
+#: command or a compile database entry.
+_C_HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx")
+
 # Compile_commands.json cache: parsed once per repo, keyed by repo_root path.
 # Values map lookup key (relative path, plus basename when UNAMBIGUOUS
 # across the database — RR21-60) -> (command, directory).
@@ -8600,13 +8606,8 @@ def _try_compile_commands(
     paths are additionally absolutized against it so cwd variance can't
     break includes.
     """
-    cc = _load_compile_commands(repo_root)
-    if not cc:
-        return None
-    # Look up by exact path or basename
-    entry = cc.get(path) or cc.get(Path(path).name)
-    _unity_tmp_dir: str | None = None
-    if not entry:
+    entry = _compile_db_entry(repo_root, path)
+    if entry is None:
         # TRIAL-R43 IC6a: a source with no entry of its own may still be
         # COMPILED — inside a generated unity TU (duckdb-0127's
         # autocomplete_core.cpp: no entry, judged only by the full build's
@@ -8615,10 +8616,10 @@ def _try_compile_commands(
         # per-unit twin _real_semantics_check keeps its substitute-in-TU
         # route and its attribution). The tmp file sits BESIDE the real
         # source so its own quoted includes resolve.
-        _unity = _load_unity_map(repo_root).get(path)
-        if _unity is None:
+        unity = _unity_compile_command(repo_root, path)
+        if unity is None:
             return None
-        cmd, directory, _line, _tu = _unity
+        cmd, directory = unity
         _unity_tmp_dir = str((Path(repo_root) / path).parent)
         try:
             _unity_tmp_dir = str(
@@ -8627,6 +8628,7 @@ def _try_compile_commands(
             pass
     else:
         cmd, directory = entry
+        _unity_tmp_dir = None
     # the temp suffix picks the gcc driver's language (RR40-10) — an
     # entry's own `-x <lang>` flag still overrides it (rare: headers
     # seldom carry their own compile_commands entries)
@@ -8682,6 +8684,34 @@ def _try_compile_commands(
         _first_error_line(err)
         or (err.split("\n")[0] if err
             else "compile_commands.json: failed"))
+
+
+def _compile_db_entry(repo_root: str, path: str) -> tuple[str, str] | None:
+    """The compile database's own ``(command, directory)`` for ``path``:
+    the exact-path entry, else the basename when it is unambiguous across
+    the database. ``None`` when no entry answers."""
+    cc = _load_compile_commands(repo_root)
+    if not cc:
+        return None
+    return cc.get(path) or cc.get(Path(path).name)
+
+
+def _unity_compile_command(repo_root: str, path: str) -> tuple[str, str] | None:
+    """The ``(command, directory)`` of the generated unity TU that compiles
+    ``path`` — for a source with no entry of its own. ``None`` when none."""
+    unity = _load_unity_map(repo_root).get(path)
+    return None if unity is None else (unity[0], unity[1])
+
+
+def _compile_command_for(repo_root: str, path: str) -> tuple[str, str] | None:
+    """The compile database's command for ``path``, or ``None``.
+
+    The database's entry, else the unity TU's command. One lookup for the
+    whole-file gate and the rebase preflight's compile-command check, so
+    the two cannot disagree on which files a database covers.
+    """
+    return (_compile_db_entry(repo_root, path)
+            or _unity_compile_command(repo_root, path))
 
 
 def _cc_abs_path(p: str, base: Path) -> str:
@@ -11067,7 +11097,7 @@ class VerificationEngine:
             # Don't use build-target narrowing for header files — headers
             # aren't compiled to objects (make vdbe.lo has no rule for vdbe.h).
             # The full build handles headers correctly.
-            if target_tmpl and not path.endswith((".h", ".hpp", ".hh", ".hxx")):
+            if target_tmpl and not path.endswith(_C_HEADER_SUFFIXES):
                 _stem = Path(path).stem
                 try:
                     build_cmd = target_tmpl.format(stem=_stem)

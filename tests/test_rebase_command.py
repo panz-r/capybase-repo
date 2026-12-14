@@ -321,6 +321,39 @@ def test_rebase_refuses_dirty_worktree(py_repo_before_rebase):
     assert git(repo, "rev-parse", "HEAD").stdout.strip() == start_head
 
 
+def test_rebase_refuses_a_c_replay_with_no_compile_command(repo):
+    """The replay touches a C source and no compile command stands. The
+    whole-file gate refuses such a file when it conflicts; the preflight
+    refuses the whole run first — a GitError before any rebase starts,
+    with HEAD and the branch list untouched."""
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "src").mkdir()
+    (repo / "src" / "main.c").write_text("int main(void) { return 0; }\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "add the source")
+    git(repo, "checkout", "-q", "main")
+    (repo / "a.txt").write_text("b\n")
+    git(repo, "commit", "-q", "-am", "advance main")
+    git(repo, "checkout", "-q", "feat")
+    start_head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    engine = ResolutionEngine(_config(repo).model, client=FailingClient())
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        out=lambda *_a, **_k: None,
+    )
+    with pytest.raises(GitError, match="no compile command"):
+        orch.rebase("main")
+    assert not _rebase_in_progress(repo)
+    assert git(repo, "rev-parse", "HEAD").stdout.strip() == start_head
+    assert not orch.git.list_backup_refs()
+    types = [e["event_type"] for e in _journal_events(orch)]
+    assert "rebase_start_failed" in types
+    assert "rebase_started" not in types
+
+
 def test_rebase_autostash_allows_dirty(py_repo_before_rebase):
     """--autostash stashes dirty changes, proceeds, and re-applies them."""
     repo = py_repo_before_rebase["repo"]

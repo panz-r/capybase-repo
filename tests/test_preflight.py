@@ -4,11 +4,14 @@ The preflight must refuse to touch the repo on a bad starting state: a
 half-finished operation, a detached HEAD, an unknown target, a dirty tree, a
 self-rebase. Each blocking failure short-circuits ``rebase()`` with a clear
 GitError before any rebase is started. The fast-forward / up-to-date report is
-informational (non-blocking).
+informational (non-blocking). One check reads the configuration together with
+the replay: a rebase that touches C/C++ sources needs a compile command for
+them, because the whole-file gate refuses a C/C++ file that has none.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -372,3 +375,198 @@ def test_rr24_59_null_model_never_raises_from_the_handler():
     assert r.ok is False
     assert r.blocking is True
     assert "no model configured" in r.detail
+
+
+# ---------------------------------------------------------------------------
+# The compile-command check: a C/C++ replay needs a compile command.
+# ---------------------------------------------------------------------------
+
+
+def _diverged_repo(repo: Path, paths: tuple[str, ...]) -> None:
+    """A repo whose replay (main onto ``upstream``) touches ``paths``:
+    main adds them after the fork, then upstream advances."""
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "branch", "upstream")
+    for rel in paths:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("int main(void) { return 0; }\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "add sources")
+    git(repo, "checkout", "-q", "upstream")
+    (repo / "a.txt").write_text("b\n")
+    git(repo, "commit", "-q", "-am", "advance upstream")
+    git(repo, "checkout", "-q", "main")
+
+
+def _compile_command_check(repo: Path, cfg: Config):
+    report = run_rebase_preflight(
+        _backend(repo), cfg, "upstream", llm_ping=False)
+    return next(c for c in report.checks if c.name == "compile-command")
+
+
+_C_SOURCES = ("src/main.c", "src/util.c")
+
+
+def test_preflight_blocks_a_c_rebase_with_no_compile_command(repo: Path):
+    """The replay touches C sources and no compile command stands — no
+    build command, no compile database. The whole-file gate would refuse
+    each of those files if it conflicted, a stopped rebase per file. The
+    preflight refuses the run before the repository is touched, naming
+    the files and the remedy."""
+    _diverged_repo(repo, _C_SOURCES)
+    check = _compile_command_check(repo, _cfg())
+    assert check.blocking and not check.ok
+    assert "no compile command" in check.detail
+    assert "src/main.c" in check.detail and "src/util.c" in check.detail
+    assert "[tests] pre_continue" in check.detail
+    assert "compile_commands.json" in check.detail
+    report = run_rebase_preflight(
+        _backend(repo), _cfg(), "upstream", llm_ping=False)
+    assert report.first_blocking_failure is not None
+    assert report.first_blocking_failure.name == "compile-command"
+
+
+def test_preflight_accepts_a_c_rebase_with_a_build_command(repo: Path):
+    """``[tests] pre_continue`` is the repository's build command: that is
+    the compile command the gate runs, and the check passes naming it."""
+    _diverged_repo(repo, _C_SOURCES)
+    cfg = _cfg()
+    cfg.tests.pre_continue = "make -j4"
+    check = _compile_command_check(repo, cfg)
+    assert check.ok and check.blocking
+    assert "make -j4" in check.detail
+
+
+def test_preflight_accepts_a_c_replay_covered_by_a_compile_database(repo: Path):
+    """No build command, but the compile database answers for every source
+    the replay touches: each file has its compile command."""
+    _diverged_repo(repo, _C_SOURCES)
+    (repo / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(repo), "file": rel,
+         "command": f"gcc -std=c11 -fsyntax-only {rel}"}
+        for rel in _C_SOURCES]))
+    check = _compile_command_check(repo, _cfg())
+    assert check.ok and check.blocking
+    assert "compile database" in check.detail
+
+
+def test_preflight_names_the_sources_a_compile_database_does_not_cover(repo: Path):
+    """A database covering one of two sources: the other is the file the
+    gate would refuse, and the check names that one alone."""
+    _diverged_repo(repo, _C_SOURCES)
+    (repo / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(repo), "file": "src/main.c",
+         "command": "gcc -std=c11 -fsyntax-only src/main.c"}]))
+    check = _compile_command_check(repo, _cfg())
+    assert not check.ok
+    assert "src/util.c" in check.detail
+    assert "src/main.c" not in check.detail
+
+
+def test_preflight_a_build_template_covers_sources_but_not_headers(repo: Path):
+    """A per-file build template compiles one source's translation unit, so
+    it is a compile command for a source file. The gate does not narrow a
+    header that way — headers are not compiled to objects — so a header
+    still needs the build command or a database entry."""
+    _diverged_repo(repo, ("src/main.c", "include/api.h"))
+    cfg = _cfg()
+    cfg.validation.cc_build_target_template = "make {stem}.o"
+    check = _compile_command_check(repo, cfg)
+    assert not check.ok
+    assert "include/api.h" in check.detail
+    assert "src/main.c" not in check.detail
+    cfg.tests.pre_continue = "make -j4"
+    assert _compile_command_check(repo, cfg).ok
+
+
+def test_preflight_ignores_a_replay_that_touches_no_c_file(repo: Path):
+    _diverged_repo(repo, ("mod.py", "notes.md", "lib.rs"))
+    check = _compile_command_check(repo, _cfg())
+    assert check.ok and check.blocking
+    assert "no C/C++" in check.detail
+
+
+def test_preflight_compile_command_is_quiet_when_nothing_is_replayed(repo: Path):
+    """Up to date and fast-forward resolve no conflict; no compile command
+    can be needed, whatever the files hold."""
+    (repo / "src").mkdir()
+    (repo / "src" / "main.c").write_text("int main(void) { return 0; }\n")
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "branch", "upstream")
+    # up to date: target and HEAD are the same commit
+    assert _compile_command_check(repo, _cfg()).ok
+    # fast-forward: upstream advances, main does not
+    git(repo, "checkout", "-q", "upstream")
+    (repo / "b.txt").write_text("b\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "advance upstream")
+    git(repo, "checkout", "-q", "main")
+    assert _compile_command_check(repo, _cfg()).ok
+
+
+def test_preflight_compile_command_counts_a_file_a_later_commit_removed(repo: Path):
+    """An intermediate commit added a source and a later one removed it.
+    The net difference between the branches no longer lists the file, but
+    the replay meets it commit by commit — and the preflight reads what
+    the replay touches, not the net difference."""
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "branch", "upstream")
+    (repo / "src").mkdir()
+    (repo / "src" / "main.c").write_text("int main(void) { return 0; }\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "add the source")
+    git(repo, "rm", "-q", "src/main.c")
+    git(repo, "commit", "-q", "-m", "remove it again")
+    git(repo, "checkout", "-q", "upstream")
+    (repo / "a.txt").write_text("b\n")
+    git(repo, "commit", "-q", "-am", "advance upstream")
+    git(repo, "checkout", "-q", "main")
+    check = _compile_command_check(repo, _cfg())
+    assert not check.ok
+    assert "src/main.c" in check.detail
+
+
+def test_files_touched_by_commits_reports_a_failed_listing(repo: Path):
+    """The listing is the blocking check's input: a range git cannot read
+    must not come back as "nothing touched"."""
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    g = _backend(repo)
+    assert g.files_touched_by_commits("HEAD", "no-such-revision") is None
+    assert g.files_touched_by_commits("HEAD", "HEAD") == []
+
+
+def test_the_compile_command_check_is_target_dependent():
+    """``capybase check`` runs the preflight against a placeholder target:
+    it has no replay to read, so the check is skipped there like the other
+    target-probing checks."""
+    from capybase.preflight import TARGET_DEPENDENT_CHECKS
+    assert "compile-command" in TARGET_DEPENDENT_CHECKS
+
+
+def test_the_preflight_and_the_gate_bridge_read_one_derivation(repo: Path):
+    """The check must agree with the gate on what counts as a compile
+    command. Both read the same derivation from ``[tests] pre_continue``:
+    a recognised C build driver is a compile command in both, and a
+    non-build runner is one in neither."""
+    from capybase.orchestrator import c_build_command_from_pre_continue
+    _diverged_repo(repo, _C_SOURCES)
+    for command in ("make -j4", "./configure && make", "cmake --build build",
+                    "cc -fsyntax-only src/main.c"):
+        cfg = _cfg()
+        cfg.tests.pre_continue = command
+        assert c_build_command_from_pre_continue(command) == command
+        assert _compile_command_check(repo, cfg).ok, command
+    for command in ("true", "pytest", "python3 -m py_compile x.py",
+                    "rustc main.rs", "cargo check"):
+        cfg = _cfg()
+        cfg.tests.pre_continue = command
+        assert c_build_command_from_pre_continue(command) == ""
+        assert not _compile_command_check(repo, cfg).ok, command

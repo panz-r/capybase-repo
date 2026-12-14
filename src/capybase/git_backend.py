@@ -1357,6 +1357,27 @@ class GitBackend:
             return []
         return [p for p in out.split("\0") if p]
 
+    def files_touched_by_commits(self, old: str, new: str) -> list[str] | None:
+        """Paths that any commit in ``old..new`` touched, or ``None`` when
+        the range could not be listed.
+
+        The rebase preflight's compile-command check reads this to learn
+        which C/C++ files a replay may conflict in, and that check blocks
+        on the answer — so a failed listing must not read as "nothing
+        touched" (the advisory ``files_changed_between`` answers ``[]``
+        for both). Merge commits are skipped (a rebase replays none), and
+        a path touched only by an intermediate commit counts even when a
+        later one reverts it: the replay still meets it, commit by commit.
+        """
+        try:
+            out = self._run_raw(
+                ["log", "--no-merges", "--format=", "--name-only", "-z",
+                 f"{old}..{new}"],
+            ).decode("utf-8", "surrogateescape")
+        except GitError:
+            return None
+        return [p for p in out.split("\0") if p]
+
     def blob_at(self, rev: str, path: str) -> bytes | None:
         """The raw content of ``path`` at ``rev``, or ``None`` if absent.
 
