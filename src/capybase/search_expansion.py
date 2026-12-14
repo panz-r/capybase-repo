@@ -27,6 +27,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from capybase.adapters.parsers import is_marker_line
 from capybase.decisions import SourceAnchor
 
 #: RR37-40 — words that are never declaring TYPES in a receiver_decl
@@ -109,20 +110,19 @@ def _conflict_interior(lines: list[str]) -> list[bool]:
     markers included. An unterminated or separator-less block is not a
     conflict (a file that merely mentions the markers keeps its lines)."""
     out = [False] * len(lines)
-    if not any(l.startswith("<<<<<<<") for l in lines):
+    if not any(is_marker_line(l) == "<<<<<<<" for l in lines):
         return out
     i = 0
     n = len(lines)
     while i < n:
-        if lines[i].startswith("<<<<<<<") and lines[i][7:8] in ("", " "):
+        if is_marker_line(lines[i]) == "<<<<<<<":
             sep = end = None
             for j in range(i + 1, n):
-                if lines[j].startswith("<<<<<<<"):
+                if is_marker_line(lines[j]) == "<<<<<<<":
                     break
-                if sep is None and lines[j].rstrip() == "=======":
+                if sep is None and is_marker_line(lines[j]) == "=======":
                     sep = j
-                elif (sep is not None and lines[j].startswith(">>>>>>>")
-                        and lines[j][7:8] in ("", " ")):
+                elif sep is not None and is_marker_line(lines[j]) == ">>>>>>>":
                     end = j
                     break
             if end is not None:

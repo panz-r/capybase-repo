@@ -1302,6 +1302,24 @@ def test_fix12_a_crlf_windows_bare_marker_is_still_a_marker():
     assert out.split("\n") == ["// head\r", "<<<<<<<\r", _note()]
 
 
+def test_fix12_a_complete_crlf_bare_marker_block_still_collapses():
+    """The interior grid and the collapse's cut branches must read a CRLF
+    marker through one spelling: the grid spelled the opener and closer
+    with a private two-clause test that has no carriage-return strip, so
+    on a CRLF file a bare ``<<<<<<<`` was a marker to the branches and no
+    opener to the grid — no line of the block was marked interior, and a
+    COMPLETE block kept both sides' whole bodies verbatim (the
+    truncation shape the collapse exists to remove)."""
+    from capybase.search_expansion import _conflict_interior
+    block = "<<<<<<<\r\nint cur;\r\n=======\r\nint rep;\r\n>>>>>>>\r\n"
+    assert _conflict_interior(block.splitlines()) == [True] * 5
+    text = "int a;\r\n" + block + "// tail\r\n"
+    from capybase.resolution_engine import _collapse_conflict_blocks
+    out = _collapse_conflict_blocks(text)
+    assert out.split("\n") == [
+        "int a;\r", "<<<<<<<\r", _note(), ">>>>>>>\r", "// tail\r", ""]
+
+
 def _sub_unit(index: int, span: tuple, siblings: list) -> ConflictUnit:
     return ConflictUnit(
         session_id="s", step_index=1, path="lib/a.cpp", language="cpp",
