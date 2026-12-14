@@ -15859,7 +15859,6 @@ attach_brief_advisory(prompt, _brief, _budget)
 
         # the windowed context: ±15 lines around each diagnostic's
         # line, capped (the whole file cannot ride the window)
-        from capybase.verification import _parse_cc_error_location
         lines = buffer.split("\n")
         centers = []
         from capybase.context_builder import SharedBuilderCore
