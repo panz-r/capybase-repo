@@ -18,9 +18,12 @@ Three backends, selected by ``MemoryConfig.vector_cache``:
 
 The cache is **content-keyed**, not store-position-keyed: the key is the
 ``(base, current, replayed, resolved)`` tuple (the same key ``HybridRetriever``
-fuses on), rendered as a stable JSON string. So a re-embed is skipped iff the
-*exact* example content was embedded before — robust to store reordering, dedup,
-and appends interleaved across sessions.
+fuses on) prefixed with the embedder's model — the axis ``content_key``
+carries — rendered as a stable JSON string. So a re-embed is skipped iff the
+*exact* example content was embedded before by the same embedder (a model
+swap re-embeds by design, so wrong-space vectors never serve as few-shot
+evidence) — robust to store reordering, dedup, and appends interleaved
+across sessions.
 
 Lazy-imported: numpy / sqlite_vec are optional. Any import failure or open error
 degrades one tier (sqlite_vec → numpy → in-memory); the retriever never hard-
