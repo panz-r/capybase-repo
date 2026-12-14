@@ -3833,6 +3833,21 @@ def find_replacement_line(
         return p.replace("\\", "/").rsplit("/", 1)[-1].lower()
 
     lines = buffer.split("\n")
+    # The live-follower scan below reads MASKED cells (the mask is
+    # length-preserving, so every index stays aligned): a comment blanks
+    # out and the not-_ns arm skips it, while a live C statement may BEGIN
+    # with '*' (*out = 2;) — the scan's raw-line skip list, copied from
+    # the declaration scanner where a '*' line continues a comment, took
+    # the dereference for a comment and read the block as ended, admitting
+    # the jump over it. A '}' inside a multi-line string is masked too and
+    # no longer ends the block.
+    try:
+        _masked_lines = _mask_strings_and_comments(
+            buffer, language).split("\n")
+    except Exception:  # noqa: BLE001 — masker failure falls back raw
+        _masked_lines = lines
+    if len(_masked_lines) != len(lines):
+        _masked_lines = lines
     # Locate the error line — attributed (a): among ALL file:line:col
     # matches in the error text, only those naming the conflict file
     # may anchor the buffer.
@@ -3881,9 +3896,9 @@ def find_replacement_line(
             if (_jump_re.match(best.strip())
                     and not _jump_re.match(bad.strip())):
                 _next_live = False
-                for _nxt in lines[err_line + 1:]:
+                for _nxt in _masked_lines[err_line + 1:]:
                     _ns = _nxt.strip()
-                    if (not _ns or _ns.startswith(("//", "/*", "*", "#"))):
+                    if (not _ns or _ns.startswith(("//", "/*", "#"))):
                         continue
                     # A block/case boundary or label means nothing live
                     # follows in this block.

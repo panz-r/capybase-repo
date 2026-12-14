@@ -162,6 +162,23 @@ def test_find_replacement_line_refuses_early_return_ahead_of_live_code():
     assert find_replacement_line(
         buf, err, "c", parent, file_path="src/api.c") is None
 
+    # A live C statement may BEGIN with '*' — the follower scan read a
+    # dereference for a comment's continuation (the skip list it copied
+    # from the declaration scanner), saw the block as ended, and admitted
+    # the jump over it; the next dereference became dead in a buffer that
+    # still compiles.
+    buf_deref = (
+        "int parse_flag(int arg) {\n"
+        "    if (arg) {\n"
+        "        *dest = is_truthy(arg);\n"
+        "        *out = 2;\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    assert find_replacement_line(
+        buf_deref, err, "c", parent, file_path="src/api.c") is None
+
     # Control 1: when no live statement follows in the block, replacement works.
     buf_tail = (
         "int parse_flag(int arg) {\n"
