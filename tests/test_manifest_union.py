@@ -624,6 +624,44 @@ def test_toml_table_container_scoping_and_missing_target_section_declines():
     assert codec.try_edit(cur_arr, 'members = ["b"]', rep_arr) is None
 
 
+def test_array_of_tables_and_commented_headers_name_the_section():
+    """(fails pre-fix) the codec read a table header with a bare-name
+    regex that answers None for an ARRAY OF TABLES header and for a
+    header with a trailing comment — the shapes the producer's header
+    test admits — so a key added under either could not name its
+    target section: the scoped matchers fell back to the first
+    occurrence and spliced the addition into an unrelated table, and
+    the decline leg (the source table absent in the candidate) could
+    not fire. The codec now reads the producer's header test; only
+    the codec's own pairwise comparisons read the name, so the
+    bracketed form travels whole."""
+    from capybase.manifest_union import _manifest_codec
+    codec = _manifest_codec()
+    cand = '[dependencies]\nmembers = ["a"]\n'
+    # an addition under an array-of-tables header declines when that
+    # table is absent from the candidate ...
+    rep = ('[dependencies]\nmembers = ["a"]\n'
+           '[[bin]]\nname = "x"\nmembers = ["b"]\n')
+    assert codec.try_edit(cand, 'members = ["b"]', rep) is None
+    # ... and so does one under a header carrying a trailing comment
+    rep_c = ('[dependencies]\nmembers = ["a"]\n'
+             '[workspace] # note\nmembers = ["b"]\n')
+    assert codec.try_edit(cand, 'members = ["b"]', rep_c) is None
+    # while a table the candidate DOES hold receives the splice
+    cand_bin = '[[bin]]\nmembers = ["a"]\n'
+    rep_bin = '[[bin]]\nmembers = ["a"]\nmembers = ["b"]\n'
+    r = codec.try_edit(cand_bin, 'members = ["b"]', rep_bin)
+    assert r is not None
+    out = cand_bin[:r[0]] + r[2] + cand_bin[r[1]:]
+    assert out == '[[bin]]\nmembers = ["a", "b"]\n'
+    cand_ws = '[workspace] # note\nmembers = ["a"]\n'
+    rep_ws = '[workspace] # note\nmembers = ["a", "b"]\n'
+    r2 = codec.try_edit(cand_ws, 'members = ["b"]', rep_ws)
+    assert r2 is not None
+    out2 = cand_ws[:r2[0]] + r2[2] + cand_ws[r2[1]:]
+    assert out2 == '[workspace] # note\nmembers = ["a", "b"]\n'
+
+
 def test_same_text_addition_under_second_table_yields_the_obligation():
     """(fails pre-fix) PRESENT asked whether the normalized line exists
     anywhere in the candidate, so an addition under a SECOND table whose

@@ -32,6 +32,7 @@ import re
 
 from capybase.import_union import ImportUnionResult, RISK_TIER_A
 from capybase.brace_utils import brackets_balanced
+from capybase.change_accounting import _is_toml_table_header
 from capybase.union_text import file_eol, file_lines
 
 
@@ -351,13 +352,25 @@ def _manifest_codec():
         @staticmethod
         def _section_at(text, pos):
             """The enclosing TOML table header at ``pos`` (the last
-            ``[header]`` line before it), or None."""
-            best = None
-            for m in _re.finditer(r"(?m)^\s*\[([^\]]+)\]\s*$", text):
-                if m.start() >= pos:
+            ``[header]`` line before it), or None. The header test is
+            the obligation producer's own ``_is_toml_table_header`` —
+            one table law for both seats: the bare-name regex used
+            here answered None for an array-of-tables header and for
+            a trailing comment, the shapes the producer calls tables,
+            so a key added under either could not name its section
+            and the scoped matchers fell back to the first
+            occurrence. Only this codec's pairwise comparisons read
+            the answer, so the bracketed name travels whole."""
+            section = None
+            off = 0
+            for raw in text.splitlines(keepends=True):
+                if off >= pos:
                     break
-                best = m.group(1).strip()
-            return best
+                hdr = _is_toml_table_header(raw.rstrip("\r\n"))
+                if hdr is not None:
+                    section = hdr
+                off += len(raw)
+            return section
 
         def _scoped_features_match(self, text, item_key, item_vals,
                                     context):
