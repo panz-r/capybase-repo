@@ -6144,6 +6144,21 @@ class _StandaloneSyntaxValidator:
                 features={fk: False, "syntax_outcome": "unknown"},
                 unknown=True,
             )
+        if ok and "not checked" in (msg or ""):
+            # A declined oracle answers (True, "… not checked") — a pass
+            # it never ran to produce is no evidence, and UNKNOWN is not
+            # pass (the whole-file gate's rust branch and the repair-
+            # damage revert carry the same sniff). The rust pair is the
+            # shape today: _compile_rust declines when a copy carrying
+            # include_str!/include_bytes! cannot be judged from its temp
+            # location; the python and ccs compilations never answer
+            # ok=True with this phrase.
+            return VerificationCheckResult(
+                name=self.name, passed=True,
+                message=msg,
+                features={fk: False, "syntax_outcome": "unknown"},
+                unknown=True,
+            )
         if not ok and self._is_resolution_error(msg):
             return VerificationCheckResult(
                 name=self.name, passed=True,
