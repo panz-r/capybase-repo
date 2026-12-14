@@ -209,6 +209,11 @@ def fold_contributions(roots) -> dict:
             if journal.parent in seen_dirs:
                 continue
             seen_dirs.add(journal.parent)
+            # the session DIRECTORY stands in for an id-less
+            # event, keyed exactly as the routing fold keys its
+            # rows (the join's two halves must carry ONE
+            # identity, or every label here is a dead row)
+            fallback_sid = journal.parent.name
             attempts, acceptances = [], []
             counterfactuals = []
             events = []
@@ -240,7 +245,8 @@ def fold_contributions(roots) -> dict:
                                      "seq": ev.get("seq"),
                                      "step": ev.get("step_index"),
                                      "session_id": ev.get(
-                                         "session_id"),
+                                         "session_id")
+                                     or fallback_sid,
                                      "unit_id": ev.get("unit_id"),
                                      "path": ev.get("path")})
                 elif et == "counterfactual_shadow":

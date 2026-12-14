@@ -1,0 +1,58 @@
+"""Pins for the journal-fold round (batch r67-jf). Every journal
+below is SYNTHETIC, of the events' shape — no real project's
+text, no repository execution."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+def _journal(dir_: Path, lines: list) -> Path:
+    dir_.mkdir(parents=True, exist_ok=True)
+    j = dir_ / "journal.jsonl"
+    j.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return j
+
+
+def test_an_idless_journal_joins_its_labels(tmp_path):
+    """The labels fold must key an id-less event the way the two
+    folds beside it do (the journal's directory name stands in).
+    Keyed raw, the label row's identity is None where the routing
+    row's is the directory name, the merged join carries no
+    contribution, and the attempt's wall lands in the waste
+    report's unknown bucket."""
+    from capybase.contribution_labels import fold_contributions
+    from capybase.harvest_metrics import fold_harvest_report
+    from capybase.policy_v1 import merge_labeled
+    from capybase.routing_dataset import fold_routing_dataset
+
+    _journal(tmp_path / "sess", [
+        json.dumps({"seq": 1,
+                    "event_type": "session_started",
+                    "payload": {}}),
+        json.dumps({"seq": 2,
+                    "event_type": "mechanism_attempt",
+                    "unit_id": "u1", "path": "f.py",
+                    "payload": {"mechanism": "synth_arm",
+                                "outcome": "solved",
+                                "wall_ms": 5}}),
+        json.dumps({"seq": 3,
+                    "event_type": "candidate_accepted",
+                    "unit_id": "u1",
+                    "payload": {"via": "synth_arm"}}),
+        json.dumps({"seq": 4,
+                    "event_type": "session_completed",
+                    "payload": {"head_after": "abc"}}),
+    ])
+    ds = fold_routing_dataset([tmp_path])
+    labels = fold_contributions([tmp_path])
+    assert ds["rows"] and labels["rows"], \
+        "the id-less attempt must be a row and carry a label"
+    assert labels["rows"][0]["session_id"] \
+        == ds["rows"][0]["session_id"], \
+        "the two halves of the join must carry one identity"
+    merged = merge_labeled(ds["rows"], labels["rows"])
+    assert merged[0]["contribution"] == "unique_contribution"
+
+    report = fold_harvest_report([tmp_path])
+    assert report["waste"]["unknown_cost_wall_ms"] == 0
