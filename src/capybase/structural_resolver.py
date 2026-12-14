@@ -1645,8 +1645,6 @@ def _has_delete_adjacent_to_other_change(
 # Token-level disjoint resolution (Summer, layer 3)
 # ---------------------------------------------------------------------------
 
-# Maximum total non-blank lines across the three sides for the token rule to
-# fire. Token reconstruction is provably local (it splices disjoint edits), but
 # Maximum total non-blank lines (base + current + replayed) for token_disjoint
 # to engage. Originally 12 (scoped to small inline conflicts); raised to 500
 # after the C++ corpus analysis showed the overlap computation is correct at
