@@ -89,6 +89,86 @@ def test_m_lld_spelling_rides_the_shared_linker_wording():
     assert ev2["symbols"] == {"parser_init", "other_fn"}
 
 
+#: the two linker dialects' canonical lines (the shared reader's own
+#: contract: a linker line carries neither the word `error` nor a
+#: file:line:col location — the lld spelling carries `error`)
+GNU_LD_LINE = (
+    "/usr/bin/ld: main.o: in function 'main': "
+    "undefined reference to 'helper_merge_dropped'")
+LLD_LINE = "ld.lld: error: undefined symbol: helper_merge_fn"
+#: a located diagnostic quoting a symbol no text carries
+ABSENT_SYMBOL_DIAG = (
+    "src/loop.c:204:18: error: 'LOOP_FLAG_NEW' undeclared "
+    "(first use in this function)")
+MERGED_CPP = "src/execution/physical_operator.cpp"
+
+
+def test_m_lld_linker_symbol_reaches_the_absence_proof():
+    """The lld line passes the intake (it carries `error`) and its
+    symbol parses — but with no location it was keyed under
+    `(unparsed)`, and the verdict declined on that key BEFORE the
+    absence proof: whatever the symbols said, the screen answered
+    unparsed_error_location, so a dependency the tree never had ground
+    the rungs and a merge-dropped definition never reached the
+    symbol_in_merge_power decline. A linker-symbol line feeds
+    `symbols` and stays out of `files`."""
+    template = SPECIMEN_0316
+    # alone: the template chain is the D band (frozen)
+    v = blame_screen_verdict(
+        [template], [MERGED_CPP], ["int x;"],
+        ["int helper_merge_fn;", "int b;"])
+    assert v["why"] == "files_outside_no_symbols"
+    # with the lld line: the dropped-definition symbol a parent
+    # carries declines — the ladder may restore it
+    v = blame_screen_verdict(
+        [template, LLD_LINE], [MERGED_CPP], ["int x;"],
+        ["int helper_merge_fn;", "int b;"])
+    assert v["skip"] is False
+    assert v["why"] == "symbol_in_merge_power:helper_merge_fn"
+    # a dependency the tree never had skips again
+    v = blame_screen_verdict(
+        [template, LLD_LINE], [MERGED_CPP], ["int x;"],
+        ["int a;", "int b;"])
+    assert v["skip"] is True
+
+
+def test_m_gnu_linker_line_survives_the_intake():
+    """A GNU-ld line carries neither the word `error` nor a
+    file:line:col location — the intake's two-property filter dropped
+    it before the shared linker wording ran, so on a GNU-ld tree the
+    merge-dropped definition's symbol never parsed and the screen
+    could not decline for it. A line the shared reader answers on is
+    admitted at the intake."""
+    ev = parse_blame_symbols([GNU_LD_LINE])
+    assert ev["symbols"] == {"helper_merge_dropped"}
+    assert ev["paths"] == set()
+    # beside a located diagnostic quoting a symbol nothing carries,
+    # the dropped-definition symbol a parent carries now declines the
+    # skip instead of vanishing into it
+    v = blame_screen_verdict(
+        [ABSENT_SYMBOL_DIAG, GNU_LD_LINE], [MERGED_CPP],
+        ["int x;"], ["int helper_merge_dropped;", "int b;"])
+    assert v["skip"] is False
+    assert v["why"] == "symbol_in_merge_power:helper_merge_dropped"
+
+
+def test_m_screenable_failure_still_skips_with_linker_lines():
+    """The mirror leg: a screenable failure (every symbol absent from
+    every text, files provably outside the merged paths) must still
+    SKIP once the linker lines ride the shared wording — the tree
+    answered unparsed_error_location on the lld spelling, grinding the
+    rungs on a failure they cannot touch."""
+    # alone: the located diagnostic's absent symbol skips (frozen)
+    v = blame_screen_verdict(
+        [ABSENT_SYMBOL_DIAG], [MERGED_CPP], ["int x;"], ["int a;", "int b;"])
+    assert v["skip"] is True
+    # the lld line rides along without moving the verdict
+    v = blame_screen_verdict(
+        [ABSENT_SYMBOL_DIAG, LLD_LINE], [MERGED_CPP],
+        ["int x;"], ["int a;", "int b;"])
+    assert v["skip"] is True
+
+
 def test_m_fires_on_sibling_era_gap():
     """0495's shape: sibling file, symbols absent from the authored
     content and BOTH parents — outside the merge's power, skip."""

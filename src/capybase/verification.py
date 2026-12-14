@@ -9604,7 +9604,10 @@ def parse_blame_symbols(diag_lines) -> dict:
     Returns ``{"files": {path: [symbols...]}, "symbols": set(),
     "paths": set()}`` — ``files`` keys are the parsed locations of
     SYMBOL-BEARING lines (raw, as printed), values the identifiers
-    each line names; ``symbols`` the union (for the word-boundary
+    each line names; a symbol-bearing line that parses no location —
+    the linker's line is the shape — feeds ``symbols`` only, so it
+    cannot key the screen's unparsed decline ahead of the absence
+    proof; ``symbols`` the union (for the word-boundary
     presence check); ``paths`` EVERY parsed error location,
     symbol-bearing or not (TRIAL-R94-a: the template-instantiation
     chain class — stl_construct-rooted backtraces — parses a location
@@ -9619,6 +9622,13 @@ def parse_blame_symbols(diag_lines) -> dict:
         if not isinstance(msg, str):
             continue
         fp, _ln = _parse_cc_error_path(msg)
+        # the linker's lines ride the shared wording
+        # (linker_undefined_symbols — the one wording every
+        # build-output seat reads): the tuple's own binutils-only
+        # regex parsed no lld line ('undefined symbol: <name>'), and
+        # the screen found no undefined symbol on an lld-linked tree
+        # where the same line is attributed to the merge above
+        linker_syms = linker_undefined_symbols(msg)
         # TRIAL-R96-a: admit a line by its POSITION first. The
         # causal-authority arm's seam input is render_diagnostic()'s
         # NORMALIZED form — `path:line:col: MESSAGE` — whose message
@@ -9628,8 +9638,11 @@ def parse_blame_symbols(diag_lines) -> dict:
         # 401). A line that parses a cc location is never make/banner
         # noise (the location grammar has no driver-summary shape);
         # the keyword branch stays for bare positionless forms
-        # (gcc: error: ...).
-        if fp is None and "error" not in msg:
+        # (gcc: error: ...) — and a line the shared linker wording
+        # answers on is admitted too: a linker line carries neither
+        # the word `error` nor a file:line:col location, so the
+        # two-property filter dropped it before the wording ever ran.
+        if (fp is None and "error" not in msg and not linker_syms):
             continue  # make/banner noise names nothing
         member_form = _BLAME_MEMBER_FORM_RE.search(msg) is not None
         line_syms: list[str] = []
@@ -9638,19 +9651,22 @@ def parse_blame_symbols(diag_lines) -> dict:
                 continue  # the tag-quoted name here IS the class
             for m in rx.finditer(msg):
                 line_syms.append(m.group(1))
-        # the linker's lines ride the shared wording
-        # (linker_undefined_symbols — the one wording every
-        # build-output seat reads): the tuple's own binutils-only
-        # regex parsed no lld line ('undefined symbol: <name>'), and
-        # the screen found no undefined symbol on an lld-linked tree
-        # where the same line is attributed to the merge above
-        line_syms.extend(linker_undefined_symbols(msg))
+        line_syms.extend(linker_syms)
         if fp:
             paths.add(fp)
         if not line_syms:
             continue
-        files.setdefault(fp or "(unparsed)", []).extend(line_syms)
         symbols.update(line_syms)
+        # A linker-symbol line parses no location: keying it under
+        # "(unparsed)" declined the whole screen before the absence
+        # proof, so the screen answered unparsed_error_location
+        # whatever the symbols said. It feeds `symbols` only. A
+        # positionless COMPILER line still keys under "(unparsed)" —
+        # its file may be a merged one the screen cannot rule out.
+        if fp:
+            files.setdefault(fp, []).extend(line_syms)
+        elif not linker_syms:
+            files.setdefault("(unparsed)", []).extend(line_syms)
     return {"files": files, "symbols": symbols, "paths": paths}
 
 
