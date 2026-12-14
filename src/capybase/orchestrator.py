@@ -15865,15 +15865,14 @@ attach_brief_advisory(prompt, _brief, _budget)
         for ln in errors:
             lineno = SharedBuilderCore.parse_failure_line(ln, path=path)
             if not lineno:
-                # Fallback for file:line:col messages without the word "error"
-                # (skipping any coordinate belonging to another file).
-                for _m in re.finditer(
-                        r"(?:(?P<drive>[A-Za-z]:)?(?P<file>[^\s:();'\"`]+)):(\d+):\d+",
-                        ln):
-                    _ftok = ((_m.group("drive") or "") + (_m.group("file") or "")).strip()
-                    if _ftok and SharedBuilderCore._coord_matches_path(_ftok, path):
-                        lineno = int(_m.group(3))
-                        break
+                # Fallback for file:line:col messages without the word
+                # "error" — the shared coordinate scan with its error
+                # tail dropped (its path filter still skips another
+                # file's coordinate).
+                _hit, _saw = SharedBuilderCore._match_coord_line(
+                    ln, path, require_error=False)
+                if _hit:
+                    lineno = _hit
             if lineno:
                 centers.append(lineno)
         if not centers:

@@ -123,15 +123,19 @@ class SharedBuilderCore:
         return False
 
     @staticmethod
-    def _match_coord_line(text: str, path: str | None) -> tuple[int | None, bool]:
+    def _match_coord_line(text: str, path: str | None,
+                          require_error: bool = True) -> tuple[int | None, bool]:
         """Extract the first compiler coordinate line matching ``path`` (or any
         file when ``path`` is None). Returns ``(line, saw_any_file_coord)`` so
         a caller knows not to fall back to prose ``line N`` when the message
-        only named foreign files."""
+        only named foreign files. ``require_error`` False drops the
+        ``error`` tail so the bare ``file:line:col`` shape matches too —
+        the context-fault round's fallback."""
         saw_coord = False
-        for m in re.finditer(
-                r"(?:(?P<drive>[A-Za-z]:)?(?P<file>[^\s:();'\"`]+))?:(\d+):\d+:\s*(?:fatal\s+)?error",
-                text):
+        _head = (r"(?:(?P<drive>[A-Za-z]:)?(?P<file>[^\s:();'\"`]+))?"
+                 r":(\d+):\d+")
+        _tail = r":\s*(?:fatal\s+)?error" if require_error else ""
+        for m in re.finditer(_head + _tail, text):
             f_tok = ((m.group("drive") or "") + (m.group("file") or "")).strip()
             if f_tok:
                 saw_coord = True
