@@ -67,6 +67,7 @@ def atomic_write_text(path: "Path | str", text: str) -> None:
     write torn by a crash or ENOSPC would destroy every EARLIER
     step's section along with the new one."""
     p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}")
     try:
         # utf-8/surrogateescape, the bytes the artifact writers beside it
