@@ -1321,3 +1321,53 @@ def test_prune_decline_restores_the_pre_probe_worktree(tmp_path: Path):
     assert declined == ["verify_failed"], declined
     assert (repo / "app.py").read_text() == worktree, (
         "the verify-failed prune candidate must not stay in the worktree")
+
+
+class _RaisingVerify:
+    """A verification object whose verify_file raises — the exception
+    R67-02 arms both deletion-respect arms with."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def verify_file(self, *a, **k):
+        raise RuntimeError("verify_file exploded")
+
+
+def test_swap_restores_pre_probe_bytes_when_the_verify_raises(tmp_path: Path):
+    """The swap arm writes its candidate before the verify. A raise inside
+    the write-verify window must leave the pre-probe bytes back on disk —
+    the belt every sibling whole-file probe carries (RR29-08, RR30-42)."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    (repo / "app.py").write_text(PURE)
+    orch.verification = _RaisingVerify(orch.verification)
+    try:
+        orch._try_deletion_respect_swap("app.py", "python", [unit], PURE)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the raise must reach the caller")
+    assert (repo / "app.py").read_text() == PURE
+
+
+def test_prune_restores_pre_probe_bytes_when_the_verify_raises(tmp_path: Path):
+    """The prune arm, the same belt."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _mirror_repo(repo)
+    orch = _orch(repo)
+    unit = _mirror_unit(repo)
+    pre = M_REP
+    (repo / "app.py").write_text(pre)
+    orch.verification = _RaisingVerify(orch.verification)
+    try:
+        orch._try_deletion_respect_swap("app.py", "python", [unit], M_REP)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the raise must reach the caller")
+    assert (repo / "app.py").read_text() == pre

@@ -27231,6 +27231,32 @@ attach_brief_advisory(prompt, _brief, _window)
             step_index=self.step, path=path)
         return True
 
+    def _pre_probe_capture(self, path: str, fallback: str):
+        """Read the disk text a whole-file probe is about to overwrite, and
+        answer the closure that puts it back.
+
+        The restore contract the probe seats share (RR29-08, RR30-42,
+        RR31-24, RR34-19): the pre-probe bytes go back on disk on every
+        exit that declines, on a raise, and before a verdict is journaled.
+        The capture is DISK-truth; ``fallback`` (the recorded worktree
+        text) serves only a read that failed. The restore itself never
+        raises — it runs on the way out of a failure."""
+        _pre_path = Path(str(self.git.repo)) / path
+        try:
+            _pre_probe = _pre_path.read_text(
+                encoding="utf-8", errors="surrogateescape")
+        except Exception:  # noqa: BLE001 — restore fallback only
+            _pre_probe = fallback
+
+        def _restore_pre_probe() -> None:
+            try:
+                self._write_worktree_only(
+                    path, _pre_probe, accepted=None)
+            except Exception:  # noqa: BLE001
+                pass
+
+        return _restore_pre_probe
+
     def _try_deletion_respect_swap(
         self,
         path: str,
@@ -27350,42 +27376,34 @@ attach_brief_advisory(prompt, _brief, _window)
         # rebase presents while the escalation reason describes the
         # spliced buffer. Capture is DISK-truth; the recorded worktree
         # text is the read's fallback.
-        _pre_path = Path(str(self.git.repo)) / path
+        _restore_pre_probe = self._pre_probe_capture(
+            path, units[0].original_worktree_text or base_text)
         try:
-            _pre_probe = _pre_path.read_text(
-                encoding="utf-8", errors="surrogateescape")
-        except Exception:  # noqa: BLE001 — restore fallback only
-            _pre_probe = units[0].original_worktree_text or base_text
-
-        def _restore_pre_probe() -> None:
-            try:
-                self._write_worktree_only(
-                    path, _pre_probe, accepted=None)
-            except Exception:  # noqa: BLE001
-                pass
-
-        self._write_worktree_only(path, cur, accepted=None)
-        val = self.verification.verify_file(
-            path, language, units[0].original_worktree_text or base_text, [],
-            repo_root=str(self.git.repo), whole_text=cur,
-            whole_is_pristine_side=True)
-        if not val.passed:
-            _restore_pre_probe()
-            return None
-        # R1 (s22): the rung may have repaired the swapped-in text — write
-        # and carry the repaired version (what was validated).
-        _rt = getattr(val, "resolved_text", None)
-        if _rt is not None:
-            cur = _rt
             self._write_worktree_only(path, cur, accepted=None)
-        # S30-163a: THE BUILD ADJUDICATION — the swap's final text must
-        # pass the session's targeted build, or at least not break a
-        # buffer that passed it (the redis-0032 doctrine: a floor never
-        # breaks a passing buffer).
-        if not self._deletion_respect_build_adjudication(
-                path, buffer, cur):
+            val = self.verification.verify_file(
+                path, language, units[0].original_worktree_text or base_text, [],
+                repo_root=str(self.git.repo), whole_text=cur,
+                whole_is_pristine_side=True)
+            if not val.passed:
+                _restore_pre_probe()
+                return None
+            # R1 (s22): the rung may have repaired the swapped-in text — write
+            # and carry the repaired version (what was validated).
+            _rt = getattr(val, "resolved_text", None)
+            if _rt is not None:
+                cur = _rt
+                self._write_worktree_only(path, cur, accepted=None)
+            # S30-163a: THE BUILD ADJUDICATION — the swap's final text must
+            # pass the session's targeted build, or at least not break a
+            # buffer that passed it (the redis-0032 doctrine: a floor never
+            # breaks a passing buffer).
+            if not self._deletion_respect_build_adjudication(
+                    path, buffer, cur):
+                _restore_pre_probe()
+                return None
+        except Exception:
             _restore_pre_probe()
-            return None
+            raise
         from capybase.conflict_model import (
             CandidateResolution as _DRS_CR,
             ConflictSide as _DRS_CS,
@@ -27586,38 +27604,33 @@ attach_brief_advisory(prompt, _brief, _window)
         # candidate is written before its whole-file verify, and every
         # post-write decline must leave the pre-probe disk text, not
         # the text the gate rejected.
-        _pre_path = Path(str(self.git.repo)) / path
+        _restore_pre_probe = self._pre_probe_capture(
+            path, units[0].original_worktree_text or base_text)
         try:
-            _pre_probe = _pre_path.read_text(
-                encoding="utf-8", errors="surrogateescape")
-        except Exception:  # noqa: BLE001 — restore fallback only
-            _pre_probe = units[0].original_worktree_text or base_text
-
-        def _restore_pre_probe() -> None:
-            try:
-                self._write_worktree_only(
-                    path, _pre_probe, accepted=None)
-            except Exception:  # noqa: BLE001
-                pass
-
-        self._write_worktree_only(path, pruned, accepted=None)
-        val = self.verification.verify_file(
-            path, language, units[0].original_worktree_text or base_text, [],
-            repo_root=str(self.git.repo), whole_text=pruned)
-        if not val.passed:
-            _decline("verify_failed")
-            _restore_pre_probe()
-            return None
-        _rt = getattr(val, "resolved_text", None)
-        if _rt is not None:
-            pruned = _rt
             self._write_worktree_only(path, pruned, accepted=None)
-        # S30-163a: the same build adjudication as the swap arm — a floor
-        # never breaks a buffer that passed the session's targeted build.
-        if not self._deletion_respect_build_adjudication(
-                path, buffer, pruned):
+            val = self.verification.verify_file(
+                path, language, units[0].original_worktree_text or base_text, [],
+                repo_root=str(self.git.repo), whole_text=pruned)
+            if not val.passed:
+                # The bytes go back before the verdict is journaled: a sink
+                # that raises mid-emit must not strand the probed side on
+                # the disk the stopped rebase then presents as landed.
+                _restore_pre_probe()
+                _decline("verify_failed")
+                return None
+            _rt = getattr(val, "resolved_text", None)
+            if _rt is not None:
+                pruned = _rt
+                self._write_worktree_only(path, pruned, accepted=None)
+            # S30-163a: the same build adjudication as the swap arm — a floor
+            # never breaks a buffer that passed the session's targeted build.
+            if not self._deletion_respect_build_adjudication(
+                    path, buffer, pruned):
+                _restore_pre_probe()
+                return None
+        except Exception:
             _restore_pre_probe()
-            return None
+            raise
         unit, cand = self._deletion_respect_candidate(
             path, units, base_text, sides.get("current", "") or "", rep,
             pruned,
@@ -28614,20 +28627,8 @@ attach_brief_advisory(prompt, _brief, _window)
         # a verify_file raise used to escape to the caller's _fp=None
         # belt with the last probed side on disk, staged by the
         # end-of-step flow.
-        try:
-            from pathlib import Path as _P24
-            _pre_probe = (_P24(self.git.repo) / path).read_text(
-                encoding="utf-8", errors="surrogateescape")
-        except Exception:  # noqa: BLE001 — restore fallback only
-            _pre_probe = (per_unit_buffer if per_unit_buffer is not None
-                          else original)
-
-        def _restore_pre_probe() -> None:
-            try:
-                self._write_worktree_only(
-                    path, _pre_probe, accepted=None)
-            except Exception:  # noqa: BLE001
-                pass
+        _restore_pre_probe = self._pre_probe_capture(
+            path, per_unit_buffer if per_unit_buffer is not None else original)
 
         for side, text in _candidates:
             try:
