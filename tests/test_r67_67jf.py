@@ -86,3 +86,28 @@ def test_a_session_under_two_spellings_is_one_journal(tmp_path):
     assert _replay([root, link])[1] == 1
     assert _harvest([root, link])[1] == 1
     assert fold_contributions([root, link])["unreadable"] == 1
+
+
+def test_the_harvest_anon_counter_is_one_per_scan(tmp_path):
+    """The harvest scan's unkeyable-row counter must be bound once
+    for the whole scan, as the routing fold binds its own. Reset
+    per journal, two same-named session directories under
+    different roots — each holding an event with no session_id,
+    no seq and no step_index — took the same fallback identity
+    and the same first anon key, and the journal-copies dedup
+    ate the second journal's event: the very loss the directory
+    fallback exists to prevent."""
+    from capybase.harvest_metrics import _scan_events
+
+    line = json.dumps({"event_type": "mechanism_attempt",
+                       "payload": {"mechanism": "synth_arm",
+                                   "outcome": "declined"}})
+    _journal(tmp_path / "r1" / "dup", [line])
+    _journal(tmp_path / "r2" / "dup", [line])
+
+    events, unreadable = _scan_events(
+        [tmp_path / "r1", tmp_path / "r2"])
+    assert unreadable == 0
+    assert len(events) == 2, \
+        "the second journal's unkeyable event must not read " \
+        "as a copy of the first's"

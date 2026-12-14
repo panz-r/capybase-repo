@@ -112,6 +112,12 @@ def _scan_events(roots) -> "tuple[list, int]":
     unreadable = 0
     seen_dirs: set = set()
     seen_keys: set = set()
+    # RR23-34's unkeyable-row counter, bound ONCE for the scan as
+    # the routing fold binds its own — reset per journal, two
+    # same-named session directories under different roots keyed
+    # the second journal's first anon event to the first's and the
+    # journal-copies dedup ate it
+    _anon = 0
     for root in roots:
         root = Path(root)
         if (root / "journal.jsonl").is_file():
@@ -161,7 +167,6 @@ def _scan_events(roots) -> "tuple[list, int]":
             # stands in, stamped on the event so the per-session
             # grouping in the fold reads the same identity.
             fallback_sid = session_dir.name
-            _anon = 0   # RR23-34's counter, this projection's own
             for sid, seq, _etype, _payload, raw in rows:
                 sid = sid or fallback_sid
                 if not str(raw.get("session_id") or ""):
@@ -169,7 +174,8 @@ def _scan_events(roots) -> "tuple[list, int]":
                 # routing_dataset's LAYERED key (the RR23-34 law): a
                 # real int seq is the identity; else step_index (both
                 # copies of a journal share it, so the copies-dedup
-                # survives); else a per-journal counter. Keying seq-less
+                # survives); else the scan's own counter (one per
+                # scan, not per journal). Keying seq-less
                 # rows as (sid, None) collapsed every later one into the
                 # first and it silently VANISHED (probe: 2 seq-less
                 # attempts + 2 bystanders -> 1 event admitted,
