@@ -327,9 +327,13 @@ def find_exact_reuse(
         # Full match — record the conditions that matched (#idea 8 auditability).
         conditions = [
             f"shape={target_shape}",
-            f"language={exp.language or 'any'}",
-            f"region_kind={exp.region_kind or 'any'}",
-            f"path={exp.path or 'any'}",
+            # No `or 'any'` fallbacks: the strict gates above continue on
+            # any absent language/region kind/path, so all three are
+            # present here and 'any' would spell a tolerance no gate
+            # accepts.
+            f"language={exp.language}",
+            f"region_kind={exp.region_kind}",
+            f"path={exp.path}",
             "outcome=accepted",
             "evidence=" + (
                 "tests_passed" if (exp.validator_features or {}).get("tests_passed") is True
