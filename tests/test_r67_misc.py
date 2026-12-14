@@ -117,3 +117,31 @@ def test_a_rejection_retires_the_carried_candidates():
     refused = set(screens[1])
     assert refused, screens[1]
     assert not (set(screens[2]) & refused), screens[2]
+
+
+def test_canary_names_a_pair_unreadable_on_both_sides(tmp_path):
+    """A session whose before and after directories each hold one
+    identical pair and one buffer unreadable on both sides: the dropped
+    pair was never compared, so the canary must answer False — a check
+    that could not run is not recorded as a pass — and the two names
+    must reach the report."""
+    import os
+
+    from capybase.jury_replay import replay_corpus
+
+    ca = tmp_path / "flights" / "c1" / "s1" / "comment_artifacts"
+    before, after = ca / "candidate_before", ca / "candidate_after"
+    before.mkdir(parents=True)
+    after.mkdir()
+    (before / "b_ok.txt").write_text("def f():\n    return 1\n",
+                                     encoding="utf-8")
+    (after / "a_ok.txt").write_text("def f():\n    return 1\n",
+                                    encoding="utf-8")
+    os.symlink(tmp_path / "missing.bin", before / "b_gone.txt")
+    os.symlink(tmp_path / "missing.bin", after / "a_gone.txt")
+    report = replay_corpus(tmp_path)
+    assert report.verbatim_byte_identical is False
+    assert report.all_invariants_hold is False
+    names = sorted(report.corrupt_artifacts)
+    assert "candidate_before:b_gone.txt" in names, names
+    assert "candidate_after:a_gone.txt" in names, names

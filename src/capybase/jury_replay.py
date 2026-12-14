@@ -317,6 +317,11 @@ class CorpusReplayReport:
     idempotent: bool = True
     # Evidence-reference integrity: no verdict cites an unresolved artifact.
     evidence_ref_violations: int = 0
+    # Candidate buffers the verbatim canary could not read, by name —
+    # the corpus-level channel for naming what could not be examined
+    # (each drop already failed the canary; the names keep it from
+    # being silent about why).
+    corrupt_artifacts: list[str] = field(default_factory=list)
 
     @property
     def matches_golden(self) -> bool:
@@ -665,7 +670,10 @@ def replay_corpus(
     )
     # Tally verbatim preservation across the corpus (from parsed_plan files).
     report.verbatim_preserved = _count_verbatim_preserved(flights_dir)
-    report.verbatim_byte_identical = _check_verbatim_byte_identical(flights_dir)
+    canary_drops: list[str] = []
+    report.verbatim_byte_identical = _check_verbatim_byte_identical(
+        flights_dir, canary_drops)
+    report.corrupt_artifacts = canary_drops
 
     if not manifest_path.is_file():
         return report
@@ -748,7 +756,9 @@ def _count_verbatim_preserved(flights_dir: Path) -> int:
     return total
 
 
-def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
+def _check_verbatim_byte_identical(flights_dir: Path,
+                                   drops_out: list[str] | None = None
+                                   ) -> bool:
     """Verify candidate_before == candidate_after for the sessions where the
     comment pass made NO executable change (the comment-only invariant).
 
@@ -759,9 +769,11 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
     the executable tokens; a real code change would not — and the comment pass
     forbids that by construction via ApplyError).
 
-    A buffer that cannot be read is named and left out; a session left with
-    nothing to compare by such drops is not checked — the canary answers
-    False, never a pass.
+    A buffer that cannot be read is named and left out — and any drop
+    answers False: a dropped pair was never compared, and a check that
+    could not run is never recorded as a pass. The names ride out through
+    ``drops_out`` for the caller's report; a session left with nothing to
+    compare by such drops is not checked, and answers False as well.
     """
     # RR19-67: absent flights dir = nothing to verify, no violation —
     # the sibling counter (_count_verbatim_preserved) already globs to
@@ -838,14 +850,21 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
                 return sorted(streams)
             before = _token_streams(before_dir)
             after = _token_streams(after_dir)
+            if drops:
+                # any drop answers False: the dropped buffer was never
+                # compared, and a check that could not run is never
+                # recorded as a pass (this boolean rides
+                # all_invariants_hold into the replay tool's exit code).
+                # A pair unreadable on both sides used to leave both
+                # multisets non-empty and equal here — the session
+                # recorded a pass over evidence the canary never
+                # examined. The names ride out for the report (the
+                # module's doctrine for its other unread artifacts:
+                # named, never silent).
+                if drops_out is not None:
+                    drops_out.extend(drops)
+                return False
             if not before or not after:
-                if drops:
-                    # a side whose every buffer dropped unread has left
-                    # the canary nothing to compare: that is not checked,
-                    # and a check that could not run is never recorded as
-                    # a pass (this boolean rides all_invariants_hold into
-                    # the replay tool's exit code)
-                    return False
                 continue
             if before != after:
                 return False
@@ -881,6 +900,9 @@ def format_report(report: CorpusReplayReport) -> str:
     lines.append(f"- Verbatim comments preserved: {report.verbatim_preserved}")
     lines.append(f"- Verbatim byte-identical (exec tokens unchanged): "
                  f"{'YES' if report.verbatim_byte_identical else 'NO'}")
+    if report.corrupt_artifacts:
+        lines.append(f"- Unread candidate buffers (dropped, named): "
+                     f"{', '.join(report.corrupt_artifacts)}")
     lines.append(f"- Fingerprint violations: {report.fingerprint_violations}")
     lines.append(f"- Evidence-reference violations: {report.evidence_ref_violations}")
     lines.append(f"- Idempotent (repeated replay → same decision record): "
