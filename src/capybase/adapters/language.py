@@ -376,9 +376,14 @@ class _BraceLangAdapter(_BaseAdapter):
         # key set and the patterns dict's are kept equal by hand today, so
         # the fallback only fires for a language added to one table and
         # missed by the other). The table's entry wins when both hold it.
-        ext = _BRACE_LANG_EXTENSIONS.get(name) or next(
+        # The reverse scan takes the LEXICOGRAPHICALLY-FIRST match: the
+        # catalog builds the map over frozensets of extensions, so plain
+        # iteration is hash order and a language with two extensions
+        # would resolve a different source_extension from one process to
+        # the next. An empty match still falls back to "".
+        ext = _BRACE_LANG_EXTENSIONS.get(name) or min(
             (e for e, lang in EXTENSION_TO_LANGUAGE.items()
-             if lang == name), "")
+             if lang == name), default="")
         super().__init__(
             name=name,
             comment_prefix="//",
