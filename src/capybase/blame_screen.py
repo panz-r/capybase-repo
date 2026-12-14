@@ -42,15 +42,15 @@ from capybase.decision_seats import _digest
 _REGION_DIGEST_CHARS = 900
 
 #: TRIAL-R100-b: the decision seat's transport caps a question's
-#: context at ``max_context_items``, a field of the system-one config
-#: that the transport reads and this module does not. The template-chain
-#: class blew it (24 items: 12 diag lines + digests) and D ABSTAINED with
-#: too_many_context_items on exactly the band it judges — both career
-#: hits. The builder allocates to fit that cap's DEFAULT, read from the
-#: config class so the two cannot drift; it does not follow a config's
-#: own value. Under-filling a raised cap is the safe direction. A cap
-#: set BELOW the default is not followed either: the transport then
-#: refuses what the builder builds, and D abstains.
+#: context at ``max_context_items``, a field of the system-one config.
+#: The template-chain class blew the cap (24 items: 12 diag lines +
+#: digests) and D ABSTAINED with too_many_context_items on exactly the
+#: band it judges — both career hits. The builder FOLLOWS the config's
+#: own value now: blame_ladder_skip passes systemone.max_context_items
+#: in, floored at 5 so the five fixed items (framing, verdict, ladder)
+#: always fit and the rest of the budget carries digests and diag
+#: lines. The class default below is only the fallback for a caller
+#: that passes no cap.
 _MAX_CONTEXT_ITEMS = SystemOneConfig().max_context_items
 
 _M_REASON = (
