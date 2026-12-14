@@ -102,12 +102,17 @@ def test_envelope_binding_sees_a_tilde_fence():
 
 def test_truncated_tilde_fence_counts_as_open():
     """The few-shot truncation closer counted backtick openers only: a
-    truncated ~~~ fence was never seen as open. The count now uses
-    fence_opens (the appended closer line is still the backtick run —
-    the seat's parity law, not the run-length walk)."""
+    truncated ~~~ fence was never seen as open. The count uses
+    fence_opens (the fence grammar's one home), and the closer is the
+    token the last opener answered — a backtick run does not close a
+    tilde fence."""
     text = "~~~json\n" + "".join(f"line {i}\n" for i in range(5))
     out = _truncate_lines(text, max_lines=5)
-    assert out.endswith("```\n...")
+    assert out.endswith("~~~\n...")
+    # a truncated backtick fence still closes with a backtick run
+    ticks = "```python\n" + "".join(f"line {i}\n" for i in range(5))
+    out_ticks = _truncate_lines(ticks, max_lines=5)
+    assert out_ticks.endswith("```\n...")
     # an already-closed tilde pair is untouched (even count)
     balanced = "text\n~~~js\nx\n~~~\nmore\nmore2\nmore3\n"
     out2 = _truncate_lines(balanced, max_lines=5)
