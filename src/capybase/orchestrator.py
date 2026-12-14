@@ -20049,10 +20049,12 @@ attach_brief_advisory(
         - the attributed unit's own three sides (small by construction),
 
         asks it to return the corrected excerpt, and splices the excerpt back
-        into the spliced buffer at the same window. One model call; validated
-        as a whole-file candidate before returning. Declines when the error
-        has no usable file:line, the model returns garbage, or validation
-        fails — the caller then escalates with the build error attached.
+        into the spliced buffer at the same window. One model call; the body
+        checks only the answer's shape (line count, conflict markers, brace
+        balance) — the candidate is validated by the caller's ship gate
+        after return. Declines when the error has no usable file:line, the
+        model returns garbage, or validation fails — the caller then
+        escalates with the build error attached.
         """
         import re as _re_mp
         import time as _time_mp
