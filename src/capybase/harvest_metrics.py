@@ -125,9 +125,17 @@ def _scan_events(roots) -> "tuple[list, int]":
         for journal in candidates:
             if not journal.is_file():
                 continue
-            if journal.parent in seen_dirs:
+            try:
+                # RR17-28's law, as the cost fold keys it: the
+                # RESOLVED directory — a session reached through
+                # a symlink alias or a '..'-spelled root is ONE
+                # journal to this scan, not one per spelling
+                session_dir = journal.parent.resolve()
+            except OSError:
                 continue
-            seen_dirs.add(journal.parent)
+            if session_dir in seen_dirs:
+                continue
+            seen_dirs.add(session_dir)
             # RR23-14: a journal the OS takes away or REFUSES between
             # the is_file() check and the read counts unreadable (the
             # module's own doctrine), never a crash of the whole
@@ -152,7 +160,7 @@ def _scan_events(roots) -> "tuple[list, int]":
             # the first and vanished. The journal's directory name
             # stands in, stamped on the event so the per-session
             # grouping in the fold reads the same identity.
-            fallback_sid = journal.parent.name
+            fallback_sid = session_dir.name
             _anon = 0   # RR23-34's counter, this projection's own
             for sid, seq, _etype, _payload, raw in rows:
                 sid = sid or fallback_sid

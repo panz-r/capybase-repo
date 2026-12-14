@@ -56,3 +56,33 @@ def test_an_idless_journal_joins_its_labels(tmp_path):
 
     report = fold_harvest_report([tmp_path])
     assert report["waste"]["unknown_cost_wall_ms"] == 0
+
+
+def test_a_session_under_two_spellings_is_one_journal(tmp_path):
+    """The journal scans' dedup key must be the RESOLVED session
+    directory (the cost fold's law), not the raw spelling: a
+    session reached through a symlink alias is ONE journal, and
+    a garbled line in it counts ONCE — keyed raw, every fold
+    beside the cost one read the journal twice and counted each
+    unreadable line per spelling."""
+    import os
+
+    from capybase.contribution_labels import fold_contributions
+    from capybase.harvest_metrics import _scan_events as _harvest
+    from capybase.policy_replay import _scan_events as _replay
+    from capybase.routing_dataset import fold_routing_dataset
+
+    root = tmp_path / "ret"
+    _journal(root / "s-a", [
+        json.dumps({"seq": 1, "session_id": "sx",
+                    "event_type": "session_started",
+                    "payload": {}}),
+        "{ torn",
+    ])
+    link = tmp_path / "alias"
+    os.symlink(root, link)
+
+    assert fold_routing_dataset([root, link])["unreadable"] == 1
+    assert _replay([root, link])[1] == 1
+    assert _harvest([root, link])[1] == 1
+    assert fold_contributions([root, link])["unreadable"] == 1

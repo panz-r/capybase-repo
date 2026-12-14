@@ -190,7 +190,14 @@ def _scan_events(roots) -> "tuple[list, int]":
         for journal in candidates:
             if not journal.is_file():
                 continue
-            session_dir = journal.parent
+            try:
+                # RR17-28's law, as the cost fold keys it: the
+                # RESOLVED directory — a session reached through
+                # a symlink alias or a '..'-spelled root is ONE
+                # journal to this scan, not one per spelling
+                session_dir = journal.parent.resolve()
+            except OSError:
+                continue
             if session_dir in seen_dirs:
                 continue
             seen_dirs.add(session_dir)
