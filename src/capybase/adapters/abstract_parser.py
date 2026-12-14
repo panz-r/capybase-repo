@@ -2325,7 +2325,10 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 # start at the attribute — an attribute before a non-brace
                 # statement (`#[cfg(...)]` + `use ...;`) must not span-inflate
                 # the next unrelated fn/struct. Cleared at every statement
-                # boundary: `;`, `}`, marker, import, `#` line.
+                # boundary: `;`, `}`, marker, import, a NON-ATTRIBUTE `#` line
+                # (an attribute's own `#[...]` line is a `#` boundary too and
+                # deliberately KEEPS the row, so it attaches to the decl that
+                # follows).
                 pending_attr_row = None
             # In-container associated-item detection: a ``;`` inside an open
             # container (impl/trait/mod/extern/interface) may terminate a
