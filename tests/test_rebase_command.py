@@ -354,6 +354,157 @@ def test_rebase_refuses_a_c_replay_with_no_compile_command(repo):
     assert "rebase_started" not in types
 
 
+def _c_conflict_repo(repo: Path) -> Path:
+    """A repo stopped at a rebase conflict over a C source (both sides
+    edited ``src/main.c``)."""
+    (repo / "a.txt").write_text("a\n")
+    (repo / "src").mkdir()
+    (repo / "src" / "main.c").write_text("int value(void) { return 1; }\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "src" / "main.c").write_text("int value(void) { return 2; }\n")
+    git(repo, "commit", "-q", "-am", "feat edits it")
+    git(repo, "checkout", "-q", "main")
+    (repo / "src" / "main.c").write_text("int value(void) { return 3; }\n")
+    git(repo, "commit", "-q", "-am", "main edits it")
+    git(repo, "checkout", "-q", "feat")
+    r = git(repo, "rebase", "main", check=False)
+    assert r.returncode != 0, "expected a rebase conflict"
+    return repo
+
+
+class _CountingClient:
+    """A fake client that records every call and merges both sides."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def complete(self, messages, *, model, temperature, max_tokens, json_mode):
+        self.calls += 1
+        return LLMResponse(text=_payload("int value(void) { return 2 + 3; }\n"))
+
+
+def test_run_refuses_an_unmerged_c_file_with_no_compile_command(repo):
+    """The run entry's form of the rebase preflight's compile-command
+    check. An unmerged C source with no build command and no compile
+    database is refused by the whole-file gate whatever the resolver
+    writes into it, so the run refuses before the first model call and
+    leaves the stopped rebase exactly as it found it."""
+    repo = _c_conflict_repo(repo)
+    client = _CountingClient()
+    engine = ResolutionEngine(_config(repo).model, client=client)
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        out=lambda *_a, **_k: None,
+    )
+    result = orch.run()
+    assert result.escalated
+    assert "no compile command" in result.reason
+    assert "src/main.c" in result.reason
+    assert client.calls == 0, "no model call: nothing it writes can pass the gate"
+    refused = [e["payload"] for e in _journal_events(orch)
+               if e["event_type"] == "run_refused"]
+    assert refused and refused[0]["paths"] == ["src/main.c"]
+    # the conflict is untouched: still stopped, still marked
+    assert _rebase_in_progress(repo)
+    assert "<<<<<<<" in (repo / "src" / "main.c").read_text()
+
+
+def test_run_refuses_the_stop_where_the_c_file_appears(repo):
+    """A rebase started outside capybase meets its files one stop at a
+    time: the first stop is a Python conflict, the second a C source
+    with no compile command. The first stop resolves as before; the
+    second is refused before any model call — the check runs at every
+    stop, not once at the start."""
+    (repo / "src").mkdir()
+    (repo / "app.py").write_text("def greet():\n    return 'hello'\n")
+    (repo / "src" / "main.c").write_text("int value(void) { return 1; }\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "app.py").write_text("def greet():\n    return 'howdy'\n")
+    git(repo, "commit", "-q", "-am", "feat edits the python file")
+    (repo / "src" / "main.c").write_text("int value(void) { return 2; }\n")
+    git(repo, "commit", "-q", "-am", "feat edits the C file")
+    git(repo, "checkout", "-q", "main")
+    (repo / "app.py").write_text("def greet():\n    return 'hi'\n")
+    git(repo, "commit", "-q", "-am", "main edits the python file")
+    (repo / "src" / "main.c").write_text("int value(void) { return 3; }\n")
+    git(repo, "commit", "-q", "-am", "main edits the C file")
+    git(repo, "checkout", "-q", "feat")
+    r = git(repo, "rebase", "main", check=False)
+    assert r.returncode != 0, "expected a rebase conflict"
+    assert "<<<<<<<" in (repo / "app.py").read_text(), "the first stop is Python"
+
+    class _Client:
+        def __init__(self):
+            self.calls = 0
+            self.saw_the_c_file = False
+
+        def complete(self, messages, *, model, temperature, max_tokens, json_mode):
+            self.calls += 1
+            self.saw_the_c_file |= "main.c" in str(messages)
+            return LLMResponse(text=_payload("    return 'hi' + 'howdy'"))
+
+    client = _Client()
+    engine = ResolutionEngine(_config(repo).model, client=client)
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        out=lambda *_a, **_k: None,
+    )
+    result = orch.run()
+    assert result.escalated
+    assert "no compile command" in result.reason
+    # the Python stop was resolved through the model; the C stop never
+    # reached it
+    assert client.calls >= 1
+    assert not client.saw_the_c_file
+    refused = [e["payload"] for e in _journal_events(orch)
+               if e["event_type"] == "run_refused"]
+    assert refused and refused[0]["paths"] == ["src/main.c"]
+    assert "<<<<<<<" not in (repo / "app.py").read_text()
+    assert "<<<<<<<" in (repo / "src" / "main.c").read_text()
+    assert _rebase_in_progress(repo)
+
+
+def test_run_proceeds_once_a_compile_command_stands(repo):
+    """The same conflict with the repository's compile command configured:
+    the refusal lifts and the run proceeds — the model is called, and
+    the file is judged by the build."""
+    if shutil.which("gcc") is None:
+        pytest.skip("gcc not installed")
+    repo = _c_conflict_repo(repo)
+    cfg = _config(repo)
+    cfg.tests.pre_continue = "gcc -fsyntax-only src/main.c"
+    client = _CountingClient()
+    engine = ResolutionEngine(cfg.model, client=client)
+    orch = Orchestrator(
+        cfg, repo=str(repo), resolution_engine=engine,
+        out=lambda *_a, **_k: None,
+    )
+    result = orch.run()
+    assert client.calls > 0, "the run must proceed past the refusal"
+    assert "run_refused" not in [e["event_type"] for e in _journal_events(orch)]
+    assert not result.escalated, result.reason
+    assert "<<<<<<<" not in (repo / "src" / "main.c").read_text()
+
+
+def test_run_refusal_never_meets_a_python_conflict(conflicted_repo):
+    """A Python conflict never meets the check: no C/C++ file is
+    unmerged, so the run is untouched by it and resolves as before."""
+    repo = conflicted_repo["repo"]
+    engine = ResolutionEngine(
+        _config(repo).model, client=CyclingClient([_payload("    return 'hi' + 'howdy'")]))
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        out=lambda *_a, **_k: None,
+    )
+    result = orch.run()
+    assert not result.escalated, result.reason
+    assert "run_refused" not in [e["event_type"] for e in _journal_events(orch)]
+
+
 def test_rebase_autostash_allows_dirty(py_repo_before_rebase):
     """--autostash stashes dirty changes, proceeds, and re-applies them."""
     repo = py_repo_before_rebase["repo"]

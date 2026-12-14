@@ -145,6 +145,11 @@ stage_only_validated_paths = true
 context_lines = 15
 
 [tests]
+# The command run before `git rebase --continue`. For a C/C++ repository it is
+# also the compile command the whole-file gate judges every resolved file by
+# (e.g. `make -j4`, `cmake --build build`): a C/C++ rebase is refused when
+# neither a build command nor a compile_commands.json entry stands for a file
+# it touches. A single file compiled on its own is never taken for that answer.
 pre_continue = "pytest"
 final = "pytest"
 timeout_seconds = 300

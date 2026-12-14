@@ -816,6 +816,26 @@ def _is_c_build_command(cmd: str) -> bool:
     return bool(_C_BUILD_RUNNERS.match(prog.rsplit("/", 1)[-1]))
 
 
+def _unmerged_without_compile_command(orch: "Orchestrator") -> list[str]:
+    """The unmerged C/C++ paths no compile command stands for.
+
+    The run entry's form of the rebase preflight's compile-command check.
+    Advisory on a listing failure (``[]``): the whole-file gate refuses an
+    uncovered file itself, so nothing rides on this answer being complete.
+    """
+    try:
+        from capybase.conflict_extractor import detect_language
+        from capybase.preflight import sources_without_compile_command
+        sources = sorted({
+            u.path for u in orch.git.list_unmerged_paths()
+            if is_c_family(detect_language(u.path))})
+        if not sources:
+            return []
+        return sources_without_compile_command(orch.git, orch.config, sources)
+    except Exception:  # noqa: BLE001 — the gate's own refusal stands behind this
+        return []
+
+
 def c_build_command_from_pre_continue(pre: str | None) -> str:
     """The ``[tests] pre_continue`` command when it can be the whole-file
     gate's C/C++ compile command, else ``""``.
@@ -10365,6 +10385,25 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 step_index=self.step,
                 git_head_before=head_before,
             )
+            # No compile command, no run. The whole-file gate refuses an
+            # unmerged C/C++ file that has no compile command, whatever the
+            # resolver writes into it; a step that started would spend its
+            # model calls on a gate that cannot pass. Refuse the stop here,
+            # before the first call. Checked at every stop, not once: a
+            # rebase started outside capybase meets its files one stop at a
+            # time. The run entry's form of the rebase preflight's
+            # compile-command check.
+            _no_command = _unmerged_without_compile_command(self)
+            if _no_command:
+                from capybase.preflight import no_compile_command_refusal
+                reason = no_compile_command_refusal(_no_command, "left unmerged")
+                self.journal.emit(
+                    "run_refused",
+                    {"reason": "no_compile_command", "paths": _no_command},
+                    step_index=self.step)
+                self.out(self._warn(f"! {reason}"))
+                return StepResult(
+                    step_index=self.step, escalated=True, reason=reason)
             # FU-PH15-1a: capture the unmerged index's two sides BEFORE the
             # resolver replaces the entries — the both-sides-line invariant
             # (a line present in BOTH sides must survive the merge) is only

@@ -415,11 +415,12 @@ class ValidationConfig(_FloatWallBase):
     require_no_markers: bool = True
     require_exact_splice_scope: bool = True
     require_syntax_if_supported: bool = True
-    # S28-345: sequenced syntax-first — the standalone check precedes
-    # a C/C++ buffer's first full tree build; a syntax failure retires
-    # the 300s window (a non-parsing file will not compile). RR29-55:
-    # the comment said "pilot-gated, default OFF" while the default
-    # has been ON — reconciled (the pilot graduated).
+    # S28-345: sequenced syntax-first — the single-file syntax check
+    # precedes a C/C++ buffer's first full tree build; a parse failure
+    # saves the build (a non-parsing file will not compile). The check's
+    # pass decides nothing: the build judges the buffer. RR29-55: the
+    # comment said "pilot-gated, default OFF" while the default has been
+    # ON — reconciled (the pilot graduated).
     enable_syntax_preflight: bool = True
     reject_if_copies_one_side: bool = True
     # Sprint-19 P2 (churn-aware preservation heuristic): when the ONLY
