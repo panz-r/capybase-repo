@@ -5462,12 +5462,15 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     why.append("every trial unbalanced")
                 if record["no_position"]:
                     why.append("no insertion point in the sides")
+                if record["dead_code_refused"]:
+                    why.append("a dead-code guard refused the insertion point")
                 self.journal.emit(
                     "intent_coverage_repair_declined",
                     {"candidate_id": cand.candidate_id,
                      "dropped_lines": record["dropped"],
                      "unbalanced_trials": record["unbalanced"],
                      "no_position": record["no_position"],
+                     "dead_code_refused": record["dead_code_refused"],
                      "reason": "lines the answer dropped, none restored: "
                                + "; ".join(why)},
                     step_index=self.step, path=unit.path,

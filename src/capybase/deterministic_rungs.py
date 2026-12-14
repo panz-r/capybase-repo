@@ -1869,10 +1869,12 @@ def _try_restore_common_lines(
     Returns the repaired text, or None if no restoration was possible.
 
     ``decline`` (a list) receives one record when lines were dropped and
-    none restored — ``{"dropped", "unbalanced", "no_position"}``: how many
-    lines the answer lacked, for how many every trial failed the
-    brace-balance check, and for how many no side offered an insertion
-    point. An answer off by a brace itself fails every trial (the
+    none restored — ``{"dropped", "unbalanced", "no_position",
+    "dead_code_refused"}``: how many lines the answer lacked, for how
+    many every trial failed the brace-balance check, for how many no
+    side offered an insertion point, and for how many a side offered one
+    and the dead-code guard refused it. An answer off by a brace itself
+    fails every trial (the
     fmt-history-0005 slip); that was the same silent None as nothing
     dropped. Nothing is recorded when nothing was dropped or a line was
     restored."""
@@ -1946,7 +1948,7 @@ def _try_restore_common_lines(
     all_missing = missing_common[:3] + missing_cur_specific[:2] + missing_rep_specific[:2]
     if not all_missing:
         return None
-    _n_dropped = _n_unbalanced = _n_no_position = 0
+    _n_dropped = _n_unbalanced = _n_no_position = _n_refused = 0
 
     context_sources = [
         (base_text or "").split("\n"),
@@ -2007,12 +2009,16 @@ def _try_restore_common_lines(
             continue  # an earlier restore in this loop added its variant
         _n_dropped += 1
         _positioned = False
+        _offered = False
         for ctx_lines in context_sources:
             best_pos = _find_lcs_insertion_point(
                 cand_now, line, ctx_lines, error_line=None
             )
             if best_pos is not None and 0 <= best_pos <= len(cand_now):
                 if _creates_dead_code(cand_now, best_pos, line):
+                    # a position was offered: the guard, not the sides,
+                    # is why this line is not restored
+                    _offered = True
                     continue
                 _positioned = True
                 trial = list(cand_now)
@@ -2026,11 +2032,14 @@ def _try_restore_common_lines(
             continue  # this line was restored
         if _positioned:
             _n_unbalanced += 1
+        elif _offered:
+            _n_refused += 1
         else:
             _n_no_position += 1
     if decline is not None and result == candidate_text and _n_dropped:
         decline.append({"dropped": _n_dropped, "unbalanced": _n_unbalanced,
-                        "no_position": _n_no_position})
+                        "no_position": _n_no_position,
+                        "dead_code_refused": _n_refused})
     return result if result != candidate_text else None
 
 

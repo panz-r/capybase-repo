@@ -335,7 +335,8 @@ def test_restore_common_lines_judges_the_trial_by_the_sides_not_the_answer():
     out = _try_restore_common_lines(answer, "    if (a) {\n", cur, rep, "c",
                                     decline=decline)
     assert out is None
-    assert decline == [{"dropped": 1, "unbalanced": 1, "no_position": 0}]
+    assert decline == [{"dropped": 1, "unbalanced": 1, "no_position": 0,
+                        "dead_code_refused": 0}]
 
 
 def test_restore_common_lines_leaves_a_slipped_answer_alone():
@@ -347,7 +348,8 @@ def test_restore_common_lines_leaves_a_slipped_answer_alone():
     decline = []
     assert _try_restore_common_lines(slipped, sides, sides, sides, "c",
                                      decline=decline) is None
-    assert decline == [{"dropped": 1, "unbalanced": 1, "no_position": 0}]
+    assert decline == [{"dropped": 1, "unbalanced": 1, "no_position": 0,
+                        "dead_code_refused": 0}]
 
 
 def test_restore_common_lines_keeps_restoring_a_dropped_closer():

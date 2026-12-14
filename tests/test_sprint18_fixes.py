@@ -565,7 +565,8 @@ def test_restore_common_lines_reports_why_nothing_was_restored():
     out = _try_restore_common_lines(_SLIPPED, _BASE, _SIDES, _SIDES, "cpp",
                                     decline=decline)
     assert out is None
-    assert decline == [{"dropped": 2, "unbalanced": 2, "no_position": 0}]
+    assert decline == [{"dropped": 2, "unbalanced": 2, "no_position": 0,
+                        "dead_code_refused": 0}]
 
     # nothing dropped: nothing to say
     decline = []

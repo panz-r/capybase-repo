@@ -303,6 +303,24 @@ def test_restore_common_lines_never_inserts_unreachable_dead_code() -> None:
     assert out2 is None or "return;" not in out2, out2
 
 
+def test_a_guard_refusal_is_counted_as_such_not_as_no_position() -> None:
+    """A position the sides offered and the dead-code guard refused is its
+    own count in the decline record. Folded into ``no_position`` it read as
+    "no insertion point in the sides" — the wrong reason for a line that
+    had one."""
+    base = "if (limit) {\n    return NULL;\n}\n"
+    current = "if (++depth > max_depth) {\n    return NULL;\n}\n"
+    replayed = "if (!fast) {\n    return NULL;\n    return fast;\n}\n"
+    candidate = "if (++depth > max_depth) {\n    return NULL;\n}\n"
+    decline = []
+    out = _try_restore_common_lines(
+        candidate, base, current, replayed, "c", decline=decline)
+    assert out is None, out
+    # two lines lacked, one trial unbalanced, one refused by the guard
+    assert decline == [{"dropped": 2, "unbalanced": 1, "no_position": 0,
+                        "dead_code_refused": 1}], decline
+
+
 # ---------------------------------------------------------------------------
 # IC7 — the duplicate-definition finder sees same-named trait/impl members
 # ---------------------------------------------------------------------------
