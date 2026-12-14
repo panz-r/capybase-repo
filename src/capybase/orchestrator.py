@@ -20051,19 +20051,40 @@ attach_brief_advisory(
 
         if wall_deadline is not None and self._wall_active_now() > wall_deadline:
             return None
-        # Locate the error: file:line:col: error: message
+        # Locate the error: [file:]line:col: error: message. The
+        # diagnostic's FILE part must name the target (basename
+        # equality — the same guard the region round's anchor loop
+        # carries): a header diagnostic anchored the +/-10-line window
+        # at the target file's unrelated line and the model was told
+        # the error was on correct code. A message with NO file part
+        # falls back to the bare position form (no file evidence, no
+        # misattribution).
         err_line = None
         err_msg = ""
         for f in failures:
             msg = getattr(f, "message", "") or ""
-            m = _re_mp.search(r"(\d+):(\d+):\s*(?:fatal\s+)?error:\s*(.+)", msg)
+            m = _re_mp.search(
+                r"([^\s:][^:\n]*):(\d+):(\d+):\s*"
+                r"(?:fatal\s+)?error:\s*(.+)", msg)
             if m:
-                try:
-                    err_line = int(m.group(1))
-                except ValueError:
+                from pathlib import Path as _P_mp
+                if _P_mp(m.group(1)).name != _P_mp(path).name:
                     continue
-                err_msg = m.group(3).strip()
-                break
+                _ln = m.group(2)
+                _em = m.group(4)
+            else:
+                m = _re_mp.search(
+                    r"(\d+):(\d+):\s*(?:fatal\s+)?error:\s*(.+)", msg)
+                if not m:
+                    continue
+                _ln = m.group(1)
+                _em = m.group(3)
+            try:
+                err_line = int(_ln)
+            except ValueError:
+                continue
+            err_msg = _em.strip()
+            break
         if err_line is None or err_line <= 0:
             return None
         try:

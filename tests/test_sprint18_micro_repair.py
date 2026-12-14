@@ -599,3 +599,64 @@ def test_micro_patch_strip_is_gated_on_a_first_line_echo(tmp_path):
     # THE PIN: the verbatim answer ships back byte-identical — the
     # indented "    404:" content line keeps its prefix
     assert patched == text, patched.split("\n")[400:408]
+
+
+def test_micro_patch_window_ignores_a_foreign_header_diagnostic(tmp_path):
+    """A compiler diagnostic names the file it sits in. The region round
+    skips a failure whose file part is a foreign basename (a header's
+    diagnostic anchored its window at the target file's unrelated line
+    and the model was told the error was on correct code); the
+    micro-patch arm is that loop's twin and carries the same guard. A
+    failure list LED by a header diagnostic must centre the +/-10
+    window on the in-file error, not on the header's line."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from capybase.orchestrator import _resolved_buffer
+    from tests.conftest import git
+
+    repo = Path(tempfile.mkdtemp())
+    git(repo, "init", "-q", "-b", "main")
+
+    # 501 lines; the in-file error sits at 1-based line 405.
+    lines = [f"y = {i}" for i in range(1, 404)]
+    lines.append("    404: 'Not Found',")
+    lines.append("    'missing': x,")
+    lines += [f"z = {i}" for i in range(405, 501)]
+    text = "\n".join(lines) + "\n"
+
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="app.py", language="python",
+        conflict_type="UU", unit_id="app.py:1:0", unit_kind="whole_file",
+        base=ConflictSide(label="BASE", text="x"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="y"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="z"),
+        original_worktree_text="y\nz\n", marker_span=None,
+    )
+    cand = CandidateResolution(
+        candidate_id="app.py:c1", unit_id=unit.unit_id, model_name="fake",
+        prompt_version="t", resolved_text=text,
+    )
+    assert _resolved_buffer("orig", [(unit, cand)]) == text  # splice sanity
+    # The failure list LEADS with the header's diagnostic.
+    failures = [
+        VerificationFailure(
+            validator="build_test", severity="error",
+            message="config.h:88:5: error: 'CONFIG_X' undeclared"),
+        VerificationFailure(
+            validator="build_test", severity="error",
+            message="app.py:405:9: error: 'missing' is not defined"),
+    ]
+    # The model answers the window around line 405 verbatim.
+    answer = "\n".join(text.split("\n")[394:415])
+    orch, client = _orch_with_client(
+        repo, [json.dumps({"resolved_text": answer})])
+    out = orch._micro_patch_repair(
+        "app.py", "orig", [(unit, cand)], failures)
+    assert out is not None
+    sent = client.calls[0]["messages"][1]["content"]
+    # THE PIN: the window centres on the in-file error — the header's
+    # line 88 never becomes the target file's error line.
+    assert "Compiler error (at line 405 of the merged file)" in sent, \
+        sent[:200]
+    assert "(at line 88" not in sent
