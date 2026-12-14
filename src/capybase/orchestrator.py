@@ -16070,6 +16070,7 @@ attach_brief_advisory(prompt, _brief, _budget)
 
         def _rollback_unshipped() -> None:
             _restage_failed: list[tuple[str, str]] = []
+            _restore_failed: list[str] = []
             for _p, _text in _entry_snapshots.items():
                 try:
                     _fp = Path(self.git.repo) / _p
@@ -16085,7 +16086,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                         _fp.write_bytes(
                             _text.encode("utf-8", "surrogateescape"))
                 except OSError:
-                    pass
+                    # a refused write (git can still read the file)
+                    # leaves the worktree holding whatever it holds —
+                    # staging it launders the declined repair into the
+                    # index the continue commits; the path is named in
+                    # the event instead
+                    _restore_failed.append(_p)
+                    continue
                 if _text is None:
                     continue  # absent at entry — nothing to re-stage
                 try:
@@ -16097,7 +16104,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # would ship half its repair behind a restored
                     # worktree. Re-stage the restored bytes, the causal
                     # repair's own restore contract (index to the
-                    # snapshot tree, worktree to the snapshot bytes).
+                    # snapshot tree, worktree to the snapshot bytes) —
+                    # only where the restore above succeeded.
                     self.git.stage_paths([_p])
                 except Exception as exc:  # noqa: BLE001 — named in the event
                     # the index keeps what the stage left in it: the
@@ -16108,7 +16116,8 @@ attach_brief_advisory(prompt, _brief, _budget)
             self.journal.emit(
                 "micro_cegis_stage_rollback",
                 {"paths": list(_entry_snapshots),
-                 "restage_failed": _restage_failed},
+                 "restage_failed": _restage_failed,
+                 "restore_failed": _restore_failed},
                 step_index=self.step)
 
 

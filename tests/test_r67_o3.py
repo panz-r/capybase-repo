@@ -181,3 +181,56 @@ def test_p2_arm_emits_no_fragment_decline_for_a_marker_span_unit():
     assert orch._empty_fast_fail_recovery(unit, failed) is None
     assert "whole_file_side_declined" not in events
     assert ver.file_verifies == []
+
+
+# --- the micro-CEGIS rollback's re-stage after a refused restore ------
+#
+# The rollback re-stages each snapshot path after writing the pre-seam
+# bytes back. A write that is refused (the file unwritable) while git
+# can still read it leaves the worktree holding whatever it holds —
+# staging it launders it into the index the continue commits, under a
+# rollback event whose restage_failed is empty. The re-stage skips a
+# path whose restore failed, and the event names the path.
+
+def test_rollback_skips_the_restage_of_a_refused_restore(tmp_path):
+    target = tmp_path / "lib.py"
+    target.write_bytes(b"pristine\n")
+    target.chmod(0o444)                      # readable, not writable
+    try:
+        orch = Orchestrator.__new__(Orchestrator)
+        orch.step = 0
+        orch._last_attributed_merge_errors = [
+            "lib.c:1: error: redefinition of 'x'"]
+        events: list[tuple[str, dict]] = []
+
+        class _Journal:
+            def emit(self, name, payload=None, **kw):
+                events.append((name, dict(payload)))
+
+        orch.journal = _Journal()
+        stages: list[list[str]] = []
+
+        class _Git:
+            repo = str(tmp_path)
+
+            def stage_paths(self, paths):
+                stages.append(list(paths))
+
+        orch.git = _Git()
+        orch._step_merged_paths = lambda result: ["lib.py"]
+        orch._micro_repair_duplicates = lambda paths, errors: True
+        orch._micro_re_gate = lambda result: False
+        orch._micro_inject_missing_symbols = lambda paths, errors: False
+        orch._micro_patch_missing_symbols = lambda paths, errors: False
+
+        assert orch._try_micro_cegis(object()) is False
+
+        rollbacks = [p for n, p in events
+                     if n == "micro_cegis_stage_rollback"]
+        assert rollbacks, events
+        # the declined repair is not staged into the index
+        assert stages == []
+        # the refused restore is named in the event, beside restage_failed
+        assert rollbacks[0]["restore_failed"] == ["lib.py"]
+    finally:
+        target.chmod(0o644)
