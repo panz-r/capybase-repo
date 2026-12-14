@@ -708,8 +708,14 @@ class Fabric:
         # RR35-38 (RF-721): the ONE shared spelling (pid-tagged tmp +
         # finally-cleanup + allow_nan=False at the seat).
         from capybase.atomic_io import atomic_write_json
+        # ensure_ascii (the experience store's choice): record paths
+        # are repo-derived text decoded with surrogateescape — a
+        # lone surrogate raised at the strict utf-8 handle inside
+        # atomic_write_json and the save crashed; the \uXXXX escape
+        # round-trips losslessly through load and keeps the file
+        # pure ASCII.
         atomic_write_json(path, self.to_dict(),
-                          ensure_ascii=False, indent=1)
+                          ensure_ascii=True, indent=1)
 
     @classmethod
     def load(cls, path: Path | str) -> "Fabric":

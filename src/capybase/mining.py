@@ -398,7 +398,13 @@ class RuleRegistry:
     def append(self, entry: RegistryEntry) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry.to_dict(), ensure_ascii=False)
+            # ensure_ascii (the experience store's choice): a rule's
+            # pattern is repo-derived text decoded with
+            # surrogateescape — a lone surrogate raised at this
+            # strict handle and the promotion lost its row; the
+            # \uXXXX escape round-trips losslessly through load and
+            # keeps the file pure ASCII.
+            fh.write(json.dumps(entry.to_dict(), ensure_ascii=True)
                      + "\n")
 
     def load(self) -> list[RegistryEntry]:
