@@ -708,15 +708,15 @@ def _side_entity_split_points(side_text: str, language: str) -> list[int]:
     if ir is None or ir.parse_confidence == 0.0:
         return []
     points = sorted({u.span[0] for u in ir.units if u.span[0] > 0})
-    # Preprocessor safety (C/C++): never split inside an #if/#ifdef/#ifndef
-    # block. A split point there strands the #if in one sub-unit and its #endif
-    # in another, so the splice reassembly produces an unbalanced preprocessor
+    # Preprocessor safety (C/C++): never cut inside an #if/#ifdef/#ifndef
+    # block. A cut there strands the #if in one sub-unit and its #endif in
+    # another, so the splice reassembly produces an unbalanced preprocessor
     # tree (observed on sqlite-0040: a cross-sub-unit #endif imbalance the
-    # Phase 2 repair couldn't attribute). Drop any split point whose line sits
-    # at a non-zero conditional depth; the splitter then either splits at the
-    # remaining safe boundaries or declines (resolves as one block).
+    # Phase 2 repair couldn't attribute). A point inside a conditional is
+    # lifted to the line where that conditional opens — the next fragment
+    # starts there and carries the whole block.
     if is_c_family(language) and points:
-        points = _drop_points_inside_preprocessor_conditional(side_text, points)
+        points = _hoist_points_out_of_conditionals(side_text, points)
     # Delimiter-depth safety: a true top-level entity boundary sits where the
     # running depth of ``{}``/``()``/``[]`` (strings, char literals, and
     # comments excluded) is the FRAGMENT'S TRUE TOP LEVEL. A candidate point
@@ -861,40 +861,56 @@ def _delimiter_depth_profile(
     return profile
 
 
-def _drop_points_inside_preprocessor_conditional(
+def _hoist_points_out_of_conditionals(
     side_text: str, points: list[int]
 ) -> list[int]:
-    """Filter ``points`` to those at C preprocessor conditional depth 0.
+    """Lift every ``points`` entry that sits inside a C preprocessor
+    conditional to the line where its outermost enclosing conditional opens.
 
-    Tracks ``#if`` / ``#ifdef`` / ``#ifndef`` (depth +1) against ``#endif``
-    (depth -1); ``#else`` / ``#elif`` do not change depth. A split point at a
-    line where depth > 0 would divide an ``#if`` from its matching ``#endif``,
-    so it is removed. The ``#endif`` line itself records the block's depth
-    (before the decrement), so a point on a closer is dropped like one inside
-    the block — a point there starts the next fragment WITH the closer while
-    its opener stays behind. ``points`` are 0-based content-line offsets into
-    ``side_text``. Best-effort: an unbalanced ``#if``/``#endif`` count in the
-    fragment text leaves the tail at non-zero depth, which conservatively drops
-    later points (safe — the splitter then declines rather than mis-splitting).
+    A cut inside an ``#if`` / ``#ifdef`` / ``#ifndef`` block divides the
+    opener from its ``#endif`` across two sub-units. The line where the
+    conditional OPENS is a boundary that keeps the block whole: the next
+    fragment starts there and carries the entire conditional. So a point
+    at a non-zero conditional depth is not dropped but lifted to the
+    opening line of the outermost conditional still open at that point —
+    the one that took the depth from 0 to 1. Lifting to an inner opener
+    instead would divide the OUTER conditional. A point already at depth
+    0 stays where it is; a lifted point that lands on line 0 is no
+    boundary at all (the first entity is never a split point).
+
+    ``#else`` / ``#elif`` do not change depth. ``points`` are 0-based
+    content-line offsets into ``side_text``; the result is sorted and
+    deduplicated. Best-effort: a side whose ``#if`` / ``#endif`` lines do
+    not balance leaves its tail inside an unclosed conditional, so later
+    points lift to that unclosed opener — still a boundary that keeps
+    what the side holds of the block together.
     """
     lines = side_text.split("\n")
     n = len(lines)
-    depth_at_line: list[int] = [0] * n
-    depth = 0
+    # For every line, the opening line of the OUTERMOST conditional still
+    # open there (None at conditional depth 0).
+    outer_opener: list[int | None] = [None] * n
+    openers: list[int] = []  # opening lines, outermost first
     for i, raw in enumerate(lines):
         stripped = raw.strip()
         if stripped.startswith("#"):
-            directive = stripped[1:].lstrip().split(None, 1)[0] if stripped[1:].lstrip() else ""
+            body = stripped[1:].lstrip()
+            directive = body.split(None, 1)[0] if body else ""
             if directive in ("if", "ifdef", "ifndef"):
-                depth_at_line[i] = depth  # the #if line itself is at current depth
-                depth += 1
+                outer_opener[i] = openers[0] if openers else None
+                openers.append(i)
                 continue
             if directive == "endif":
-                depth_at_line[i] = depth  # the closer sits inside its block
-                depth = max(0, depth - 1)
+                # the closer sits inside its block: it lifts like a point
+                # between the opener and itself
+                outer_opener[i] = openers[0] if openers else None
+                if openers:
+                    openers.pop()
                 continue
-        depth_at_line[i] = depth
-    return [p for p in points if p < n and depth_at_line[p] == 0]
+        outer_opener[i] = openers[0] if openers else None
+    return sorted({
+        p if p >= n or outer_opener[p] is None else outer_opener[p]
+        for p in points})
 
 
 
@@ -1050,21 +1066,20 @@ def _try_member_split_decline(
         return None
     cur_pts = _class_member_split_points(cur_text, lang)
     rep_pts = _class_member_split_points(rep_text, lang)
-    # Preprocessor safety: the member points go through the same depth
-    # filter as the entity rungs' points. The #if line itself is never a
-    # member point (preprocessor lines are skipped), but the member that
-    # opens on the NEXT line is — the ordinary shape of a platform-
-    # conditional member — and slicing there divides the conditional
-    # across two sub-units, the unbalanced tree the filter exists to
-    # prevent. A side that loses every point declines (resolve as one
-    # block), the safe direction.
+    # Preprocessor safety: the member points go through the same
+    # conditional lift as the entity rungs' points. The #if line itself is
+    # never a member point (preprocessor lines are skipped), but the
+    # member that opens on the NEXT line is — the ordinary shape of a
+    # platform-conditional member — and slicing there divides the
+    # conditional across two sub-units. The point lifts to the #if line:
+    # the sub-unit that starts there carries the whole conditional. A
+    # side whose conditional opens on its first line loses every point
+    # and declines (resolve as one block).
     if is_c_family(lang):
         if cur_pts:
-            cur_pts = _drop_points_inside_preprocessor_conditional(
-                cur_text, cur_pts)
+            cur_pts = _hoist_points_out_of_conditionals(cur_text, cur_pts)
         if rep_pts:
-            rep_pts = _drop_points_inside_preprocessor_conditional(
-                rep_text, rep_pts)
+            rep_pts = _hoist_points_out_of_conditionals(rep_text, rep_pts)
     n = max(len(cur_pts), len(rep_pts)) + 1
     if n < 2:
         return None
@@ -1124,10 +1139,9 @@ def _initializer_seam_points(text: str, language: str) -> list[int]:
     The table's own row markers ARE safe seams: the `/* ePragTyp: */`-style
     generated-row comments and interior preprocessor conditionals both start
     complete entries. The seam pattern ALSO matches `#endif` and `#else`,
-    which start nothing — those points are not safe, and the caller's
-    preprocessor depth filter drops them (a seam on a closer starts the
-    next fragment with the closer while its opener stays behind). Returns
-    0-based line indices (excluding line 0).
+    which start nothing — the caller's conditional lift moves those points
+    to the line where their conditional opens, where a boundary keeps the
+    block whole. Returns 0-based line indices (excluding line 0).
     """
     if not is_c_family(language) or not text:
         return []
@@ -1274,21 +1288,19 @@ def _split_unit_at_entities(
         elif _srep and not _scur:
             rep_pts = _srep
 
-    # All three point sources have met: the entity points were depth-
-    # filtered inside _side_entity_split_points, but the seams and the
-    # statement fallback were unioned in after that filter ran. Re-run the
-    # filter on the FINAL lists so a seam on a #endif line (or a row inside
-    # an #if block) cannot divide a conditional across two sub-units — the
-    # unbalanced-tree stranding the filter exists for. A list that loses
-    # every point here leaves the split to decline (resolve as one block),
-    # the safe direction.
+    # All three point sources have met: the entity points were lifted out
+    # of conditionals inside _side_entity_split_points, but the seams and
+    # the statement fallback were unioned in after that lift ran. Run the
+    # lift on the FINAL lists so a seam on a #endif line (or a row inside
+    # an #if block) lands on the line where its conditional opens and no
+    # cut can divide a conditional across two sub-units. A list that
+    # loses every point here leaves the split to decline (resolve as one
+    # block), the safe direction.
     if is_c_family(lang):
         if cur_pts:
-            cur_pts = _drop_points_inside_preprocessor_conditional(
-                cur_text, cur_pts)
+            cur_pts = _hoist_points_out_of_conditionals(cur_text, cur_pts)
         if rep_pts:
-            rep_pts = _drop_points_inside_preprocessor_conditional(
-                rep_text, rep_pts)
+            rep_pts = _hoist_points_out_of_conditionals(rep_text, rep_pts)
 
     # A side "carries structure" when it has interior entity boundaries we can
     # split on. The side WITH structure drives the fragment count; the other is

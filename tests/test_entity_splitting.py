@@ -18,7 +18,7 @@ from __future__ import annotations
 from capybase.adapters.parsers import splice_all_resolutions
 from capybase.conflict_extractor import (
     ConflictExtractor,
-    _drop_points_inside_preprocessor_conditional,
+    _hoist_points_out_of_conditionals,
     _split_unit_at_entities,
 )
 from capybase.conflict_model import ConflictSide, ConflictUnit
@@ -454,31 +454,85 @@ def test_src_block_bounds_through_the_shared_estimator():
 
 
 # ---------------------------------------------------------------------------
-# Preprocessor (#if/#endif) safety — never split inside a conditional block
+# Preprocessor (#if/#endif) safety — never cut inside a conditional block
 # ---------------------------------------------------------------------------
 
-def test_drop_split_points_inside_preprocessor_conditional():
-    """Direct unit test of the depth filter: points at depth > 0 are dropped."""
-    # Lines: 0 #if, 1 func, 2 func, 3 #endif, 4 func, 5 #ifdef, 6 func, 7 #endif
+def test_points_inside_a_conditional_lift_to_its_opening_line():
+    """Direct unit test of the lift: a point inside a conditional moves to
+    the line where that conditional opens, and a point outside stays. A cut
+    at the opening line keeps the block whole — the next fragment starts
+    there and carries the conditional to its #endif."""
     text = "\n".join([
-        "#if defined(X)",      # 0  depth 0 -> 1
-        "int a(void){return 0;}",  # 1  depth 1 (INSIDE)
-        "int b(void){return 1;}",  # 2  depth 1 (INSIDE)
-        "#endif",              # 3  depth 1 -> 0
-        "int c(void){return 2;}",  # 4  depth 0 (SAFE)
-        "#ifdef Y",            # 5  depth 0 -> 1
-        "int d(void){return 3;}",  # 6  depth 1 (INSIDE)
-        "#endif",              # 7  depth 1 -> 0
+        "int top(void){return 9;}",  # 0  depth 0
+        "#if defined(X)",            # 1  depth 0 -> 1
+        "int a(void){return 0;}",    # 2  depth 1 (INSIDE)
+        "int b(void){return 1;}",    # 3  depth 1 (INSIDE)
+        "#endif",                    # 4  depth 1 -> 0
+        "int c(void){return 2;}",    # 5  depth 0 (OUTSIDE)
+        "#ifdef Y",                  # 6  depth 0 -> 1
+        "int d(void){return 3;}",    # 7  depth 1 (INSIDE)
+        "#endif",                    # 8  depth 1 -> 0
     ])
-    kept = _drop_points_inside_preprocessor_conditional(text, [1, 2, 4, 6])
-    # Points 1,2,6 are inside conditionals -> dropped; only 4 survives.
-    assert kept == [4]
+    # 2 and 3 lift to 1 (one boundary); 7 lifts to 6; 5 stays.
+    assert _hoist_points_out_of_conditionals(text, [2, 3, 5, 7]) == [1, 5, 6]
+    # a seam on a closer or on an #else lands on the same opening line
+    assert _hoist_points_out_of_conditionals(text, [4, 8]) == [1, 6]
 
 
-def test_split_declines_when_all_entities_inside_conditional():
-    """When every entity boundary is inside #if/#endif, splitting declines and
-    returns the parent unchanged — resolving as one block is splice-safe; a
-    split there would strand #if from #endif across sub-units."""
+def test_a_point_in_a_nested_conditional_lifts_to_the_outermost_opener():
+    """A conditional inside a conditional: a cut at the INNER opener would
+    divide the outer one from its #endif. The point lifts past the inner
+    opener to the outermost conditional still open at that line."""
+    text = "\n".join([
+        "int top(void){return 9;}",    # 0
+        "#if defined(A)",              # 1  the outer opener
+        "#if defined(B)",              # 2  the inner opener
+        "int inner(void){return 0;}",  # 3  depth 2
+        "#endif",                      # 4  closes B
+        "#else",                       # 5  still inside A
+        "int alt(void){return 1;}",    # 6  depth 1
+        "#endif",                      # 7  closes A
+        "int after(void){return 2;}",  # 8  depth 0
+    ])
+    assert _hoist_points_out_of_conditionals(text, [3, 6]) == [1]
+    # the inner opener's own line and the inner closer lift the same way
+    assert _hoist_points_out_of_conditionals(text, [2, 4, 5]) == [1]
+    assert _hoist_points_out_of_conditionals(text, [8]) == [8]
+
+
+def test_a_lift_to_the_first_line_is_no_boundary():
+    """A side that begins with the conditional opener: every point inside
+    lifts to line 0, and the first entity is never a split point."""
+    text = "\n".join([
+        "#if defined(X)",            # 0
+        "int a(void){return 0;}",    # 1
+        "int b(void){return 1;}",    # 2
+        "#endif",                    # 3
+    ])
+    assert _hoist_points_out_of_conditionals(text, [1, 2]) == [0]
+    # one entity precedes the opener: the lifted point is a real boundary
+    led = "int top(void){return 9;}\n" + text
+    assert _hoist_points_out_of_conditionals(led, [2, 3]) == [1]
+
+
+def test_an_unclosed_conditional_still_gathers_its_points_on_its_opener():
+    """A side that ends inside a conditional (its #endif lies below the
+    conflict block): the points inside lift to the opener like anywhere
+    else — the cut keeps what the side holds of the block together."""
+    text = "\n".join([
+        "int top(void){return 9;}",  # 0
+        "#if defined(X)",            # 1
+        "int a(void){return 0;}",    # 2
+        "int b(void){return 1;}",    # 3
+    ])
+    assert _hoist_points_out_of_conditionals(text, [2, 3]) == [1]
+
+
+def test_split_declines_when_all_entities_inside_a_leading_conditional():
+    """Every entity boundary is inside an #if/#endif that opens on the
+    side's first line: each lifts to line 0, which is no boundary, so the
+    split declines and returns the parent unchanged — resolving as one
+    block."""
     def _fn(name: str) -> str:
         return "\n".join([
             "static int %s(int x) {" % name,
@@ -487,7 +541,7 @@ def test_split_declines_when_all_entities_inside_conditional():
             "    return r;",
             "}",
         ])
-    # Both functions are wrapped in a single #if/#endif.
+    # Both functions are wrapped in a single #if/#endif that opens the side.
     cur = "\n".join(["#if defined(X)", _fn("fa"), _fn("fb"), "#endif"])
     rep = cur  # symmetric
     worktree = "\n".join(["<<<<<<<", cur, "=======", rep, ">>>>>>>"])
@@ -495,20 +549,18 @@ def test_split_declines_when_all_entities_inside_conditional():
     span = (0, len(wt) - 1)
     parent = _make_unit(worktree, span, cur, rep)
     subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=4)
-    # The only entity boundaries are inside the conditional -> no safe split
-    # points -> decline (return the parent unchanged).
+    # the only entity boundaries lift to line 0 -> no boundary -> decline
     assert subs == [parent]
 
 
-def test_an_entity_inside_a_conditional_leaves_no_safe_boundary():
-    """A block with one entity inside #if/#endif and one outside. The
-    entity inside the conditional is not a split point (a split there
-    divides the #if/#endif pair across sub-units), and the declaration's
-    span opens at its own line — not at the #if line a stale attribute
-    row once stretched it to — so no other entity boundary exists: the
-    side resolves as one block, the safe direction. A split at the #if
-    line itself would be safe, but the point source derives entity
-    starts only and offers none there."""
+def test_an_entity_inside_a_conditional_splits_at_the_conditional():
+    """A block with one entity outside #if/#endif and one inside. A cut at
+    the wrapped entity would divide the conditional across two sub-units;
+    its point lifts to the #if line, and the split lands there: the first
+    sub-unit holds the top-level function alone, the second starts with
+    the #if and carries the whole conditional to its #endif. Both sides
+    cut at the same line. (The point used to be dropped outright, which
+    left no boundary at all and resolved the whole block as one unit.)"""
     def _fn(name: str) -> str:
         return "\n".join([
             "static int %s(int x) {" % name,
@@ -526,29 +578,86 @@ def test_an_entity_inside_a_conditional_leaves_no_safe_boundary():
     span = (0, len(wt) - 1)
     parent = _make_unit(worktree, span, cur, rep)
     subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=4)
-    # the only entity boundary sits inside the conditional: no safe point,
-    # so the parent comes back unchanged (never 3, never a divided pair)
-    assert subs == [parent]
+    assert len(subs) == 2, [s.current.text for s in subs]
+    first, second = subs
+    # the cut is the #if line: nothing before it moved
+    assert first.current.text == _fn("safe")
+    assert first.replayed.text == _fn("safe")
+    # the second sub-unit starts at the #if and holds the whole conditional
+    assert second.current.text == "\n".join(
+        ["#if defined(X)", _fn("wrapped"), "#endif"])
+    assert second.replayed.text == second.current.text
     # Splice round-trip is marker-free (the split didn't break the conditional).
     out = splice_all_resolutions(
         worktree, [(s.marker_span, f"R{k}") for k, s in enumerate(subs)]
     )
     for marker in ("<<<<<<<", "=======", ">>>>>>>"):
         assert marker not in out
-    # the one unit keeps both functions and the whole conditional
-    assert "#if defined(X)" in subs[0].current.text
-    assert "#endif" in subs[0].current.text
 
 
-def test_no_split_boundary_on_or_inside_a_wrapped_row_section():
+def test_a_comment_before_the_conditional_travels_with_it():
+    """A comment row between the top-level entity and the #if belongs to
+    the conditional block: the lifted boundary moves back over it, so no
+    fragment ends with a dangling comment."""
+    def _fn(name: str) -> str:
+        return "\n".join([
+            "static int %s(int x) {" % name,
+            "    int r = x;",
+            "    r = r + 1;",
+            "    r = r * 2;",
+            "    return r;",
+            "}",
+        ])
+    cur = "\n".join([
+        _fn("safe"), "/* built on X only */", "#if defined(X)",
+        _fn("wrapped"), "#endif"])
+    rep = cur
+    worktree = "\n".join(["<<<<<<<", cur, "=======", rep, ">>>>>>>"])
+    wt = worktree.split("\n")
+    parent = _make_unit(worktree, (0, len(wt) - 1), cur, rep)
+    subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=4)
+    assert len(subs) == 2, [s.current.text for s in subs]
+    assert subs[0].current.text == _fn("safe")
+    assert subs[1].current.text.startswith("/* built on X only */\n#if defined(X)")
+    assert subs[1].current.text.rstrip().endswith("#endif")
+
+
+def test_entities_in_nested_conditionals_cut_at_the_outer_opener():
+    """Both conditionals travel together: the boundary is the OUTER #if
+    line, so no sub-unit ends between the outer opener and its #endif."""
+    def _fn(name: str) -> str:
+        return "\n".join([
+            "static int %s(int x) {" % name,
+            "    int r = x;",
+            "    r = r + 1;",
+            "    return r;",
+            "}",
+        ])
+    cur = "\n".join([
+        _fn("safe"), "#if defined(A)", "#if defined(B)", _fn("inner"),
+        "#endif", "#endif"])
+    rep = cur
+    worktree = "\n".join(["<<<<<<<", cur, "=======", rep, ">>>>>>>"])
+    wt = worktree.split("\n")
+    parent = _make_unit(worktree, (0, len(wt) - 1), cur, rep)
+    subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=4)
+    assert len(subs) == 2, [s.current.text for s in subs]
+    assert subs[0].current.text == _fn("safe")
+    assert subs[1].current.text == "\n".join([
+        "#if defined(A)", "#if defined(B)", _fn("inner"), "#endif", "#endif"])
+
+
+def test_no_split_boundary_inside_a_wrapped_row_section():
     """A >200-line C table side whose rows wrap one section in #if/#endif:
-    no sub-unit boundary falls on the #if line, on the #endif line, or
-    between them. The seams (and the statement fallback) bypass the depth
-    filter that guards the entity points, so a seam at the #endif line or
-    at a row inside the block divides the conditional across two sub-units
-    and the splice carries an #if in one fragment and its #endif in
-    another. Sized so a packing boundary lands exactly at the wrapped row
-    when the seams are unfiltered."""
+    no sub-unit boundary falls on the wrapped row or on the #endif line,
+    and the sub-unit that holds the #if holds its #endif too. The seams
+    (and the statement fallback) are unioned in after the entity points
+    were lifted out of conditionals, so a seam at the #endif line or at a
+    row inside the block would divide the conditional across two
+    sub-units. They lift to the #if line instead — a boundary there is
+    sound: the next sub-unit starts with the opener and carries the
+    block. Sized so a packing boundary lands exactly at the wrapped row
+    when the seams are unlifted."""
     lines = ["static const unsigned char eTable[] = {"]
     for k in range(1, 35):
         lines.append("/* eR%02d: */ %d," % (k, k))
@@ -569,9 +678,9 @@ def test_no_split_boundary_on_or_inside_a_wrapped_row_section():
     index = {ln: i for i, ln in enumerate(cur.split("\n"))}
     for s in subs:
         first = (s.current.text or "").split("\n")[0]
-        assert index.get(first) not in (35, 36, 37), (
-            "a sub-unit boundary falls on or inside the #if/#endif row "
-            "section: %r" % first)
+        assert index.get(first) not in (36, 37), (
+            "a sub-unit boundary falls inside the #if/#endif row section "
+            "or on its closer: %r" % first)
         # the mechanism: the conditional is never divided
         if "#if defined(X)" in s.current.text:
             assert "#endif" in s.current.text

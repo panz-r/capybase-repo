@@ -220,15 +220,13 @@ def test_member_split_no_points_still_declines():
     assert out == [unit]
 
 
-def test_member_split_points_depth_filtered_no_fragment_ends_on_conditional():
-    """The member rung's points ride the same preprocessor depth filter as
-    the entity rungs': a member that opens right after a conditional
-    opener is a split point at depth > 0, and slicing there puts the
-    #ifdef in one sub-unit and its #endif in the next — the unbalanced
-    preprocessor tree the filter exists to prevent. No fragment may end
-    on a preprocessor line; a side that loses its points to the filter
-    declines (resolve as one block), the safe direction.
-    """
+def test_member_split_points_lift_to_the_conditional_opener():
+    """The member rung's points ride the same conditional lift as the
+    entity rungs': a member that opens right after a conditional opener
+    is a point inside the conditional, and slicing there would put the
+    #ifdef in one sub-unit and its #endif in the next. The point lifts to
+    the #ifdef line: the sub-unit that starts there carries the whole
+    conditional, and no fragment ends on a preprocessor line."""
     from capybase.conflict_extractor import _try_member_split_decline
     cls = "\n".join([
         "class C {",
@@ -247,6 +245,27 @@ def test_member_split_points_depth_filtered_no_fragment_ends_on_conditional():
         for side in (sub.current, sub.replayed):
             tail = [ln for ln in (side.text or "").split("\n") if ln.strip()]
             assert tail and not tail[-1].lstrip().startswith("#")
+    # the cut is the #ifdef line: the last sub-unit opens with it and
+    # carries the member and the closer together
+    assert subs[-1].current.text == "\n".join([
+        "#ifdef BUILD_X", "  void b() { }", "#endif", "};", ""])
+    assert subs[-2].current.text == "  void a() { }"
+
+
+def test_member_split_declines_when_the_conditional_opens_the_side():
+    """A side that begins with the conditional opener: its members' points
+    lift to line 0, which is no boundary, so the rung declines and the
+    block resolves as one unit."""
+    from capybase.conflict_extractor import _try_member_split_decline
+    begun = "\n".join([
+        "#ifdef BUILD_X",
+        "  void b() { }",
+        "#endif",
+        "};",
+        "",
+    ])
+    unit = _unit(begun, begun)
+    assert _try_member_split_decline(unit, begun, begun, "cpp") is None
 
 
 def test_rr_n19_witness_parent_meta_and_fragmented_base():
