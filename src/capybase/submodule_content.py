@@ -696,13 +696,15 @@ def _git_dir(repo: Path) -> Path | None:
             else None)
 
 
-def _hide(repo: Path, gitdir: Path, rel: str) -> None:
+def _hide(repo: Path, gitdir: Path, rel: str) -> bool:
     """A path with no gitlink in the index would read as untracked:
-    excluded BEFORE anything is written."""
+    excluded BEFORE anything is written. Returns whether THIS call
+    appended the rule — the failure path removes only the line it
+    added (a rule that was already there is not ours to take away)."""
     r = _local(repo, "ls-files", "-s", "-z", "--", rel)
     if any(rec.startswith("160000 ") and rec.endswith("\t" + rel)
            for rec in _path_text(r.stdout).split("\0")):
-        return
+        return False
     info = gitdir / "info"
     info.mkdir(parents=True, exist_ok=True)
     exclude = info / "exclude"
@@ -716,6 +718,26 @@ def _hide(repo: Path, gitdir: Path, rel: str) -> None:
             if existing and not existing.endswith(b"\n"):
                 fh.write(b"\n")
             fh.write(line + b"\n")
+        return True
+    return False
+
+
+def _unhide(gitdir: Path, rel: str) -> None:
+    """Remove the hide line a failed extraction's _hide appended —
+    the undo takes the rule as well as the tree, or everything later
+    created under the path stays invisible to `git status` (and
+    skipped by `git add .`) for the life of the case repository.
+    Only the caller-passed appended-this-run line is removed; a rule
+    that was already in the file stays."""
+    exclude = gitdir / "info" / "exclude"
+    if not exclude.exists():
+        return
+    line = ("/" + _gitignore_escape(rel) + "/").encode(
+        "utf-8", "surrogateescape")
+    lines = exclude.read_bytes().splitlines(keepends=True)
+    kept = [ln for ln in lines if ln.rstrip(b"\r\n") != line]
+    if len(kept) != len(lines):
+        exclude.write_bytes(b"".join(kept))
 
 
 def _record(gitdir: Path, rel: str, sha: str) -> None:
@@ -817,10 +839,16 @@ def populate(repo, links, *, cache_dir, watch=None,
         if why:
             res.left_alone.append((lk.path, why))
             continue
-        _hide(repo, gitdir, lk.path)
+        hid = _hide(repo, gitdir, lk.path)
         ok, err, skipped = _extract(cache, lk.sha, repo, lk.path, deadline)
         res.skipped_members += skipped
         if not ok:
+            if hid:
+                # the extraction's rollback removed the tree; the rule
+                # goes with it — a hide line for a path whose content
+                # never landed would keep everything later created
+                # there invisible to git status forever
+                _unhide(gitdir, lk.path)
             res.declined.append((lk.path, err))
             continue
         _record(gitdir, lk.path, lk.sha)
