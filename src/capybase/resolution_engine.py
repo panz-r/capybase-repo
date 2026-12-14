@@ -6573,6 +6573,14 @@ class ResolutionEngine:
                 _dc = _acc.get("dropped_chunks")
                 if isinstance(_dc, int) and _dc > 0:
                     _dropped_chunks = _dc
+        # the corruption signal is built ONCE beside the read and rides
+        # EVERY record the reply produces: a corrupt stream most often
+        # lands in the failure arms below, where the count was read and
+        # then dropped on the floor
+        _drop_warn = (
+            [f"stream dropped {_dropped_chunks} corrupt chunk(s) "
+             "(the answer text may be missing pieces)"]
+            if _dropped_chunks else [])
         # P1 (sprint-23 batch E): parser-level empty/refusal distinction.
         # Zero bytes returned is a TRANSPORT failure, not a considered
         # refusal. The old path let empty text fall through to JSON
@@ -6599,7 +6607,7 @@ class ResolutionEngine:
                 unit, self.config.model, prompt_version,
                 "model returned empty response (transport/endpoint "
                 "failure, not a considered refusal)",
-                resp.text, failure_kind="empty",
+                resp.text, _drop_warn or None, failure_kind="empty",
                 # RR58-22: the DERIVED signal (response attr, meta,
                 # choices — the sibling's own derivation above), not
                 # the raw attribute: an adapter carrying finish_reason
@@ -6622,7 +6630,8 @@ class ResolutionEngine:
                     unit, self.config.model, prompt_version,
                     f"model output truncated (finish_reason={finish}); "
                     "increase max_tokens",
-                    resp.text, failure_kind="truncated",
+                    resp.text, _drop_warn or None,
+                    failure_kind="truncated",
                     finish_reason=finish,
                 )
             data = {"resolved_text": _salvaged}
@@ -6642,7 +6651,8 @@ class ResolutionEngine:
             warnings = warnings or ["response missing resolved_text and edits"]
             return _failed_candidate(
                 unit, self.config.model, prompt_version,
-                "could not parse resolution", resp.text, warnings,
+                "could not parse resolution", resp.text,
+                warnings + _drop_warn,
                 failure_kind="parse_failed",
             )
         # Sprint-24 P2 (parsed-empty): the JSON parsed successfully but
@@ -6660,7 +6670,7 @@ class ResolutionEngine:
                 unit, self.config.model, prompt_version,
                 "model returned empty merge content (parsed-empty)",
                 resp.text,
-                ["JSON parsed but resolved_text is empty"],
+                ["JSON parsed but resolved_text is empty"] + _drop_warn,
                 failure_kind="empty",
             )
         needs_human = _reply_bool(data.get("needs_human", False))
@@ -6803,15 +6813,12 @@ class ResolutionEngine:
                     "model output is not encodable text "
                     f"({_ue.reason}; a merge must be writable UTF-8)",
                     resp.text, [f"lone surrogate at char {_ue.start} "
-                                "of the candidate text"],
+                                "of the candidate text"] + _drop_warn,
                     failure_kind="parse_failed",
                     finish_reason=getattr(resp, "finish_reason", None),
                 )
 
-        if _dropped_chunks:
-            warnings.append(
-                f"stream dropped {_dropped_chunks} corrupt chunk(s) "
-                "(the answer text may be missing pieces)")
+        warnings.extend(_drop_warn)
 
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:{uuid.uuid4().hex[:6]}",

@@ -18,8 +18,13 @@ from capybase.conflict_model import (
     ConflictUnit,
     VerificationFailure,
 )
+from capybase.config import ModelConfig
 from capybase.context_builder import ResolveContextBuilder
-from capybase.resolution_engine import _truncate_lines, build_repair_prompt
+from capybase.resolution_engine import (
+    ResolutionEngine,
+    _truncate_lines,
+    build_repair_prompt,
+)
 
 _SECTION_HEAD = "### unresolved conflict regions in this file"
 _SECTION_TAIL = "say the failure belongs to the unresolved region."
@@ -123,3 +128,55 @@ def test_truncation_closes_a_tilde_fence_with_tildes():
     # the backtick case is untouched (the one the earlier law pinned)
     back = "```rust\nfn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\nfn e() {}"
     assert _truncate_lines(back, max_lines=5).endswith("```\n...")
+
+
+def _stream_unit() -> ConflictUnit:
+    worktree = ("def f():\n<<<<<<< H\n    return 0\n=======\n"
+                "    return 9\n>>>>>>> b\n")
+    return ConflictUnit(
+        session_id="s", step_index=1, path="f.py", language="python",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="def f():\n    pass"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="    return 0"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="    return 9"),
+        original_worktree_text=worktree, marker_span=(1, 5),
+    )
+
+
+_DROPPED = {"_accumulated": {"finish_reason": "stop", "dropped_chunks": 2}}
+
+
+def test_dropped_chunk_warning_rides_every_failure_record():
+    """The streaming reader counts corrupt chunks and stamps the count on
+    _accumulated; only the accepted arm appended the warning. A corrupt
+    stream whose answer comes back empty, truncated, unparseable or
+    parsed-empty was journaled with no corruption signal."""
+    from types import SimpleNamespace as NS
+    eng = ResolutionEngine(ModelConfig(model="fake", max_tokens=2048))
+    shapes = [
+        # (text, finish_reason, failure_kind the arm answers)
+        ("ab", "stop", "empty"),                       # transport-empty arm
+        ("def broken(:\n    pass", "length", "truncated"),  # truncated arm
+        ("this is not json at all", "stop", "parse_failed"),
+        ('{"resolved_text": ""}', "stop", "empty"),    # parsed-empty arm
+        # the lone-surrogate refusal: a failure arm inside the
+        # construction path, before the accepted arm's append
+        ('{"resolved_text": "x\\ud800y"}', "stop", "parse_failed"),
+    ]
+    for text, fin, kind in shapes:
+        cand = eng._candidate_from_response(
+            _stream_unit(), "v1", NS(text=text, finish_reason=fin,
+                                     raw=dict(_DROPPED),
+                                     mean_token_entropy=None))
+        assert cand.failure_kind == kind, (text, cand.failure_kind)
+        assert any("stream dropped 2 corrupt chunk(s)" in w
+                   for w in cand.parse_warnings), (text, cand.parse_warnings)
+    # control: the accepted arm already carried it (the law the read's
+    # comment states)
+    ok = eng._candidate_from_response(
+        _stream_unit(), "v1", NS(text='{"resolved_text": "    return 1"}',
+                                 finish_reason="stop", raw=dict(_DROPPED),
+                                 mean_token_entropy=None))
+    assert ok.resolved_text.strip() == "return 1"
+    assert any("stream dropped 2 corrupt chunk(s)" in w
+               for w in ok.parse_warnings)
