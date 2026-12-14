@@ -835,25 +835,36 @@ def populate(repo, links, *, cache_dir, watch=None,
             res.declined.append(
                 (lk.path, "low disk at the tree — below the free-space floor"))
             continue
-        why = _target_refusal(repo, lk.path)
-        if why:
-            res.left_alone.append((lk.path, why))
-            continue
-        hid = _hide(repo, gitdir, lk.path)
-        ok, err, skipped = _extract(cache, lk.sha, repo, lk.path, deadline)
-        res.skipped_members += skipped
-        if not ok:
-            if hid:
-                # the extraction's rollback removed the tree; the rule
-                # goes with it — a hide line for a path whose content
-                # never landed would keep everything later created
-                # there invisible to git status forever
-                _unhide(gitdir, lk.path)
-            res.declined.append((lk.path, err))
-            continue
-        _record(gitdir, lk.path, lk.sha)
-        res.populated.append(lk.path)
-        res.nested.extend(_nested(cache, lk.sha, lk.path, lk.url))
+        try:
+            # the write leg is the fetch leg's failure class (a disk
+            # that fills between the free-space check and the write,
+            # one hung ls-files): from here a failure is a structured
+            # decline too — the link is recorded and the later links
+            # still run — never a raise out of populate.
+            why = _target_refusal(repo, lk.path)
+            if why:
+                res.left_alone.append((lk.path, why))
+                continue
+            hid = _hide(repo, gitdir, lk.path)
+            ok, err, skipped = _extract(
+                cache, lk.sha, repo, lk.path, deadline)
+            res.skipped_members += skipped
+            if not ok:
+                if hid:
+                    # the extraction's rollback removed the tree; the
+                    # rule goes with it — a hide line for a path whose
+                    # content never landed would keep everything later
+                    # created there invisible to git status forever
+                    _unhide(gitdir, lk.path)
+                res.declined.append((lk.path, err))
+                continue
+            _record(gitdir, lk.path, lk.sha)
+            res.populated.append(lk.path)
+            res.nested.extend(_nested(cache, lk.sha, lk.path, lk.url))
+        except (OSError, subprocess.SubprocessError) as exc:
+            res.declined.append(
+                (lk.path, f"write failed: {type(exc).__name__}: "
+                          f"{str(exc)[:120]}"))
     res.tripwire = _tripwire(before, _snapshot(repo, watch), res.populated)
     res.wall_s = round(time.monotonic() - t0, 1)
     return res

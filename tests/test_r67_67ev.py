@@ -143,3 +143,35 @@ def test_a_failed_extraction_removes_the_exclude_rule_it_added(
     st = _git(repo, "status", "--porcelain=v1", "--untracked-files=all")
     assert "?? ext/lib/late.txt" in st.stdout, (
         "content created under the failed path stays invisible to git")
+
+
+def test_a_write_leg_failure_declines_the_link_and_keeps_the_round(
+        tmp_path, monkeypatch):
+    """(fails pre-fix): populate's fetch leg catches OSError and the
+    subprocess errors and declines with a reason — a failure there is
+    a structured decline, the link is recorded and the later links
+    still run. The write leg is the same failure class (a disk that
+    fills between the free-space check and the write, one hung
+    ls-files) and it raised out of populate, letting the harness's
+    blanket net replace the module's whole outcome: no rebuild, no
+    per-link reasons, a round count of zero where a fetch had
+    succeeded. The write leg declines like the fetch leg."""
+    a_bare, a_sha = _remote(tmp_path, "alpha", {"a.txt": "a\n"})
+    b_bare, b_sha = _remote(tmp_path, "beta", {"b.txt": "b\n"})
+    repo = _case_repo(tmp_path, declared={"ext/alpha", "ext/beta"})
+    orig = sc._record
+
+    def _record(gitdir, rel, sha):
+        if rel == "ext/alpha":
+            raise OSError("no space left on device")
+        orig(gitdir, rel, sha)
+
+    monkeypatch.setattr(sc, "_record", _record)
+    res = sc.populate(
+        repo, [sc.Gitlink("ext/alpha", a_sha, str(a_bare)),
+               sc.Gitlink("ext/beta", b_sha, str(b_bare))],
+        cache_dir=tmp_path / "cache", min_free_bytes=0,
+        allow_local_urls=True)
+    assert [p for p, _why in res.declined] == ["ext/alpha"]
+    assert "OSError" in dict(res.declined)["ext/alpha"]
+    assert res.populated == ["ext/beta"]   # the later link still ran
