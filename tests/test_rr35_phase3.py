@@ -37,7 +37,7 @@ def test_rr35_04_url_fragment_is_not_comment_syntax():
     assert 'r"(?<!\\w)#(?!\\d)", mid_nc)' in src
     assert 'r"(?<!\\w)#(?!\\d)", mid)' not in src
     # the normalization itself is unchanged (RR3-06's law)
-    assert '_re3.sub(r"[a-zA-Z][a-zA-Z0-9+.\\-]*://", "", mid)' in src
+    assert 're.sub(r"[a-zA-Z][a-zA-Z0-9+.\\-]*://", "", mid)' in src
 
 
 def test_rr35_05_partial_claim_loss_warns():
