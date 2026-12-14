@@ -292,7 +292,7 @@ def find_exact_reuse(
         # conflicts the corpus had already settled. Only a MISSING
         # (None) resolution is defective.
         if exp.example.resolved is None:
-            near_misses.append(f"{exp.example.summary}: empty resolved text")
+            near_misses.append(f"{exp.example.summary}: missing resolved text")
             continue
         resolved = exp.example.resolved
         # s27-72 (sixth pass): span-size sanity — the stored resolution must
