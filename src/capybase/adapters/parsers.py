@@ -1309,8 +1309,12 @@ def _extract_fenced(raw: str) -> str | None:
             # RR39-80: a SINGLE-LINE fence pair (```json {... } ```)
             # carries its closer on the opener line — the multi-line
             # walk never found it and the extraction returned None.
-            _tail = stripped[len(tok):]
-            _close = _tail.find(tok)
+            # Slice and search by the opener's OWN run, not the 3-char
+            # token: on a wider pair the token arithmetic rides a tick
+            # into the body (the opener's extra ticks and tag stay in
+            # the content, and a shorter interior run closes it early).
+            _tail = stripped[_open_run:]
+            _close = _tail.find(_open_token)
             if _close != -1:
                 # drop the language tag the opener carries
                 # (```json {...} ``` -> the json word is not content)

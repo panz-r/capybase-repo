@@ -57,6 +57,23 @@ def test_extract_fenced_does_not_close_a_four_tick_fence_on_a_three_tick_line():
     assert parsers._extract_fenced(_corner_reply()) == '{"v": 1}'
 
 
+def test_extract_fenced_single_line_four_tick_pair_keeps_its_body():
+    """The single-line pair arm sliced the opener by the three-character
+    token fence_opens returns and searched the closer with the same
+    token, so on a four-tick pair everything rode one tick into the
+    body: the fourth tick and the language tag stayed in the content
+    (the tag-strip cannot match a leading backtick) and the interior
+    three-tick run — the thing a four-tick fence exists to carry —
+    closed the body early."""
+    # interior three-tick run survives; the opener's own tag does not
+    assert parsers._extract_fenced(
+        '````json {"a": "x```y"} ````') == '{"a": "x```y"} '
+    # a plain four-tick pair: body whole, tag gone
+    assert parsers._extract_fenced('````json {"a": 1} ````') == '{"a": 1} '
+    # the three-tick control is unchanged
+    assert parsers._extract_fenced('```json {"a": 1} ```') == '{"a": 1} '
+
+
 def test_iter_fenced_blocks_marks_the_four_tick_block_unterminated():
     """Guard for the shared-helper join: the reader that already
     implemented the run-length law keeps its verdicts (the interior
