@@ -162,3 +162,44 @@ def test_salvage_reference_leg_reads_the_blanked_insertion():
         "the raw text and declined the salvage)")
     assert "printf" in out, "the insertion must land at the deletion site"
     assert "dropped = compute" not in out, "the deletion must be honored"
+
+
+# ---------------------------------------------------------------------------
+# The rename probe's decline stage must name which decline fired
+# ---------------------------------------------------------------------------
+
+def test_probe_decline_stage_names_which_decline_fired():
+    """A rename-shaped unit the entity family declines on DUPLICATE
+    identities must report that decline, not a generic
+    precondition-failed stage: past a successful parse only two
+    declines remain — the duplicate-identity law and the
+    statement-block law — and they point opposite ways for the
+    fuzzy-rename extension decision the probe exists to feed."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    base = "\n\n".join(
+        f"def fn_{i}(a, b):\n    return a + b - {i}" for i in range(4))
+    # current keeps fn_0 and renames the other three headers; fn_1's new
+    # header lands on fn_0's existing identity (a duplicate), so the
+    # family's duplicate-identity law declines the unit; the three
+    # header swaps are identifier-only pairs, so the probe still
+    # classifies the unit rename-shaped
+    cur = "\n\n".join(
+        (f"def fn_0(a, b):\n    return a + b - 1" if i == 1
+         else f"def fn_{i}(a, b):\n    return a + b - {i}"
+         if i == 0 else f"def aux_{i}(a, b):\n    return a + b - {i}")
+        for i in range(4))
+    assert _identifier_only_pair_count(base, cur) >= 3
+    u = ConflictUnit(
+        session_id="s", step_index=1, path="mod.py", language="python",
+        unit_id="mod.py:1:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=base),
+        original_worktree_text=base, marker_span=(0, 1),
+    )
+    out = _rename_engagement_probe(u)
+    assert out is not None, "the unit is rename-shaped — the probe reports"
+    assert out["stage"] == "duplicate_identity_decline", (
+        "the duplicate-identity decline must be named (pre-fix: the "
+        "generic enumeration_precondition_failed stage lumped both "
+        "declines together)")

@@ -6830,6 +6830,27 @@ def _rename_engagement_probe(unit: ConflictUnit) -> dict | None:
     out["replayed_entities"] = len(rep_ents)
     ctx = _prepare_entity_merge(unit)
     if ctx is None:
+        # Past a successful parse only two declines remain — the
+        # statement-block law and the duplicate-identity law — and they
+        # point OPPOSITE ways for the decision this probe feeds, so the
+        # stage names which fired: the same predicates, in the
+        # preamble's order, over the enumeration above (the family's
+        # own preparation). The generic stage stays for the one corner
+        # the predicates cannot see: a decline decided on the preamble's
+        # anchored re-enumeration (<=1 top-level entity per side), whose
+        # entity sets this probe never holds.
+        if _statement_block_sides(base_ents, cur_ents, rep_ents, lang):
+            out["stage"] = "statement_block_decline"
+            return out
+        try:
+            from capybase.adapters.abstract_parser import (
+                has_duplicate_identities as _has_dups)
+            if any(_has_dups(es)
+                   for es in (base_ents, cur_ents, rep_ents)):
+                out["stage"] = "duplicate_identity_decline"
+                return out
+        except Exception:  # noqa: BLE001 — probe is advisory
+            pass
         out["stage"] = "enumeration_precondition_failed"
         return out
     out["stage"] = "enumerated"
