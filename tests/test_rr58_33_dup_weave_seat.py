@@ -252,3 +252,21 @@ def test_the_weave_runs_whatever_the_config():
     assert "takeover_union_bar" not in before
     assert "if _pbar:" not in before
 
+
+
+def test_the_loop_writes_the_woven_bytes_before_the_per_file_build():
+    """The weave hands back a buffer it verified in memory and nothing
+    writes; the per-file build test that follows runs in the repository
+    root and judges whatever stands on disk — the PRE-weave side, the
+    bytes that just failed. A woven rescue that builds was dropped with
+    no event, and where the stale bytes build the candidate landed with
+    a verdict about other bytes. The seat's surface is its iteration, so
+    this reads the window: the woven write stands between the unpack and
+    the build test."""
+    src = Path(orch_mod.__file__).read_text()
+    i = src.index("_wf_buf, _wf_val, _wf_cand_list = _weaved")
+    j = src.index("_wf_build = self._resolve_per_file_build(path)", i)
+    window = src[i:j]
+    assert "self._write_worktree_only(" in window, (
+        "the woven buffer is not written before the build test")
+    assert "_wf_buf" in window.split("_write_worktree_only(", 1)[1][:200]

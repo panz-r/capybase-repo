@@ -13378,6 +13378,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # the `:dupfix` candidate ships journaled
                                 # nowhere.
                                 _wf_buf, _wf_val, _wf_cand_list = _weaved
+                            # The weave verified its buffer in memory and
+                            # wrote nothing; the build test below runs in
+                            # the repository root and judges the DISK —
+                            # the last write is the pre-weave side, the
+                            # bytes that just failed. Write what ships.
+                            self._write_worktree_only(
+                                path, _wf_buf, accepted=_wf_cand_list)
                             # Also run the build test if configured.
                             _wf_build_ok = True
                             _wf_build = self._resolve_per_file_build(path)
