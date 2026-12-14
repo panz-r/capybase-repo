@@ -562,8 +562,8 @@ def _try_deterministic_pystring_repair(
         # the arbiter of the DEFECT too: a buffer that already compiles
         # has nothing to fix (a stale failure message must not trigger
         # a stray-opener insert).
-        from capybase.verification import _compile_python
-        if _compile_python(spliced)[0]:
+        from capybase.verification import _py_compile_clean
+        if _py_compile_clean(spliced):
             return None, "no_imbalance"
     repaired = None
     if imb is not None:
@@ -573,12 +573,12 @@ def _try_deterministic_pystring_repair(
         # form): the scanner's line-parity can disagree with python's real
         # tokenizer about where the string opens. When a detected line is
         # present, close there and let py_compile judge the candidate.
-        from capybase.verification import _compile_python
+        from capybase.verification import _py_compile_clean
         _lines = spliced.split("\n")
         if 1 <= detected <= len(_lines):
             _lines.insert(detected - 1, '"""')
             _candidate = "\n".join(_lines)
-            if _candidate != spliced and _compile_python(_candidate)[0]:
+            if _candidate != spliced and _py_compile_clean(_candidate):
                 repaired = _candidate
     if repaired is None:
         return None, "balance_failed"
@@ -589,7 +589,7 @@ def _try_deterministic_pystring_repair(
     if imb is not None and _py_string_imbalance(repaired) is not None:
         return None, "revalidation_failed"
     if imb is None:
-        if not _compile_python(repaired)[0]:
+        if not _py_compile_clean(repaired):
             return None, "revalidation_failed"
     wf_unit = unit.model_copy(update={"marker_span": None, "unit_kind": "whole_file"})
     wf_cand = CandidateResolution(
@@ -1612,8 +1612,8 @@ def _try_duplicate_eradication_repair(
     if _is_py:
         # The python rail is the parse itself — a removed region that
         # breaks indentation or orphans a decorator fails here.
-        from capybase.verification import _compile_python as _cp_du
-        if not _cp_du(repaired)[0]:
+        from capybase.verification import _py_compile_clean as _pyc_du
+        if not _pyc_du(repaired):
             return _decl("repaired_unparseable")
         from capybase.verification import (
             _py_duplicate_definitions as _pdd_du,

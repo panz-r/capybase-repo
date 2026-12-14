@@ -7087,6 +7087,17 @@ def _compile_python(source: str) -> tuple[bool, str]:
     return False, tail
 
 
+def _py_compile_clean(source: str) -> bool:
+    """True when py_compile RAN and passed. ``_compile_python`` answers
+    ``(True, _PY_COMPILE_UNDECIDABLE)`` when the run never finishes — a
+    boolean read takes that for a pass — so the repair seats that gate a
+    candidate on a clean compile route through here and decline on an
+    undecidable probe instead (the gate's own `_py_compile_errors`-None
+    abstention, at the boolean readers)."""
+    _ok, _msg = _compile_python(source)
+    return _ok and _msg != _PY_COMPILE_UNDECIDABLE
+
+
 def _py_compile_errors(source: str) -> list[str] | None:
     """The list of py_compile error messages (one per diagnostic line).
 

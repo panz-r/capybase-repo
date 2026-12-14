@@ -617,10 +617,12 @@ def _try_boundary_glue(text: str) -> str | None:
     arm declines rather than looping. Returns the repaired text or
     None. Compile-judged end to end; zero model requests.
     """
-    from capybase.verification import _compile_python
+    from capybase.verification import _py_compile_clean
 
     def _compiles(t: str) -> bool:
-        return _compile_python(t)[0]
+        # a timed-out probe is no evidence of a clean compile — the
+        # input and every variant are judged by a compile that decided
+        return _py_compile_clean(t)
 
     if _compiles(text):
         return None  # nothing to fix

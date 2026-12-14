@@ -71,3 +71,105 @@ def test_rust_validator_abstains_on_the_declined_oracle(monkeypatch):
     assert res.features.get("rust_syntax_checked") is False
     assert res.features.get("syntax_outcome") == "unknown"
     assert res.features.get("syntax_passed") is not True
+
+
+# --------------------------------------------------------------- py oracle
+
+_PY_UNDECIDABLE = "py_compile timed out (undecidable)"
+
+
+class _Failure:
+    """The one attribute the repair rungs read off a failure."""
+
+    def __init__(self, message: str):
+        self.message = message
+
+
+def _py_unit_and_candidate(text: str):
+    """A whole-file python unit whose accepted resolution is ``text``."""
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="a.py", language="python",
+        conflict_type="UU", unit_id="u", unit_kind="whole_file",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=""),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
+        original_worktree_text=text, marker_span=None,
+    )
+    cand = CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m",
+        prompt_version="v", resolved_text=text,
+    )
+    return unit, cand
+
+
+def _probe_undecidable_on(input_text: str):
+    """A py_compile stub that TIMES OUT on ``input_text`` and answers a
+    clean, decided pass on everything else — the seat shape the timed-out
+    probe produces: the oracle on the input decided nothing, the oracle
+    on the candidate decided. A boolean read takes the undecidable pair
+    for a pass; the decided read declines."""
+
+    def _stub(source):
+        if source == input_text:
+            return True, _PY_UNDECIDABLE
+        return True, "py_compile ok"
+
+    return _stub
+
+
+def test_pystring_rung_declines_on_a_timed_out_probe(monkeypatch):
+    """The pystring closer rung read `_compile_python`'s boolean alone at
+    three seats: a spliced buffer with a detected line had `nothing to
+    fix` (the compile is the arbiter of the DEFECT), the closer candidate
+    was accepted, and the repair's revalidation passed — all three on an
+    oracle that never finished. A timed-out probe now declines: the rung
+    attempts the closer and ships it only when a compile DECIDED."""
+    import capybase.deterministic_rungs as dr
+
+    text = 'x = """\nstill open\n'
+    unit, cand = _py_unit_and_candidate(text)
+    failures = [_Failure(
+        "SyntaxError: unterminated triple-quoted string literal "
+        "(detected at line 2)")]
+    # the scanner-silent class the compile-judged form exists for
+    # (S28-259.1): the scanner sees no imbalance, py_compile decides
+    monkeypatch.setattr(V, "_py_string_imbalance", lambda t: None)
+    monkeypatch.setattr(V, "_compile_python",
+                        _probe_undecidable_on(text))
+    out = dr._try_deterministic_pystring_repair(
+        failures, text, [(unit, cand)], 0)
+    assert out is not None and out[1] == "repaired", out
+
+
+def test_boundary_glue_arms_run_on_a_timed_out_probe(monkeypatch):
+    """The truncated-tail arm's `_compiles` took the boolean alone: on a
+    timed-out probe the arm reported `nothing to fix` for a buffer it
+    never judged. The glue variants run when the input's compile
+    DECIDED, and a variant ships only on a decided pass."""
+    from capybase.diagnostic_text import _try_boundary_glue
+
+    text = 'x = """\nstill open\n'
+    monkeypatch.setattr(V, "_compile_python",
+                        _probe_undecidable_on(text))
+    assert _try_boundary_glue(text) is not None
+
+
+def test_duplicate_eradication_declines_on_a_timed_out_probe(monkeypatch):
+    """The deletion repair's python rail read the boolean alone: a
+    removed-region candidate whose compile never finished was NOT
+    declined as unparseable and shipped. The rail declines when the
+    compile did not decide-and-pass."""
+    import capybase.deterministic_rungs as dr
+
+    spliced = ("def payload():\n    return 1\n"
+               "def payload():\n    return 1\n")
+    unit, cand = _py_unit_and_candidate(spliced)
+    failures = [_Failure(
+        "line 4: function 'payload' defined more than once in the same "
+        "scope")]
+    monkeypatch.setattr(
+        V, "_compile_python",
+        lambda source: (True, _PY_UNDECIDABLE))
+    out = dr._try_duplicate_eradication_repair(
+        failures, spliced, [(unit, cand)], 0)
+    assert out is None, out
