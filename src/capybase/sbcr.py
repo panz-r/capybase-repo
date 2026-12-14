@@ -502,9 +502,11 @@ def resolve_by_combination_search(
         RR55-14-inert (the former hill-climb RNG seed — the outcome is
         deterministic regardless).
 
-    The resolver reads ``unit.current.text`` / ``unit.replayed.text`` (the
-    diff3-refined sides are preferred at extraction, so these are the tightest
-    available). Base gates the *scope*: SBCR fires only when base is empty (a
+    The resolver reads ``unit.current.text`` / ``unit.replayed.text`` — the
+    RAW marker sides, not a refined pair: extraction records the
+    diff3-refined triple in the unit's metadata and leaves the marker sides
+    alone, and only the base's scope gate below consults that record. Base
+    gates the *scope*: SBCR fires only when base is empty (a
     true addition conflict). On a non-empty base the sides modify shared content,
     where the combination space includes semantically-wrong concatenations (two
     contradictory lines, last-wins) — so we decline and defer to the LLM. This
