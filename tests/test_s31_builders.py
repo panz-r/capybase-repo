@@ -268,7 +268,7 @@ def test_rr14_07_prompt_carries_the_conflicted_blocks():
     from capybase.context_builder import MergeContextBuilder
     from types import SimpleNamespace as NS
     mb = MergeContextBuilder.__new__(MergeContextBuilder)
-    mb.core = NS(parse_failure_line=lambda f: None)
+    mb.core = NS(parse_failure_line=lambda f, path=None: None)
     MARKED = ("fn main() {\n<<<<<<< HEAD\n    let a = 1;\n=======\n"
               "    let a = 2;\n>>>>>>> REPLAY\n}\n")
     failures = [NS(message="error: unresolved")]
@@ -321,7 +321,7 @@ def test_build_prompt_includes_referenced_declaration_and_caller_outside_window(
     from capybase.context_builder import MergeContextBuilder
 
     mb = MergeContextBuilder.__new__(MergeContextBuilder)
-    mb.core = NS(parse_failure_line=lambda f: 112, fits=lambda p, b: True)
+    mb.core = NS(parse_failure_line=lambda f, path=None: 112, fits=lambda p, b: True)
     lines = [
         "static int *resolve_target(",
         "    int *prop, const char *name, int scope, int obj) {",

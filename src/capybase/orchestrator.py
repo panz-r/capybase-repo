@@ -16924,7 +16924,7 @@ attach_brief_advisory(
         _unowned = [f for f in failures if id(f) not in _carried]
         if _composed_ranges and not _depth_owned:
             _context_owned, _oos_lines = _failure_lines_out_of_span(
-                _unowned, _composed_ranges, path=path)
+                _unowned, _composed_ranges)
             if _context_owned:
                 if not hasattr(self, "_context_owned_failure"):
                     self._context_owned_failure: set[str] = set()
