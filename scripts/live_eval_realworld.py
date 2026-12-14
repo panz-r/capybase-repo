@@ -2170,7 +2170,7 @@ def _populate_referenced_submodules(case: "Case", repo: Path,
             repo, referenced, cache_dir=_SUBMODULE_CACHE,
             min_free_bytes=min_free, budget_s=budget)
         diag = {"trigger": "include_flags", "populated": len(res.populated),
-                "paths": [p for p, _ in res.populated][:8],
+                "paths": list(res.populated)[:8],
                 "declines": [d for _, d in res.declined][:4],
                 "left": [p for p, _ in res.left_alone][:4]}
         _SUBMODULE_DIAG[case.id] = diag
