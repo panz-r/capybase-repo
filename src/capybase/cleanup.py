@@ -122,12 +122,14 @@ def _git_common_dir(repo: Path) -> Path | None:
 def _under_capybase_root(wt_path: str, main: Path, repo: Path) -> bool:
     """True when ``wt_path`` lies where capybase PLACES worktrees.
 
-    Three roots: the main tree's state dir and the invoking tree's
+    Four roots: the main tree's state dir and the invoking tree's
     (the futureprobe and speculation roots live under
     ``<repo_root>/.rebase-agent`` — a linked-worktree run's trees hang
     off that tree, not main; a crash leftover is swept with the
-    session) and the tempdir (the PRE-S29-200 placement, and direct
-    probe callers without a root). Segment-exact and symlink-resolved
+    session), the tempdir (the PRE-S29-200 placement, and direct
+    probe callers without a root), and the eval worktree root
+    (``worktree_root`` — the configured or default placement, where
+    worktrees are placed today). Segment-exact and symlink-resolved
     (``Path.is_relative_to``): a ``/tmpfoo`` sibling of ``/tmp`` is
     not under it.
     """
