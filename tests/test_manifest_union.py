@@ -494,6 +494,41 @@ def test_rr37_16_version_only_presence_is_key_anchored_not_a_substring():
         '"my-crate" = "1.0"') is True
 
 
+def test_cross_table_scalar_presence_is_table_scoped():
+    """(fails pre-fix) presence for a bare line was decided over the
+    WHOLE candidate — the line equal anywhere, then the key at any line
+    start — while try_edit's transplant scopes to the table the
+    addition targets. The same key under two headers is two containers
+    (the exclusive arms' law): the gate certified "already present" for
+    an addition the candidate held only under the OTHER table, and the
+    engine returned the candidate unchanged as idempotent one call
+    before its own transplant answered the insertion."""
+    from capybase.manifest_union import _manifest_codec
+    c = _manifest_codec()
+    cand = ('[dependencies]\nserde = "1"\n\n'
+            '[dev-dependencies]\ncriterion = "0.3"\n')
+    rep = ('[dependencies]\nserde = "1"\n\n[dev-dependencies]\n'
+           'criterion = "0.3"\nserde = "2"\n')
+    # THE discriminator (key-anchored leg): the key opens a line under
+    # the other table
+    assert c.already_present(cand, 'serde = "2"', context=rep) is False
+    # the line-equality leg: the identical text under the other table
+    rep_log = '[dev-dependencies]\nlog = "0.4"\n'
+    assert c.already_present(
+        '[dependencies]\nlog = "0.4"\n', 'log = "0.4"',
+        context=rep_log) is False
+    # controls: presence IN the target table stays true ...
+    assert c.already_present(
+        cand + 'serde = "2"\n', 'serde = "2"', context=rep) is True
+    # ... the no-context answer stays whole-file (single-table files) ...
+    assert c.already_present(cand, 'serde = "1"') is True
+    # ... and the edit the gate now admits is the transplant's, under
+    # the table the context names
+    lo, hi, repl = c.try_edit(cand, 'serde = "2"', rep)
+    out = cand[:lo] + repl + cand[hi:]
+    assert out.index('serde = "2"') > out.index('[dev-dependencies]')
+
+
 def test_toml_additive_lists_produce_non_exclusive_obligation_and_union():
     """Both sides growing a TOML array or inline-table features list must
     produce a non-exclusive MISSING obligation in both the single-branch
@@ -587,3 +622,42 @@ def test_toml_table_container_scoping_and_missing_target_section_declines():
     cur_arr = '[dependencies]\nmembers = ["a"]\n'
     rep_arr = '[dependencies]\nmembers = ["a"]\n[workspace]\nmembers = ["b"]\n'
     assert codec.try_edit(cur_arr, 'members = ["b"]', rep_arr) is None
+
+
+def test_same_text_addition_under_second_table_yields_the_obligation():
+    """(fails pre-fix) PRESENT asked whether the normalized line exists
+    anywhere in the candidate, so an addition under a SECOND table whose
+    text the first table already holds was accounted for with no
+    obligation — the copy shipped without the line and nothing reported
+    it. Presence is table-scoped: the addition's OWN enclosing TOML
+    header (its true position in its side, not the first line equal to
+    it) names the container, and only candidate lines under the same
+    header answer presence — on both derivation paths."""
+    from capybase.change_accounting import (
+        _derive_missing_for_genuine_merge,
+        derive_missing_obligations,
+    )
+
+    base = '[dependencies]\nserde = "1"\n\n[dev-dependencies]\ntempfile = "3"\n'
+    rep = ('[dependencies]\nserde = "1"\n\n[dev-dependencies]\n'
+           'serde = "1"\ntempfile = "3"\n')
+    # Single-branch path: the candidate copies current (= base), the
+    # replayed side adds the second copy under [dev-dependencies].
+    obs = derive_missing_obligations(base, base, rep, base)
+    missing = [o for o in obs if o.status == "MISSING"]
+    assert len(missing) == 1
+    assert missing[0].line.strip() == 'serde = "1"'
+
+    # Genuine-merge path: the merge kept current's additions and the
+    # replayed side MOVED the key under [dev-dependencies] (its only
+    # occurrence there), so no candidate line under that header
+    # answers presence and no candidate line at the anchor shares its
+    # container.
+    cur = ('[dependencies]\nserde = "1"\n\n[dev-dependencies]\n'
+           'tempfile = "3"\nextra = "7"\n')
+    rep_mv = ('[dependencies]\n\n[dev-dependencies]\n'
+              'tempfile = "3"\nserde = "1"\n')
+    merge = _derive_missing_for_genuine_merge(base, cur, rep_mv, cur)
+    mmissing = [o for o in merge if o.status == "MISSING"]
+    assert len(mmissing) == 1
+    assert mmissing[0].line.strip() == 'serde = "1"'

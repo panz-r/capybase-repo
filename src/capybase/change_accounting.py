@@ -20,7 +20,8 @@ so a re-indented line matches as PRESENT rather than MISSING. This is the
 pragmatic starting point; a structural/AST-anchored representation is a
 future refinement (the line-based fallback is deliberately conservative — it
 only flags a line MISSING when no whitespace-normalized form of it appears in
-the candidate).
+the candidate, scoped to the changed line's TOML table when a table header
+governs it).
 
 The change channels (the design's "split changes into channels"):
 
@@ -168,6 +169,19 @@ def _iter_changed_with_doc_mask(diff, base_lines, other_lines):
     ``other_lines``), ``-`` lines the base-side mask. Strictly more
     correct than the sequence walk, too — a span whose CLOSER sits
     outside the diff no longer masks code lines forever."""
+    for op, changed, in_doc, _side_idx in _iter_changed_with_side_idx(
+            diff, base_lines, other_lines):
+        yield (op, changed, in_doc)
+
+
+def _iter_changed_with_side_idx(diff, base_lines, other_lines):
+    """The same walk yielding a fourth member: the changed line's
+    OWN-SIDE index (``+`` lines their true position in
+    ``other_lines``, ``-`` lines their position in ``base_lines``).
+    The hunk counters already hold it for the mask; the PRESENT
+    test's table scoping reads it because a first-occurrence index
+    of a duplicated line lands on the unchanged twin under the
+    earlier table, not on the addition."""
     base_doc = _docstring_mask(base_lines)
     other_doc = _docstring_mask(other_lines)
     b_pos = o_pos = 0
@@ -190,12 +204,12 @@ def _iter_changed_with_doc_mask(diff, base_lines, other_lines):
             in_doc = (other_doc[o_pos]
                       if 0 <= o_pos < len(other_doc) else False)
             o_pos += 1
-            yield ("added", line[1:], in_doc)
+            yield ("added", line[1:], in_doc, o_pos - 1)
         elif line.startswith("-"):
             in_doc = (base_doc[b_pos]
                       if 0 <= b_pos < len(base_doc) else False)
             b_pos += 1
-            yield ("removed", line[1:], in_doc)
+            yield ("removed", line[1:], in_doc, b_pos - 1)
 
 
 def classify_channel(line: str) -> str:
@@ -455,6 +469,25 @@ def _is_toml_table_header(line: str) -> str | None:
                 and not (inner.startswith("'") and inner.endswith("'"))):
             return f"[{inner}]"
     return None
+
+
+def _toml_section_map(lines: list[str]) -> list[str | None]:
+    """Per line, the TOML table header governing it — the nearest
+    header line above (the header lines themselves None, top level
+    None). The cheap forward form of _enclosing_container's TOML leg
+    for the seats that ask it per line: presence is decided IN THE
+    TABLE the changed line targets, and the same key under
+    [dependencies] and [dev-dependencies] is two containers."""
+    section: str | None = None
+    sections: list[str | None] = []
+    for ln in lines:
+        hdr = _is_toml_table_header(ln)
+        if hdr is not None:
+            section = hdr
+            sections.append(None)
+        else:
+            sections.append(section)
+    return sections
 
 
 def _enclosing_container(lines: list[str], idx: int) -> str | None:
@@ -726,6 +759,18 @@ def derive_missing_obligations(
         a = _anchor_of(l)
         if a and l.strip():
             res_anchors.setdefault(a, []).append(_i)
+    # The candidate's norms per TOML table (the PRESENT test is
+    # table-scoped: the same key under [dependencies] and
+    # [dev-dependencies] is two containers, so a whole-file set
+    # certified an addition the candidate held only under the other
+    # table — the copy shipped without it and nothing reported it).
+    res_sections = _toml_section_map(res_lines)
+    res_by_section: dict[str | None, set[str]] = {}
+    for _i, l in enumerate(res_lines):
+        if l.strip():
+            res_by_section.setdefault(
+                res_sections[_i], set()).add(_norm(l))
+    other_sections = _toml_section_map(other_lines)
 
     obligations: list[BranchObligation] = []
     seen_norm: set[str] = set()  # dedupe by normalized content (a line modified
@@ -735,7 +780,7 @@ def derive_missing_obligations(
     # indices (see _iter_changed_with_doc_mask) — the n=0 diff's
     # +/- sequence cannot see an opener that never changed.
     diff = list(diff)   # unified_diff is a generator; two walks need a list
-    for op, changed, in_doc in _iter_changed_with_doc_mask(
+    for op, changed, in_doc, side_idx in _iter_changed_with_side_idx(
             diff, base_lines, other_lines):
         channel = "comment" if in_doc else classify_channel(changed)
         # Deferred / ignored channels never produce a code-phase obligation.
@@ -749,8 +794,15 @@ def derive_missing_obligations(
             continue
         seen_norm.add(norm)
         # PRESENT if any whitespace-normalized form of the line is in the
-        # candidate (re-indented additions count as accounted for).
+        # candidate (re-indented additions count as accounted for) —
+        # table-scoped for an addition under a TOML header, against the
+        # candidate lines under the SAME header.
         status = "MISSING" if norm not in res_norm else "PRESENT"
+        if op == "added" and status == "PRESENT":
+            hdr = (other_sections[side_idx]
+                   if 0 <= side_idx < len(other_sections) else None)
+            if hdr is not None and norm not in res_by_section.get(hdr, ()):
+                status = "MISSING"
         if op == "added" and status == "MISSING":
             # An ADDED line absent from the candidate = a dropped addition.
                 # EXCLUSIVE detection: does the candidate already have a line
@@ -981,12 +1033,23 @@ def _derive_missing_for_genuine_merge(
         a = _anchor_of(l)
         if a and l.strip():
             res_anchors.setdefault(a, []).append(_i)
+    # The candidate's norms per TOML table — the same table-scoped
+    # PRESENT test as the single-branch path (a second-table addition
+    # whose twin text lives under the first was certified present over
+    # the whole file and silently dropped from the merge).
+    res_sections = _toml_section_map(res_lines)
+    res_by_section: dict[str | None, set[str]] = {}
+    for _i, l in enumerate(res_lines):
+        if l.strip():
+            res_by_section.setdefault(
+                res_sections[_i], set()).add(_norm(l))
 
     obligations: list[BranchObligation] = []
     seen_norm: set[str] = set()
 
     for side_text, side_label in ((current, "current"), (replayed, "replayed")):
         side_lines = (side_text or "").splitlines()
+        side_sections = _toml_section_map(side_lines)
         diff = list(difflib.unified_diff(
             base_lines, side_lines, lineterm="", n=0))
         # RR20-27: docstring spans classify WHOLE here too — RR35-06's
@@ -995,7 +1058,7 @@ def _derive_missing_for_genuine_merge(
         # n=0 sequence cannot see an opener that never changed), and
         # the --- / +++ skips consult hunk state (content that spells
         # a header is a +/- line).
-        for op, changed, in_doc in _iter_changed_with_doc_mask(
+        for op, changed, in_doc, side_idx in _iter_changed_with_side_idx(
                 diff, base_lines, side_lines):
             if op != "added":
                 continue
@@ -1006,7 +1069,14 @@ def _derive_missing_for_genuine_merge(
             if norm in seen_norm:
                 continue
             # Is this side's addition present in the candidate?
-            if norm in res_norm:
+            # Table-scoped for an addition under a TOML header (the
+            # same two-container law as the single-branch path).
+            present_norms = res_norm
+            hdr = (side_sections[side_idx]
+                   if 0 <= side_idx < len(side_sections) else None)
+            if hdr is not None:
+                present_norms = res_by_section.get(hdr, ())
+            if norm in present_norms:
                 continue  # PRESENT — no obligation
             # Exclusive check: does the candidate already have a line at the
             # same anchor with a DIFFERENT value? If so, this is a mutually-

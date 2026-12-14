@@ -256,13 +256,60 @@ def _manifest_codec():
                 # with its name (the superstring tail the edit leg's
                 # line anchor already refuses).
                 stripped = item.strip()
-                if any(ln.strip() == stripped
-                       for ln in file_lines(text)):
-                    return True
                 key = self._item_key(stripped)
-                return bool(key) and bool(_re.search(
-                    rf"(?m)^\s*[\"']?{_re.escape(key)}[\"']?\s*=",
-                    text))
+                key_rx = (_re.compile(
+                            rf"^\s*[\"']?{_re.escape(key)}[\"']?\s*=")
+                          if key else None)
+                # Presence is decided in the table the ADDITION
+                # targets: the context (the dropped side's manifest)
+                # names it — the item's own line sits under a header
+                # there, derived exactly as _scoped_array_match
+                # derives its target section — and the matching text
+                # line must sit under the SAME header through
+                # _section_at. The same key under two headers is two
+                # containers, so the whole-file answer certified an
+                # addition the candidate held only under the other
+                # table while this codec's own transplant, one call
+                # later, answered the insertion under the right one.
+                # No context / no derivable header → the whole-file
+                # answer (single-table files, backward compat).
+                target_section = None
+                key_off = None
+                if context:
+                    ctx_off = 0
+                    for raw_ctx in context.splitlines(keepends=True):
+                        ctx_line = raw_ctx.rstrip("\r\n")
+                        if ctx_line.strip() == stripped:
+                            target_section = self._section_at(
+                                context, ctx_off)
+                            break
+                        if (key_off is None and key_rx is not None
+                                and key_rx.match(ctx_line)):
+                            key_off = ctx_off
+                        ctx_off += len(raw_ctx)
+                    if target_section is None and key_off is not None:
+                        # the exact line is absent; the key's first
+                        # occurrence names the table (the gate's own
+                        # leg order: line equality, then the key)
+                        target_section = self._section_at(context, key_off)
+                if target_section is None:
+                    if any(ln.strip() == stripped
+                           for ln in file_lines(text)):
+                        return True
+                    return bool(key) and bool(_re.search(
+                        rf"(?m)^\s*[\"']?{_re.escape(key)}[\"']?\s*=",
+                        text))
+                off = 0
+                for raw_line in text.splitlines(keepends=True):
+                    line = raw_line.rstrip("\r\n")
+                    if (line.strip() == stripped
+                            or (key_rx is not None
+                                and key_rx.match(line))):
+                        if self._section_at(text, off) == target_section:
+                            return True
+                    off += len(raw_line)
+                # the target table holds no match: not present
+                return False
             if kind == "features":
                 m = self._scoped_features_match(
                     text, self._item_key(item), item_vals, context)
