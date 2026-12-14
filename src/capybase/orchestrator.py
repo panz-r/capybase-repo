@@ -18717,6 +18717,20 @@ attach_brief_advisory(
                             break
                     if _tq_line is not None:
                         _tq_buf0 = _resolved_buffer(original, accepted)
+                        # S30-14's line-number trust rule bounds the cause
+                        # here too: the fixer answers None both for a
+                        # detection line out of range for THIS buffer (the
+                        # diagnostic was computed against a different
+                        # splice) and for a clean scan. The bounds decide
+                        # the cause before the call, so the decline row
+                        # does not call an unscannable line "scanned
+                        # clean".
+                        _tq_lines_n = len(_tq_buf0.split("\n"))
+                        _tq_reason = (
+                            "detection_line_out_of_range"
+                            if (_tq_line <= 1
+                                or _tq_line > _tq_lines_n + 1)
+                            else "no_opener_before_detection_line")
                         _tq_new = _python_triple_quote_fix(
                             _tq_buf0, _tq_line)
                         if _tq_new is not None:
@@ -18765,13 +18779,12 @@ attach_brief_advisory(
                                 step_index=self.step, path=path)
                         else:
                             # the derivation found nothing to fix for the
-                            # detected line (no opener before it) — the
-                            # decline rides the journal like the sibling
-                            # rungs' derivation declines do
+                            # detected line — the decline rides the journal
+                            # like the sibling rungs' derivation declines do
                             self.journal.emit(
                                 "triple_quote_declined",
                                 {"path": path, "line": _tq_line,
-                                 "reason": "no_opener_before_detection_line"},
+                                 "reason": _tq_reason},
                                 step_index=self.step, path=path)
                 except Exception as _tq_exc:  # noqa: BLE001 — best-effort
                     try:
