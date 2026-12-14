@@ -896,8 +896,8 @@ def _real_client(model_cfg: ModelConfig):
 
 def _real_embeddings_client(emb_cfg: ModelConfig):
     """Build the live embeddings client from the embeddings client's config
-    (``config.embeddings_client_config`` — the completion config with the two
-    memory overrides applied).
+    (the config module's ``embeddings_client_config()`` — the completion
+    config with the two memory overrides applied).
 
     On a multi-model llama-server the embedding slot has a distinct id; on a
     single-model server the completion model name is reused. Mirrors the

@@ -578,7 +578,8 @@ def probe_embeddings(
 
     ``embeddings_base_url`` is the embeddings endpoint's host, when it differs
     from the completion model's (``memory.embeddings_base_url``). Both
-    overrides go through ``config.embeddings_client_config`` — the same
+    overrides go through the config module's ``embeddings_client_config()``
+    — the same
     derivation the run-time retriever uses — so the capability verdict
     describes the endpoint the run embeds against, not the completion host.
     """
