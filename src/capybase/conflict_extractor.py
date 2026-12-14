@@ -1734,7 +1734,7 @@ def _other_side_defines_none(other_text: str, language: str,
     if ir is None or ir.parse_confidence == 0.0:
         return False
     defined = {u.name for u in abstract_parser.all_units_flat(ir)
-               if u.name and u.kind != "module_stmt"}
+               if u.name and u.kind != abstract_parser.KIND_MODULE_STMT}
     names = set()
     for frag in frags:
         fir = abstract_parser.parse_file(frag, language=language)
