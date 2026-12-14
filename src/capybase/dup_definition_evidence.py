@@ -385,6 +385,13 @@ def _find_def_context(
         idx = ln.find(fn_name)
         if not ln[:idx].strip():
             continue
+        # The removal arm's character test: a prefix holding
+        # =(,?+-/!|& binds a control statement (``while (f(x) > 0) {``)
+        # or an expression, not a definition — the note then named the
+        # loop as the existing definition and showed the loop body as
+        # the code the model must not re-state.
+        if any(ch in ln[:idx].strip() for ch in "=(,?+-/!|&"):
+            continue
         # Confirm a definition body: '{' on the same line after the closing
         # ')', or the next non-blank line starts with '{'.
         paren_end = stripped.rfind(")")

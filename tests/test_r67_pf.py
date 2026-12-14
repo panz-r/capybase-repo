@@ -5,6 +5,13 @@ Synthetic buffers and texts throughout; no real project's text.
 
 from __future__ import annotations
 
+import re
+from types import SimpleNamespace as NS
+
+from capybase.conflict_model import ConflictSide, ConflictUnit
+from capybase.dup_definition_evidence import (
+    _enrich_duplicate_definition_failures,
+)
 from capybase.signature_repair import inject_declaration
 
 
@@ -28,3 +35,47 @@ def test_injection_aims_past_a_block_comment_interior_line():
     # the declaration lands immediately before the GENUINE usage line —
     # not between the comment's two lines, not before its opener
     assert lines[idx + 1] == "int third(void) { return widget; }"
+
+
+_WHILE_FIRST_ORIG = (
+    "<<<<<<<\n"
+    "void collector(void) {\n"
+    "    return 0;\n"
+    "}\n"
+    "=======\n"
+    ">>>>>>>\n"
+    "\n"
+    "while (collector(tick_count) > 0) {\n"
+    "    drain();\n"
+    "}\n"
+    "void collector(void) {\n"
+    "    return 1;\n"
+    "}\n"
+)
+
+
+def test_dupdef_note_cites_the_definition_not_a_preceding_loop_call():
+    # A duplicate-definition failure whose region is followed by a loop
+    # that CALLS the duplicated name, then the real definition. The
+    # note's definition finder accepted any non-empty prefix before the
+    # name, so the control statement bound as the definition: the note
+    # named the loop line and showed the loop as the body the model
+    # must not re-state. The removal arm's character test (a prefix
+    # holding =(,?+-/!|& binds a control statement or an expression,
+    # not a definition) is what refuses such a prefix.
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="m.c", language="c",
+        unit_id="m.c:1:0", marker_span=(0, 5),
+        base=ConflictSide(label="BASE", text="x\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="x\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="x\n"),
+        original_worktree_text=_WHILE_FIRST_ORIG)
+    cand = NS(resolved_text="void collector(void) {\n    return 3;\n}\n")
+    fail = NS(
+        message="m.c:11:5: error: redefinition of 'collector'")
+    _enrich_duplicate_definition_failures(
+        unit, cand, NS(passed=False, hard_failures=[fail]))
+    m = re.search(r"collector \(defined at line (\d+)\)", fail.message)
+    assert m is not None, fail.message
+    # line 11 is the real definition; the loop call sits at line 8
+    assert int(m.group(1)) == 11, m.group(1)
