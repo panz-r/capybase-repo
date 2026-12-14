@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 
 from capybase.plan_funnel import (
-    FUNNEL_STAGES,
     PlanFunnelStats,
     aggregate_roots,
     aggregate_session,
@@ -327,13 +326,6 @@ def test_corrupt_lines_are_errors_never_crashes(tmp_path):
     assert stats.errors == 5
     assert stats.transformed == 1
     assert stats.discharge_rate == 1.0
-
-
-def test_the_stage_order_is_the_drafts_nine():
-    assert FUNNEL_STAGES == (
-        "commits_examined", "obligations_extracted", "satisfied",
-        "transported", "transformed", "jointly_planned",
-        "residual", "model_planned", "resolver")
 
 
 def test_rr16_63_the_no_commit_key_is_content_not_address():

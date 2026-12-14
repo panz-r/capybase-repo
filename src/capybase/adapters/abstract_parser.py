@@ -621,10 +621,6 @@ def _row_at(line_index: list[int], byte_idx: int) -> int:
 # actually drives merge correctness (requirement 4 + 5)
 # ---------------------------------------------------------------------------
 
-# Family B (Python) export: top-level names not starting with `_`.
-_B_EXPORT_RE = re.compile(r"^(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)")
-_B_PUBLIC_NAME = re.compile(r"^([A-Za-z][A-Za-z0-9_]*)\s*=")  # module-level const
-
 
 def _collect_imports(units: list[StructuralUnit]) -> list[str]:
     """Names of the MODULE_STMT import units (``<import>`` sentinel skipped).
@@ -1319,11 +1315,10 @@ def _advance_string_comment(
     return i, False
 
 
-# Keyword sets for in-container associated-item detection (bodyless decls).
-# A ``;`` inside a container may terminate an associated const (keyword-led) or
-# a bodyless method signature (keyword-led ``fn``/``func`` with ``(...)``). The
-# container itself must be one that holds associated items, not a method body.
-_ASSOC_FIELD_KEYWORDS = ("const", "static", "let")
+# Keyword set for in-container associated-item detection (bodyless decls):
+# a ``;`` inside a container may terminate a bodyless method signature
+# (keyword-led ``fn``/``func`` with ``(...)``). The container itself must be
+# one that holds associated items, not a method body.
 _ASSOC_FUNC_KEYWORDS = ("fn", "func", "fun", "def")
 
 

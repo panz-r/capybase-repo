@@ -228,7 +228,8 @@ def fold_harvest_report(roots) -> dict:
     """The harvest report fold: the partition, the per-universe
     blocks, the waste ratio (over the contribution labels),
     and the shadow data-quality counters."""
-    from capybase.contribution_labels import fold_contributions
+    from capybase.contribution_labels import (
+        MARGINAL, NO_EFFECT, REDUNDANT, UNIQUE, fold_contributions)
     from capybase.policy_v1 import merge_labeled
     from capybase.routing_dataset import fold_routing_dataset
 
@@ -295,10 +296,9 @@ def fold_harvest_report(roots) -> dict:
             continue
         total += wall
         c = row.get("contribution")
-        if c in ("no_effect", "redundant"):
+        if c in (NO_EFFECT, REDUNDANT):
             wasted += wall
-        elif c in ("unique_contribution",
-                   "marginal_contribution"):
+        elif c in (UNIQUE, MARGINAL):
             useful += wall
         else:
             unknown += wall

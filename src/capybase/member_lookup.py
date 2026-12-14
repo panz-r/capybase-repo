@@ -47,8 +47,6 @@ from capybase.lookahead import plumbing_env
 #: the site roles (closed)
 ROLE_DEFINITION = "definition"
 ROLE_USE = "use"
-ROLE_CONFLICT_FILE = "conflict_file"   # excluded from the sites;
-#                                      # counted in the location
 
 #: the per-file classification bound: the first N matching lines
 #: examined (a file whose definition sits behind more uses than

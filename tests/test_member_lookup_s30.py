@@ -13,7 +13,6 @@ import tempfile
 from pathlib import Path
 
 from capybase.member_lookup import (
-    ROLE_CONFLICT_FILE,
     ROLE_DEFINITION,
     ROLE_USE,
     locate_member,

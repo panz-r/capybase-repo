@@ -13581,8 +13581,6 @@ def find_misplaced_declaration(
 # Python string-literal balance (S28-79's python repair-ladder lever)
 # ---------------------------------------------------------------------------
 
-_PY_TRIPLE_DELIMS = ('"""', "'''")
-
 
 def _py_advance_triple_state(line: str, state: str | None) -> str | None:
     """Walk one line's characters from ``state``, return the exit state.
@@ -13639,8 +13637,7 @@ def _py_string_imbalance(
     """Locate an unterminated python triple-quoted string, or None.
 
     A line scanner that tracks triple-quote delimiter state for both
-    flavors (double-quote-triple and single-quote-triple, i.e. the
-    elements of ``_PY_TRIPLE_DELIMS``). Each line is walked
+    flavors (double-quote-triple and single-quote-triple). Each line is walked
     character-wise (``_py_advance_triple_state``): ``#`` comments are
     invisible, single-line strings are skipped over, backslash escapes
     are honored, and a close-then-reopen on one line keeps its parity.

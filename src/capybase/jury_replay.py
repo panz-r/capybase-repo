@@ -50,24 +50,14 @@ from capybase.shadow_jury import JurorVerdict, _validated_confidence_band
 # verdict files by re-running the deterministic chair in non-shadow mode).
 # This is what the SHADOW corpus RECORDED (the target a shadow replay must
 # reproduce). Post-hardening, the reconstructed shadow distribution differs by
-# one documented conservative delta (see HARDENED_ROUTES) because fix D
+# one documented conservative delta (accept 12→11, human_review 4→5; the
+# hardened table the replay tests pin) because fix D
 # (routing matrix: inherited+UNGROUNDED_NEW_CLAIM → human_review, was
 # fall-through accept) flips one claim accept→human_review.
 GOLDEN_ROUTES = {
     "accept": 12,
     "comment_counterexample": 6,
     "human_review": 4,
-    "code_reopen": 0,
-}
-
-# The post-hardening reconstructed distribution for the shadow corpus. One
-# documented conservative delta vs GOLDEN_ROUTES: zenodo-hdiff-0039/LC2.1
-# (inherited claim the provenance juror couldn't ground) now routes to
-# human_review instead of accept — strictly safer. The brief permits this.
-HARDENED_ROUTES = {
-    "accept": 11,
-    "comment_counterexample": 6,
-    "human_review": 5,
     "code_reopen": 0,
 }
 

@@ -46,9 +46,6 @@ from dataclasses import dataclass
 #: The channels a base-relative change can fall into.
 CHANNELS = frozenset({"executable", "comment", "directive", "formatting"})
 
-#: The disposition of a change relative to the candidate.
-STATUSES = frozenset({"MISSING", "PRESENT", "DROPPED_DELETION"})
-
 
 @dataclass(frozen=True)
 class BranchObligation:
@@ -380,8 +377,6 @@ def _anchor_of(line: str) -> str:
         pos += m2.end()
     return ident
 
-
-_ITEM_DEF_RE = None  # compiled lazily to avoid import cost at module load
 
 # the one "is this a definition" keyword family (branch_intent._DEF_KEYWORDS):
 # a second spelling per module had drifted — the family knew interface,
@@ -1158,7 +1153,7 @@ def derive_deferred_comments(
 
 
 __all__ = [
-    "CHANNELS", "STATUSES",
+    "CHANNELS",
     "BranchObligation",
     "classify_channel",
     "derive_missing_obligations",

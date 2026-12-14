@@ -48,12 +48,6 @@ _TOML_ARRAY_RE = re.compile(
     r"^(\s*)[\"']?([\w.-]+)[\"']?\s*=\s*\[([^\]]*)\]\s*(#.*)?$"
 )
 
-#: Matches a TOML inline table assignment: key = { ... features = [...] ... }
-#: Captures the key, the table content, and everything after the closing }.
-_TOML_INLINE_TABLE_RE = re.compile(
-    r"^(\s*)([\w.-]+)\s*=\s*\{(.*)\}\s*(#.*)?$"
-)
-
 #: Extracts features = [...] from inside an inline table.
 _FEATURES_IN_TABLE_RE = re.compile(r'features\s*=\s*\[([^\]]*)\]')
 

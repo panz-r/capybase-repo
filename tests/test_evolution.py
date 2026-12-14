@@ -15,7 +15,6 @@ from capybase.cluster_repair import (
 )
 from capybase.evolution import (
     MEMBER_REPLACEMENT,
-    RELATION_KINDS,
     EvolutionRelation,
     is_proven,
     mine_evolution_relations,
@@ -218,7 +217,6 @@ def test_the_relation_dataclass_retains_never_scores():
     assert not any(
         isinstance(f.default, float) for f in
         dataclasses.fields(EvolutionRelation))
-    assert "MEMBER_REPLACEMENT" in RELATION_KINDS
 
 
 def test_m1_consumes_the_proven_relation_end_to_end():

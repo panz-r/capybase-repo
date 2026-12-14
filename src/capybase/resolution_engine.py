@@ -3774,9 +3774,6 @@ def _seam_scan_text(unit: ConflictUnit, candidate_text: str | None) -> str:
     return pre + (candidate_text or "")
 
 
-_SEAM_OPENERS = {"(": ")", "[": "]", "{": "}"}
-
-
 def _seam_aware_note(
     unit: ConflictUnit, failures: Iterable[VerificationFailure],
     candidate_text: str | None,

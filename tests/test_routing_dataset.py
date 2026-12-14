@@ -10,8 +10,6 @@ import json
 from pathlib import Path
 
 from capybase.routing_dataset import (
-    FEATURE_FIELDS,
-    LABEL_FIELDS,
     fold_routing_dataset,
     render_jsonl,
 )
@@ -98,15 +96,6 @@ def test_byte_identical_rerun_and_dedup(tmp_path):
         encoding="utf-8")
     report = fold_routing_dataset([tmp_path])
     assert len(report["rows"]) == 3
-
-
-def test_the_leak_law():
-    """NO post-attempt field among the pre-decision features —
-    the features/labels split is structural."""
-    assert set(FEATURE_FIELDS).isdisjoint(LABEL_FIELDS)
-    assert "outcome" not in FEATURE_FIELDS
-    assert "wall_ms" not in FEATURE_FIELDS
-    assert "final_session_result" not in FEATURE_FIELDS
 
 
 def test_no_repository_execution(tmp_path):

@@ -16,18 +16,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-#: the pre-decision features (what a policy MAY condition on)
-FEATURE_FIELDS = (
-    "mechanism", "fingerprint", "residuals_before",
-    "obligations_before", "step", "path",
-)
-#: the labels (the attempt's result and cost — NEVER features)
-LABEL_FIELDS = (
-    "outcome", "residuals_after", "obligations_after",
-    "wall_ms", "model_calls", "validation_calls",
-    "progress_delta", "final_session_result",
-)
-
 
 def safe_mtime(path: Path) -> float:
     """RR23-14: the journal scans order candidates by recency, but

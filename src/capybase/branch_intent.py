@@ -35,8 +35,6 @@ if TYPE_CHECKING:
 _MAX_FILES = 6
 #: Cap the number of symbols per file (top symbols by commit count).
 _MAX_SYMBOLS_PER_FILE = 5
-#: Cap added/removed summary lines per file.
-_MAX_NOTES_PER_FILE = 3
 
 _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 #: RR23-21: the visibility/qualifier prefixes, shared by every

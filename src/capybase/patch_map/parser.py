@@ -23,9 +23,6 @@ from capybase.union_text import file_lines
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
-_DEFUNK_OLD = "--- a/"
-_DEFUNK_NEW = "+++ b/"
-
 
 def _strip_prefix(path: str) -> str:
     """Strip git's a// b/ prefix; /dev/null stays special (the caller

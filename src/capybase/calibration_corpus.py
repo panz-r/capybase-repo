@@ -420,6 +420,3 @@ ALL_CONFLICTS_BY_TASK: dict[str, list[CalibrationConflict]] = {
     "config_merge": CONFIG_MERGE_CONFLICTS,
     "test_port": TEST_PORT_CONFLICTS,
 }
-
-#: The known task-family names (for --list-tasks and validation).
-TASK_FAMILIES: tuple[str, ...] = tuple(ALL_CONFLICTS_BY_TASK.keys())

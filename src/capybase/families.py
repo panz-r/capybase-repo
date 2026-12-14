@@ -35,12 +35,6 @@ FIELD_TO_ACCESSOR = "FIELD_TO_ACCESSOR"          # obj.fld -> obj.get_fld()
 IMPORT_UPDATE = "IMPORT_UPDATE"                  # the import/include line
 OWNERSHIP_MOVE = "OWNERSHIP_MOVE"                # A.f(x) -> B.f(x)
 
-FAMILY_KINDS = (MEMBER_SUBSTITUTION, CALL_RENAME, ARGUMENT_ADDITION,
-                ARGUMENT_DELETION, ARGUMENT_REORDERING,
-                DEFAULT_ARG_INTRODUCTION, WRAPPER, DECLARATION_SYNC,
-                SIGNATURE_PROPAGATION, FIELD_TO_ACCESSOR,
-                IMPORT_UPDATE, OWNERSHIP_MOVE)
-
 #: A mined shape beyond this length is not a transformation — it is a
 #: whole-line rewrite wearing the vocabulary. Cap declines the shape.
 MAX_SHAPE_LEN = 120

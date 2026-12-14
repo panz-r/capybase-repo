@@ -23,12 +23,6 @@ SIGNATURE_CHANGE = "SIGNATURE_CHANGE"
 DECLARATION_SYNC = "DECLARATION_SYNC"
 CALL_SHAPE = "CALL_SHAPE"
 
-#: The relation kinds (the P46 vocabulary). P61's transformation
-#: families build on these; v1 mines the member shape only — plain
-#: renames stay M2's vote path.
-RELATION_KINDS = (MEMBER_REPLACEMENT, SIGNATURE_CHANGE,
-                  DECLARATION_SYNC, CALL_SHAPE)
-
 #: A relation scoping more uses than this is not a narrow member
 #: replacement — the cap DECLINES the relation (never truncates).
 MAX_APPLICABILITY_USES = 64

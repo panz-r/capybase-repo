@@ -16,7 +16,6 @@ from capybase.decisions import (
     VERDICT_SUPPORTED,
 )
 from capybase.hypothesis import (
-    DECISION_UNAVAILABLE,
     DETERMINISTIC,
     STATUS_CONFIRMED,
     STATUS_PARTIAL,
@@ -55,11 +54,12 @@ def test_partial_hypothesis_lists_explicit_unresolveds():
     h = EvolutionHypothesis([
         _cv("Foo::bar", "MOVED_TO", "Baz::bar", VERDICT_SUPPORTED),
         _cv("Foo::bar", "ARGUMENT_ADDED", "size_t",
-            VERDICT_INSUFFICIENT_EVIDENCE, source=DECISION_UNAVAILABLE),
+            VERDICT_INSUFFICIENT_EVIDENCE,
+            source="decision_unavailable"),
     ])
     assert h.status == STATUS_PARTIAL
     assert [c.claim.predicate for c in h.unresolved] == ["ARGUMENT_ADDED"]
-    assert h.unresolved[0].source == DECISION_UNAVAILABLE
+    assert h.unresolved[0].source == "decision_unavailable"
 
 
 def test_one_refuted_claim_refutes_the_composition_not_the_others():

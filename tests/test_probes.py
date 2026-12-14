@@ -1211,14 +1211,14 @@ def test_force_factors_override():
 def test_task_families_exist():
     """The corpus has multiple task families with tagged conflicts."""
     from capybase.calibration_corpus import (
-        ALL_CONFLICTS_BY_TASK, TASK_FAMILIES, conflicts_with_context,
+        ALL_CONFLICTS_BY_TASK, conflicts_with_context,
     )
-    assert "merge_conflict_resolution" in TASK_FAMILIES
-    assert "config_merge" in TASK_FAMILIES
-    assert "test_port" in TASK_FAMILIES
+    assert "merge_conflict_resolution" in ALL_CONFLICTS_BY_TASK
+    assert "config_merge" in ALL_CONFLICTS_BY_TASK
+    assert "test_port" in ALL_CONFLICTS_BY_TASK
     # Each family has at least 2 conflicts
-    for family in TASK_FAMILIES:
-        assert len(ALL_CONFLICTS_BY_TASK[family]) >= 2
+    for family, corpus in ALL_CONFLICTS_BY_TASK.items():
+        assert len(corpus) >= 2
     # The task_type filter works
     cfg_conflicts = conflicts_with_context("config_merge")
     # RR43-41: the old line compared over an EMPTY list (`or True`

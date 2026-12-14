@@ -568,16 +568,6 @@ def test_emit_decision_rides_the_recorder():
 
 # --- the EF-C review's pins (S29-313r) ----------------------------------
 
-def test_the_vocabulary_is_exactly_three():
-    """FABRIC_EVENT_TYPES is the named registry — pinned so adding
-    an event type stays a deliberate registration (the ENTITY_KINDS
-    doctrine), and so the census/other journal consumers can filter
-    on it."""
-    from capybase.evidence_fabric import FABRIC_EVENT_TYPES
-    assert FABRIC_EVENT_TYPES == frozenset({
-        "claim_created", "evidence_observed", "decision_made"})
-
-
 def test_an_unparseable_claim_created_skips():
     """The tolerance family's missing member: a triple whose refs do
     not parse (a corrupt but well-shaped line) skips — no crash, no

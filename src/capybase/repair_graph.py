@@ -79,8 +79,9 @@ class CandidateEdit:
 #: P65: the expansion TIERS. Tier 0 is the attribution spine
 #: (diagnostics -> edits -> obligations); Tier 1 adds symbol
 #: definitions and references; Tier 2 adds include/import edges and
-#: compile_commands relations; Tier 3 is language-aware information
-#: (declared as the frontier — AST-derived edges are future work).
+#: compile_commands relations; Tier 3 is language-aware information —
+#: the frontier (AST-derived edges are future work); its constant
+#: arrives with the first edge that carries it.
 #: NOT a full code-property graph: the dependency-aware clustering
 #: and context selection are the adopted ideas. THE PROVENANCE
 #: CONVENTION (P32's, formalized): every edge carries (kind,
@@ -90,7 +91,6 @@ class CandidateEdit:
 TIER_SPINE = 0
 TIER_SYMBOLS = 1
 TIER_INCLUDES = 2
-TIER_LANGUAGE = 3
 
 
 @dataclass(frozen=True)

@@ -25,9 +25,6 @@ from capybase.conflict_model import CandidateResolution
 # ---------------------------------------------------------------------------
 
 _TRAILING_WS = re.compile(r"[ \t]+$")
-_BLANK_LINE = re.compile(r"\n\s*\n+")
-# A trailing inline comment: whitespace, then # or // (not inside a string).
-_TRAILING_COMMENT = re.compile(r"[ \t]+(#|//).*$")
 
 
 def _strip_trailing_comment(line: str, *, language: str | None = None) -> str:
@@ -146,7 +143,7 @@ def _collapse_code_blank_runs(text: str, language: str | None = None) -> str:
             continue
         if not line.strip():
             # Drop blank CODE lines entirely (collapse runs to nothing). The
-            # original ``_BLANK_LINE`` regex reduced ``\\n\\s*\\n+`` → ``\\n``.
+            # original blank-line regex reduced ``\\n\\s*\\n+`` → ``\\n``.
             continue
         out.append(line)
     return "\n".join(out)

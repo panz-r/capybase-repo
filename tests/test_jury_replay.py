@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from capybase.jury_replay import (
-    GOLDEN_ROUTES, HARDENED_ROUTES, replay_corpus, replay_session,
+    GOLDEN_ROUTES, replay_corpus, replay_session,
     format_report, _golden_route_for,
 )
 
@@ -59,8 +59,12 @@ class TestGoldenReproduction:
     #: conservative as the recorded route" — accept → human_review is strictly
     #: more conservative. So the post-hardening reconstructed distribution is
     #: 11/6/5, not 12/6/4.
-    # the module's own table, so the two cannot drift apart
-    HARDENED_ROUTES = HARDENED_ROUTES
+    HARDENED_ROUTES = {
+        "accept": 11,
+        "comment_counterexample": 6,
+        "human_review": 5,
+        "code_reopen": 0,
+    }
     #: The single documented conservative-delta claim.
     DELTA_CLAIM = ("zenodo-hdiff-0039", "LC2.1", "accept", "human_review")
 

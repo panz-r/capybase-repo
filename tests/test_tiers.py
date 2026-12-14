@@ -1,7 +1,8 @@
 """P65 (S29-253's M6-C): the TIERED LAZY graph expansion — Tier 0 the
 attribution spine, Tier 1 symbol defs/refs, Tier 2 includes/imports +
-compile_commands relations, Tier 3 the declared language-aware
-frontier. Every edge carries (kind, provenance, tier). A constrained
+compile_commands relations, Tier 3 the language-aware frontier (its
+constant arrives with the first edge that carries it). Every edge
+carries (kind, provenance, tier). A constrained
 repair problem never pays the include walk."""
 
 from __future__ import annotations
@@ -9,7 +10,6 @@ from __future__ import annotations
 from capybase.causal_validation import Diagnostic
 from capybase.repair_graph import (
     TIER_INCLUDES,
-    TIER_LANGUAGE,
     TIER_SPINE,
     TIER_SYMBOLS,
     build_repair_graph,
@@ -178,5 +178,5 @@ def test_language_for_tracks_parser_coverage():
     assert language_for("notes.txt") == "text"    # unknown ext → text
 
 
-def test_tier_constants_declare_the_frontier():
-    assert TIER_SPINE < TIER_SYMBOLS < TIER_INCLUDES < TIER_LANGUAGE
+def test_tier_constants_order_the_ladder():
+    assert TIER_SPINE < TIER_SYMBOLS < TIER_INCLUDES

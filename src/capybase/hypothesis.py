@@ -44,7 +44,6 @@ from capybase.decisions import (
 #: Where a verdict came from — provenance travels with the evidence.
 DETERMINISTIC = "deterministic"
 DECISION = "decision"
-DECISION_UNAVAILABLE = "decision_unavailable"
 
 # Hypothesis statuses (the deterministic precedence ladder).
 STATUS_CONFIRMED = "CONFIRMED"        # every claim SUPPORTED

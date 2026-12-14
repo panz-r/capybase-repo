@@ -89,9 +89,6 @@ _log = logging.getLogger("capybase.fabric")
 EVENT_CLAIM_CREATED = "claim_created"
 EVENT_EVIDENCE_OBSERVED = "evidence_observed"
 EVENT_DECISION_MADE = "decision_made"
-FABRIC_EVENT_TYPES = frozenset({EVENT_CLAIM_CREATED,
-                                EVENT_EVIDENCE_OBSERVED,
-                                EVENT_DECISION_MADE})
 
 # ---------------------------------------------------------------------------
 # EF1: EntityRef — the common key format + the kind registry

@@ -391,8 +391,8 @@ def test_the_generation_ask_carries_the_sibling_evidence(
     before->after, the path label — and the event carries the
     block's HONEST COUNTS (the block text never rides an event)."""
     from capybase.model_probes import (
-        _UNTRUSTED_BEGIN,
-        _UNTRUSTED_END,
+        UNTRUSTED_BEGIN,
+        UNTRUSTED_END,
     )
     repo, t1 = _sweep_repo(tmp_path)
     orch = _orch(repo)
@@ -443,8 +443,8 @@ def test_the_generation_ask_carries_the_sibling_evidence(
     # the prompt: TWO wrapped sections (the view; the sibling
     # block), the sibling texts INSIDE the delimiters
     p = captured["prompt"]
-    assert p.count(_UNTRUSTED_BEGIN) == 2
-    assert p.count(_UNTRUSTED_END) == 2
+    assert p.count(UNTRUSTED_BEGIN) == 2
+    assert p.count(UNTRUSTED_END) == 2
     assert "the series performs the same transformation" in p
     assert "--- before ---\ng()\n\n--- after ---\ng(x)\n" in p
     assert "[1] a.py" in p

@@ -1494,7 +1494,9 @@ def _try_duplicate_eradication_repair(
     _lang = (unit.language or "").strip().lower()
     _is_py = _lang == "python"
     if not _is_py and not is_c_family(unit.language):
-        return _decl("unsupported_language")
+        # the mechanism_considered vocabulary's own spelling of the reason
+        from capybase.mechanism_attempt import REASON_UNSUPPORTED_LANGUAGE
+        return _decl(REASON_UNSUPPORTED_LANGUAGE)
     # Entity name from the diagnostic: gcc/clang quote it after
     # "redefinition of" (possibly with return type / params — take the
     # identifier before any '(' and drop type tokens).

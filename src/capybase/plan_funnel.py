@@ -38,12 +38,6 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-#: the funnel's stage order (rendering; the counts live separately)
-FUNNEL_STAGES = (
-    "commits_examined", "obligations_extracted", "satisfied",
-    "transported", "transformed", "jointly_planned", "residual",
-    "model_planned", "resolver",
-)
 
 @dataclass
 class PlanFunnelStats:
