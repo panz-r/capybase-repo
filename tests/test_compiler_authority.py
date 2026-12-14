@@ -245,7 +245,13 @@ def _ci_attach(orch, run, side_outputs, sides, merged_bytes, path):
 
 def _ci_stub(tmp_path):
     orch = _StubOrch(tests_required=False)
-    orch.git = SimpleNamespace(repo=str(tmp_path))
+    # the waiver's side probes write each pristine side and hand the
+    # merged bytes back through the backend's write; the fake answers it
+    # with a plain write under the repo
+    orch.git = SimpleNamespace(
+        repo=str(tmp_path),
+        write_worktree_file=lambda path, data:
+        (tmp_path / path).write_bytes(data))
     return orch
 
 
