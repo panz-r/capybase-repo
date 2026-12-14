@@ -74,7 +74,13 @@ def _verify_verdict(verdict_json: str):
     cand = CandidateResolution(
         candidate_id="c", unit_id="u", model_name="m",
         prompt_version="resolve_text_block.v1", resolved_text="x = 2\n")
-    cfg = SimpleNamespace(verifier_severity="warning")
+    # the config mirror declares the verifier flags and the reflection
+    # floor; the stand-in declares them at the mirror's own defaults,
+    # which the tolerant reads once supplied for a receiver without them
+    cfg = SimpleNamespace(verifier_severity="warning",
+                           enable_verifier_guardrail=True,
+                           enable_verifier_reflection=True,
+                           verifier_reflection_coverage_floor=0.9)
     return VerifierModelValidator(_Crit()).verify(
         VerificationContext(unit=unit, candidate=cand, config=cfg))
 
