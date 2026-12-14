@@ -176,8 +176,13 @@ _HEADER_EXTENSIONS = (".h", ".hpp", ".hh")
 
 def is_header_path(path: str) -> bool:
     """Whether ``path`` is a C-family header — a declaration home a
-    moved-to site updates, not a call site it adapts."""
-    return (path or "").endswith(_HEADER_EXTENSIONS)
+    moved-to site updates, not a call site it adapts.
+
+    The path folds case before the test, as the extension map does: the
+    catalog's keys are lowercased when it is built, so ``Foo.H`` resolves
+    to a language everywhere the catalog is asked and must be a header
+    here too."""
+    return (path or "").lower().endswith(_HEADER_EXTENSIONS)
 
 
 class LanguageAdapter(Protocol):
