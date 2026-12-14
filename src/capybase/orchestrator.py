@@ -6878,8 +6878,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # continue's discipline, so a mere dirty file cannot convert
         # a sound landing into a decline. Written back after the continue,
         # as the run loop does.
-        _dirty = [f for f in self.git.dirty_tracked_files()
-                  if f not in set(unmerged) | set(new_texts)]
+        _dirty = self._rescue_stash_files(set(unmerged) | set(new_texts))
         _aside = None
         if _dirty:
             _aside = self._stash_dirty_for_continue(
@@ -7296,8 +7295,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # pre-stash exactly the run-loop continue's discipline, so a
         # mere dirty file cannot convert a sound landing into a
         # decline. Written back after the continue, as the run loop does.
-        _dirty = [f for f in self.git.dirty_tracked_files()
-                  if f not in set(unmerged) | set(results)]
+        _dirty = self._rescue_stash_files(set(unmerged) | set(results))
         _aside = None
         if _dirty:
             _aside = self._stash_dirty_for_continue(
@@ -30338,6 +30336,18 @@ attach_brief_advisory(prompt, _brief, _window)
         stayed green)."""
         _resolved_paths = set(self._step_merged_paths(result))
         return [f for f in dirty if f not in _resolved_paths]
+
+    def _rescue_stash_files(self, excluded) -> "list[str]":
+        """The rescue twins' membership law, NAMED beside
+        _continue_stash_files (whose docstring forbids the inline
+        re-implementation): every dirty tracked file NOT in the
+        rescue's excluded set — the stage's unmerged paths plus the
+        texts it just staged. The same union law the run loop's
+        filter serves, one arm earlier: a dirty file left in the
+        worktree fails the continue without ever judging the
+        landing."""
+        return [f for f in self.git.dirty_tracked_files()
+                if f not in excluded]
 
     def _stash_dirty_for_continue(self, dirty, emit, event, extra=None):
         """The stash that lets the continue run, kept to be returned after
