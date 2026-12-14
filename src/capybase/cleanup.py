@@ -362,9 +362,9 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     session_id, journal_mtime = unfinished
     if not git.resolve_ref(f"refs/rebase-agent/{session_id}/start"):
         return ""
-    # Contemporaneity: the rebase state dir must not predate the journal
-    # by more than the slack window (both are written during the same
-    # run; a user rebase started later leaves the journal far older).
+    # Contemporaneity: the rebase state dir must not be newer than the
+    # journal by more than the slack window (both are written during the
+    # same run; a user rebase started later leaves the journal far older).
     # RR18-35: resolve the state dirs via rev-parse --git-path — in a
     # LINKED WORKTREE `.git` is a pointer FILE, so repo/.git/rebase-merge
     # never existed, both .exists() checks read False, and every
