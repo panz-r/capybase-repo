@@ -21066,11 +21066,19 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             # no unit is in scope — several callers share this ask —
             # so the round stores under the seat's stem.
+            # The ask honors the window (the subsumption adjudicator's
+            # law): max(2048, config.max_tokens) uncapped asks past the
+            # window on the server that refuses an over-window
+            # max_tokens, and every caller of this shared seat declines
+            # as a generic failure where a capped ask returns a verdict.
+            _mc = getattr(self.resolution_engine, "config", None)
+            _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+            _ask = min(_window - estimate_tokens(prompt),
+                       max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
+                           or 2048))
             resp = round_complete(self, prompt, key="adjudication",
                                   json_mode=True,
-                                  max_tokens=max(
-                                      2048,
-                                      self.resolution_engine.config.max_tokens))
+                                  max_tokens=max(256, _ask))
             raw = resp.text if hasattr(resp, "text") else str(resp)
             # the fence-shape replies RR39-65 recorded (local backends
             # wrap structured output even under json_mode) ride the
@@ -29489,10 +29497,18 @@ attach_brief_advisory(prompt, _brief, _window)
             prompt = f1_tier2_prompt(
                 path, base_text,
                 sides.get("current", ""), sides.get("replayed", ""))
+            # The ask honors the window (the subsumption adjudicator's
+            # law): max(2048, config.max_tokens) uncapped asks past the
+            # window on the server that refuses an over-window
+            # max_tokens, and the ballot declines as a generic failure
+            # where a capped ask returns a verdict.
+            _mc = getattr(self.resolution_engine, "config", None)
+            _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+            _ask = min(_window - estimate_tokens(prompt),
+                       max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
+                           or 2048))
             resp = round_complete(self, prompt, key=path, json_mode=True,
-                                  max_tokens=max(
-                                      2048,
-                                      self.resolution_engine.config.max_tokens))
+                                  max_tokens=max(256, _ask))
             raw = resp.text if hasattr(resp, "text") else str(resp)
             parsed = parse_f1_tier2_response(raw)
             if parsed is None:
@@ -29556,14 +29572,20 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             prompt = _whole_side_adjudication_prompt(
                 path, language, base_text, sides)
-            _ws_max = max(
-                2048,
-                int(getattr(
-                    getattr(self.resolution_engine, "config", None),
-                    "max_tokens", 0) or 0),
-            )
+            # The ask honors the window (the subsumption adjudicator's
+            # law): max(2048, config.max_tokens) uncapped asks past the
+            # window on the server that refuses an over-window
+            # max_tokens — the whole side texts are exactly the band
+            # where the prompt plus the ask crosses it — and the
+            # adjudication falls to the churn heuristic where a capped
+            # ask returns a verdict.
+            _mc = getattr(self.resolution_engine, "config", None)
+            _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+            _ask = min(_window - estimate_tokens(prompt),
+                       max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
+                           or 2048))
             resp = round_complete(self, prompt, key=path, json_mode=True,
-                                  max_tokens=_ws_max)
+                                  max_tokens=max(256, _ask))
             raw = resp.text if hasattr(resp, "text") else str(resp)
             from capybase.adapters.parsers import parse_micro_json
             parsed = parse_micro_json(raw)
