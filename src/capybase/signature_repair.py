@@ -210,18 +210,24 @@ def inject_declaration(
         lines.pop()
     if lines and not buffer.endswith("\n"):
         lines[-1] = lines[-1][:-1]
-    from capybase.adapters.string_lexer import (
-        blank_strings_and_comments as _blank)
+    # RR33-34 (with the fallback below): the search runs on the MASKED
+    # text — the raw form counted trailing-comment and string-literal
+    # mentions as code, so a mis-aimed injection memoized a false
+    # gate-decline for the (identifier, decl) pair even at the correct
+    # site. RR39-92's law (block_insertion.py carries the same axis):
+    # the mask runs over the WHOLE buffer, then splits back into cells —
+    # masked line by line, an interior line of a /* ... */ block carries
+    # only its closer, reads as code, and its mention of the identifier
+    # aims the injection INSIDE the comment. The mask is
+    # length-preserving and the cells split on the newline alone, so
+    # masked[i] aligns with lines[i] (the trailing empty cell after a
+    # final terminator is never indexed).
+    from capybase.brace_utils import masked_lines
+    masked = masked_lines("".join(lines), "c")  # gcc/C++ diagnostic class
     target: int | None = None
     if reported_line is not None and 1 <= reported_line <= len(lines):
         idx = reported_line - 1
-        # RR33-34 (with the fallback below): the search runs on the
-        # MASKED line — the raw form counted trailing-comment and
-        # string-literal mentions as code, so a mis-aimed injection
-        # memoized a false gate-decline for the (identifier, decl) pair
-        # even at the correct site.
-        if re.search(r"\b" + re.escape(identifier) + r"\b",
-                     _blank(lines[idx], "c")):
+        if re.search(r"\b" + re.escape(identifier) + r"\b", masked[idx]):
             target = idx
     if target is None:
         # Fallback: first line that names the identifier in a
@@ -234,8 +240,7 @@ def inject_declaration(
             s = line.strip()
             if s.startswith("//") or s.startswith("*"):
                 continue
-            masked = _blank(line, "c")   # the gcc/C++ diagnostic class
-            if (re.search(r"\b" + re.escape(identifier) + r"\b", masked)
+            if (re.search(r"\b" + re.escape(identifier) + r"\b", masked[i])
                     and not pat.match(line)):
                 target = i
                 break
