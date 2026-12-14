@@ -48,8 +48,6 @@ CONFLICT = "CONFLICT"
 AMBIGUOUS = "AMBIGUOUS"
 BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
 
-#: the classifications that deterministically open the two-commit gate
-
 #: THE PLUMBING ALLOWLIST (the boundary's closed set)
 _PLUMBING = frozenset({
     "init",            # scratch creation only
