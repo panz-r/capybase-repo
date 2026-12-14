@@ -1,4 +1,4 @@
-"""Critic-warning dedup (RF-811): cosine-similarity deduplication of critic warnings with the equivalent/different thresholds.
+"""Critic-warning dedup (RF-811): cosine-similarity deduplication of critic warnings with the one equivalent threshold.
 
 Moved VERBATIM from orchestrator.py (byte-identical
 bodies; the 2,000,000-byte tracked-file cap forced the split).
@@ -89,8 +89,8 @@ def _dedupe_critic_warnings(
       more dropped_units), drop the other. Below the floor both flags survive.
 
     A single batch embed of the (≤ handful of) short flag texts. ``embedder=None``
-    returns the list unchanged (the prior behavior — first-found only via
-    ``_critic_warning``). Never raises; a failed embed returns the input list.
+    returns the list unchanged (the prior behavior). Never raises; a failed
+    embed returns the input list.
     Survivors are ordered by specificity (most specific first) so the plan-first
     step sees the most actionable flag before the supporting ones.
     """
