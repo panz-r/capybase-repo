@@ -167,11 +167,15 @@ class SharedBuilderCore:
         When ``path`` is given, compiler coordinates naming other files
         (included headers or sibling translation units) are skipped so
         macro-expansion or cross-TU errors never mis-anchor the merged file.
-        Shared by whole-file fault attribution, the merge windowing, and
-        the context snippet so the three can never disagree about what a
-        failure points at. RR-F-11: accepts a raw diagnostic STRING too
-        (no detail, the message regexes run directly) — the context-fault
-        round windowing feeds it bare error lines.
+        Two contracts share this parse and deliberately anchor differently
+        on a message naming two files: the windowing seats (the merge
+        windowing, the context snippet, the context-fault round, the
+        unit-span matching in resolution_engine) pass ``path`` and skip a
+        foreign-file coordinate, while the attribution seats (cross_unit,
+        diagnostic_text) call it unfiltered so a header's error can anchor
+        at the file that includes it. RR-F-11: accepts a raw diagnostic
+        STRING too (no detail, the message regexes run directly) — the
+        context-fault round windowing feeds it bare error lines.
 
         (S31-1: moved verbatim from ``orchestrator._parse_failure_line``.)
         """
