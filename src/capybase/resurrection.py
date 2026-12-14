@@ -104,9 +104,12 @@ def scan_resurrections(
     :func:`detect_resurrection` to find candidate resurrected blocks. Then,
     when ``history_depth > 0``, each candidate is verified against the deleting
     branch's bounded commit history via :func:`classify_deletion_stability`:
-    only **stable** deletions (removed and never re-added on that branch) are
-    flagged. Transient absences (deleted then re-added) are filtered out,
-    reducing false positives.
+    **stable** deletions (removed and never re-added on that branch) are
+    flagged, and so are the deletions whose stability could not be checked —
+    depth 0, or the bounded walk failed — recorded ``unknown`` and flagged
+    with the stable ones, never a pass a bundle reader trusts. Transient
+    absences (deleted then re-added) are filtered out, reducing false
+    positives.
 
     ``exclude_paths`` are paths the caller ALREADY reviewed and deliberately
     kept — typically a modify/delete conflict resolved via block-capture's
