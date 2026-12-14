@@ -158,7 +158,7 @@ def test_rr40_09_write_and_stage_threads_the_configured_model(
 
 
 # ---------------------------------------------------------------------------
-# RR40-10 — a C++ .h header compiles as C++ at the syntax fallback
+# RR40-10 — a C++ .h header compiles as C++ at the single-file syntax check
 # ---------------------------------------------------------------------------
 
 _LIBTOOL_DEATH = (
@@ -171,9 +171,9 @@ _LIBTOOL_DEATH = (
 
 def _fallback_drive(monkeypatch, tmp_path, path, text):
     """verify_file down the infra-abstention arm (RR39-22's harness):
-    the build dies on infrastructure, the standalone syntax-only
-    fallback runs — recording the profile the seat chose and running
-    the REAL compiler with it."""
+    the build dies on infrastructure, the single-file syntax check runs
+    in its place — recording the profile the seat chose and running the
+    REAL compiler with it."""
     import capybase.verification as V
     from capybase.verification import (
         BuildStateTracker, ValidationConfig, VerificationEngine)
@@ -197,21 +197,24 @@ def _fallback_drive(monkeypatch, tmp_path, path, text):
 
 
 @pytest.mark.skipif(shutil.which("g++") is None or shutil.which("gcc") is None,
-                    reason="the fallback leg drives the real compilers")
+                    reason="the syntax check drives the real compilers")
 def test_rr40_10_cpp_header_parses_as_cpp(monkeypatch, tmp_path):
     """Pre-fix every .h was "c": gcc -std=c11 on a .c temp rejected
     `template<...>` on sight and the PASSING C++ header failed the
-    syntax gate."""
+    syntax gate. The check still chooses the C++ profile for such a
+    header — and in this world (the build died) its clean parse is no
+    verdict: nothing is stamped and the outcome is unknown."""
     hdr = ("#pragma once\nnamespace buf {\n"
            "template<typename T> class Buffer { T* data; };\n}\n")
     r, seen = _fallback_drive(monkeypatch, tmp_path, "include/buffer.h", hdr)
-    assert seen, "fixture contract: the syntax-only fallback ran"
+    assert seen, "fixture contract: the single-file syntax check ran"
     assert seen[-1]["std"] == "c++17" and seen[-1]["suffix"] == ".cpp"
-    assert r.features.get("syntax_passed") is True
+    assert "syntax_passed" not in r.features
+    assert r.features.get("syntax_outcome") == "unknown"
 
 
 @pytest.mark.skipif(shutil.which("gcc") is None,
-                    reason="the fallback leg drives the real compiler")
+                    reason="the syntax check drives the real compiler")
 def test_rr40_10_plain_c_header_stays_c(monkeypatch, tmp_path):
     """Control: a C header (C++ words only inside a comment) and a .c
     file keep the C profile — .c is C by contract."""

@@ -87,11 +87,11 @@ def _oracle_region(unit: ConflictUnit, oracle: str, ctx: int = 8) -> list[str]:
     return ol[a:b]
 
 
-def _orch(repo: Path) -> Orchestrator:
+def _orch(repo: Path, *, build: str = "true") -> Orchestrator:
     cfg = Config()
     cfg.model.model = "fake"
     cfg.tests.required = False
-    cfg.tests.pre_continue = "true"
+    cfg.tests.pre_continue = build
     cfg.tests.final = "true"
     return Orchestrator(cfg, repo=str(repo), out=lambda *_a, **_k: None)
 
@@ -140,7 +140,12 @@ def test_prune_reproduces_the_clickhouse_0013_oracle(tmp_path):
     findings = detect_resurrection(case["base"], case["current"], buffer)
     assert [f.block_line_count for f in findings] == [63, 4]
     repo = _repo_with(tmp_path, PATH, case["marker_original"])
-    orch = _orch(repo)
+    # The pruned buffer goes through the whole-file gate, which judges a
+    # C++ file only by a compile command (it used to improvise a lone
+    # compile and excuse this file's missing includes). A build that
+    # always passes stands for the project's: the pin is about where the
+    # cut lands, not about compiling one clickhouse source alone.
+    orch = _orch(repo, build="sh -c true")
     unit = _unit(PATH, "cpp", case["base"], case["current"],
                  case["replayed"], case["marker_original"])
     out = orch._try_deletion_respect_prune(
