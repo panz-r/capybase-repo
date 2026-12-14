@@ -25916,6 +25916,12 @@ attach_brief_advisory(prompt, _brief, _window)
         if self._patch_map_enabled():
             # P6b: the AT-CONFLICT shadow pass — the exact T (S29-176/C1)
             self._shadow_map_conflict()
+        # History-awareness (#history-3): stamp replay identity onto each
+        # unit so history-aware components know which commit they're
+        # resolving. The stopped-sha is read once per gather (cheap; it's a
+        # single file read), here above the per-path walk. Advisory:
+        # absent/None degrades to no history.
+        replayed_oid = self._current_replayed_oid()
         for entry in decision.supported:
             self.journal.emit(
                 "conflict_detected",
@@ -25976,11 +25982,7 @@ attach_brief_advisory(prompt, _brief, _window)
                             "whole_file_sides", _early)
             except Exception:  # noqa: BLE001 — the stash is advisory
                 pass
-            # History-awareness (#history-3): stamp replay identity onto each
-            # unit so history-aware components know which commit they're
-            # resolving. The stopped-sha is read once per gather (cheap; it's a
-            # single file read). Advisory: absent/None degrades to no history.
-            replayed_oid = self._current_replayed_oid()
+            # the replay identity was read once per gather (above the walk)
             for u in units:
                 if replayed_oid:
                     u.structural_metadata["replayed_commit_oid"] = replayed_oid
