@@ -333,10 +333,13 @@ def select_comment_frontier_with_fast_paths(
        base/current/replayed but NOT in resolved → synthetic ``delete`` action
        (the comment's code is gone). Requires the ledger to carry
        ``anchor_symbol``; lineages with empty anchors skip this path.
-    2. **both-same-normalized → keep**: all variants normalize to the same text
-       (whitespace/case-insensitive) → keep verbatim, exclude from frontier.
-    3. **both-unchanged → keep**: identical text across base/current/replayed
+    2. **both-unchanged → keep**: identical text across base/current/replayed
        AND no conflict-region overlap → keep verbatim, exclude from frontier.
+    3. **both-same-normalized → keep**: all variants normalize to the same
+       text (whitespace/case-insensitive) AND no conflict-region overlap AND
+       the lineage is present in every source version → keep verbatim,
+       exclude from frontier. A normalized-alike lineage inside a conflict
+       region still reaches the LLM.
 
     Lineages that don't match a fast path fall through to the differs/overlap
     check: in the frontier if text differs across versions OR the comment
@@ -474,7 +477,7 @@ def select_comment_frontier_with_fast_paths(
             _overlaps_conflict(e) for e in entries
             if e.version == "resolved")
         if not differs and not overlaps:
-            # Fast path 3: both-unchanged → keep verbatim (exclude).
+            # Fast path 2: both-unchanged → keep verbatim (exclude).
             continue
         # The lineage differs OR overlaps a conflict. But if all variants
         # NORMALIZE to the same text (cosmetic-only difference) AND there's no
@@ -491,7 +494,7 @@ def select_comment_frontier_with_fast_paths(
         if not overlaps and not missing_versions:
             normalized = {_normalize(e.text) for e in entries}
             if len(normalized) == 1:
-                continue  # both-same-normalized → keep verbatim
+                continue  # Fast path 3: both-same-normalized → keep
         # Fall through: needs LLM reconciliation.
         # s27-84: when a resolved variant exists, ALSO carry the
         # base/current/replayed variants — the §8 prompt's rewrite rules
