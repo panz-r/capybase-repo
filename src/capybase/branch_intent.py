@@ -256,6 +256,37 @@ def build_branch_intent(
         return BranchIntent()
 
 
+#: The ``diff --git`` header law — ONE spelling for every reader, so a
+#: leg added here is added everywhere (the segmenter's split and
+#: future_obligations' config probe import this constant).
+#: RR-N-57: git QUOTES any path containing spaces/tabs/quotes/
+#: backslashes/non-ASCII — ``diff --git "a/my file.py" "b/my file.py"``
+#: — and the old bare-prefix regex never matched them: an all-quoted
+#: commit hit the whole-patch-to-every-file fallback, and a mixed
+#: commit folded the quoted section into the PRECEDING file's
+#: segment. The optional quotes tolerate both forms (the captured
+#: path may carry git's ESCAPED specials — unescaping is beyond a
+#: header regex; boundary recognition is exact).
+#: RR20-51: the quoted and unquoted forms are DISTINCT
+#: alternatives — the old optional-quotes-with-non-greedy split
+#: an unquoted path containing " b/" at the IN-path's own " b/"
+#: ('a/app b/c.py b/app b/c.py' read old='app', new='c.py b/...');
+#: the unquoted leg is GREEDY to the LAST " b/" (the true
+#: separator between the two identical path copies).
+#: RR52-13: an earlier comment claimed mixed quoted/unquoted
+#: patches "no longer match and fall to the whole-patch fallback"
+#: — probed FALSE (each header matches its OWN alternation leg:
+#: quoted via qa/qb, identical-unquoted via ua, distinct-unquoted
+#: via ra/rb; a mixed patch splits per-header, correctly). The
+#: whole-patch fallback serves only the genuinely unmatchable
+#: residue (no header form matches), which is the better law.
+_DIFF_GIT_HEADER_RE = re.compile(
+    r'^diff --git (?:"a/(?P<qa>.+?)" "b/(?P<qb>.+?)"'
+    r'|a/(?P<ua>.+) b/(?P=ua)'
+    r'|a/(?P<ra>.+) b/(?P<rb>.+))$',
+    re.MULTILINE)
+
+
 def _split_patch_by_file(patch: bytes, commit: "ReplayCommit"):
     """Yield (file_path, sub_patch_bytes) for each file in a multi-file patch.
 
@@ -267,34 +298,9 @@ def _split_patch_by_file(patch: bytes, commit: "ReplayCommit"):
     if not patch:
         return
     text = patch.decode("utf-8", errors="replace")
-    # Find all ``diff --git a/PATH b/PATH`` headers. RR-N-57: git
-    # QUOTES any path containing spaces/tabs/quotes/backslashes/
-    # non-ASCII — ``diff --git "a/my file.py" "b/my file.py"`` — and
-    # the old bare-prefix regex never matched them: an all-quoted
-    # commit hit the whole-patch-to-every-file fallback, and a mixed
-    # commit folded the quoted section into the PRECEDING file's
-    # segment. The optional quotes tolerate both forms (the captured
-    # path may carry git's ESCAPED specials — unescaping is beyond a
-    # header regex; boundary recognition is exact).
-    # RR20-51: the quoted and unquoted forms are DISTINCT
-    # alternatives — the old optional-quotes-with-non-greedy split
-    # an unquoted path containing " b/" at the IN-path's own " b/"
-    # ('a/app b/c.py b/app b/c.py' read old='app', new='c.py b/...');
-    # the unquoted leg is GREEDY to the LAST " b/" (the true
-    # separator between the two identical path copies).
-    # RR52-13: an earlier comment claimed mixed quoted/unquoted
-    # patches "no longer match and fall to the whole-patch fallback"
-    # — probed FALSE (each header matches its OWN alternation leg:
-    # quoted via qa/qb, identical-unquoted via ua, distinct-unquoted
-    # via ra/rb; a mixed patch splits per-header, correctly). The
-    # whole-patch fallback serves only the genuinely unmatchable
-    # residue (no header form matches), which is the better law.
-    header_re = re.compile(
-        r'^diff --git (?:"a/(?P<qa>.+?)" "b/(?P<qb>.+?)"'
-        r'|a/(?P<ua>.+) b/(?P=ua)'
-        r'|a/(?P<ra>.+) b/(?P<rb>.+))$',
-        re.MULTILINE)
-    matches = list(header_re.finditer(text))
+    # Find all ``diff --git a/PATH b/PATH`` headers — the module's
+    # header law above (its quoting/greedy laws ride the constant).
+    matches = list(_DIFF_GIT_HEADER_RE.finditer(text))
     if not matches:
         # No headers: attribute the whole patch to each touched file.
         for fpath in commit.touched_files:

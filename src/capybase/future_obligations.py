@@ -33,8 +33,10 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-# the one "is this a definition" keyword family (see _DEF_RE below)
-from capybase.branch_intent import _DEF_KEYWORDS, _PREFIX
+# the one "is this a definition" keyword family (see _DEF_RE below),
+# and the one ``diff --git`` header law (the segmenter's constant —
+# a leg added there is added here too)
+from capybase.branch_intent import _DEF_KEYWORDS, _DIFF_GIT_HEADER_RE, _PREFIX
 
 if TYPE_CHECKING:
     from capybase.history import ReplayCommit
@@ -299,17 +301,11 @@ def _patch_added_text(patch: bytes) -> str:
 _CONFIG_SUFFIXES = (".toml", ".yaml", ".yml", ".json", ".ini", ".cfg")
 
 #: git QUOTES any path holding a space/tab/quote/backslash/non-ASCII
-#: (branch_intent's header law, whose segmenter carries both forms):
+#: (branch_intent's header law — _DIFF_GIT_HEADER_RE, imported — so
+#: the quoting/greedy laws stay stated once beside the one pattern):
 #: the old bare-path regexes matched no quoted header, and a config
 #: edit at 'docs/my conf.toml' contributed no key-edit obligation.
-#: Quoted and unquoted are DISTINCT alternatives (the sibling's
-#: RR20-51 law: the identical-unquoted leg is greedy to the LAST
-#: ' b/'); the b-side path is whichever leg matched.
-_HEADER_RE = re.compile(
-    r'^diff --git (?:"a/(?P<qa>.+?)" "b/(?P<qb>.+?)"'
-    r'|a/(?P<ua>.+) b/(?P=ua)'
-    r'|a/(?P<ra>.+) b/(?P<rb>.+))$',
-    re.MULTILINE)
+#: The b-side path is whichever leg matched.
 _PLUS_HEADER_RE = re.compile(
     r'^\+\+\+ (?:"b/(?P<qa>.+?)"|b/(?P<ua>.+))$', re.MULTILINE)
 
@@ -321,7 +317,7 @@ def _patch_is_config(patch: bytes) -> bool:
         return False
     text = patch.decode("utf-8", errors="replace")
     path = None
-    m = _HEADER_RE.search(text)
+    m = _DIFF_GIT_HEADER_RE.search(text)
     if m:
         path = m.group("qb") or m.group("ua") or m.group("rb")
     else:
