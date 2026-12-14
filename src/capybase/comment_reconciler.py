@@ -591,9 +591,12 @@ def _python_delete_pass_guard(
 
     Fires when the comment is a SOLE STATEMENT of its suite — it begins
     its line (only indentation before it) and the next non-blank line
-    after the region dedents to the comment's indent or beyond (or the
-    file ends): blanking it leaves the suite empty (IndentationError).
-    Returns ``indent + "pass"``, or None when the suite keeps content.
+    after the region STRICTLY DEDENTS below the comment's indent, or
+    the file ends: blanking it leaves the suite empty
+    (IndentationError). At the comment's indent or deeper the suite
+    keeps content and the answer is None. The replacement is the bare
+    ``"pass"`` — the entry span starts after the indentation, and the
+    caller splices the replacement in place, indentation kept.
     """
     line_start = resolved_text.rfind("\n", 0, entry.start) + 1
     before = resolved_text[line_start:entry.start]
