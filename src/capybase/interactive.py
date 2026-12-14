@@ -136,6 +136,20 @@ class InteractiveMixin:
                                 aborted = True
                                 break
                             if choice2 == "skip":
+                                # the same skip the first menu journals:
+                                # a unit left unmerged through the
+                                # re-offer — the path that exists for
+                                # the human whose paste was refused —
+                                # must reach the census like any other
+                                self.out(
+                                    f"  skipped {unit.unit_id} "
+                                    "(left unmerged)")
+                                self.journal.emit(
+                                    "interactive_unit_skipped",
+                                    {"unit": unit.unit_id, "path": path},
+                                    step_index=self.step, path=path,
+                                    unit_id=unit.unit_id,
+                                )
                                 break
                             if choice2 == "edit":
                                 if self._interactive_edit_file(

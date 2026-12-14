@@ -196,3 +196,33 @@ def test_config_snapshot_carries_every_section():
                 if isinstance(v, dict)}
     missing = [s for s in sorted(sections) if f"[{s}]" not in text]
     assert not missing, missing
+
+
+def test_a_skip_in_the_reoffer_loop_is_journaled(py_repo_before_rebase):
+    """A unit left unmerged through the paste-rejected re-offer loop is
+    a skip like any other. The first menu's skip prints a line and
+    journals interactive_unit_skipped; the re-offer arm's bare break
+    left exactly those sessions under-counted by the census."""
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.test_interactive_fallback import (
+        FailingClient, ScriptedReader, _config, _force_interactive)
+
+    repo = py_repo_before_rebase["repo"]
+    leaked = ("def greet():\n<<<<<<< current\n    return 'hi'\n"
+              "=======\n    return 'howdy'\n>>>>>>> replayed\n")
+    reader = ScriptedReader(["1", leaked, "3"])
+    orch = Orchestrator(
+        _config(repo), repo=str(repo),
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=FailingClient()),
+        stdin_reader=reader, out=lambda *_a, **_k: None,
+    )
+    _force_interactive(orch)
+    result = orch.rebase("main")
+    assert result.escalated, result.reason
+    skips = [e for e in orch.journal.read_events()
+             if e.event_type == "interactive_unit_skipped"]
+    assert skips, "no skip event for the re-offer skip"
+    assert skips[-1].payload["path"] == "app.py"
+    assert skips[-1].payload["unit"]
