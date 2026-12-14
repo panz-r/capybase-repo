@@ -342,7 +342,10 @@ def test_rr21_28_shell_exports_the_env_mappings_not_empty_keys(
     'exporting empty strings would look like a configured-but-broken
     override' law) — and the MISSING env mappings: api_key_env /
     systemone_api_key_env (the subshell's instructions for WHICH
-    var to populate) never rode the output at all."""
+    var to populate) never rode the output at all. The api_key_env
+    mapping went away again later: nothing read the name back, so
+    the export promised a fact no consumer consumed (the systemone
+    mapping stays)."""
     import io
     import contextlib
     from types import SimpleNamespace as NS
@@ -365,8 +368,11 @@ def test_rr21_28_shell_exports_the_env_mappings_not_empty_keys(
         pc.providers_dir = old_dir
     assert rc == 0
     out = buf.getvalue()
-    assert "export CAPYBASE_API_KEY_ENV='FAST_GATEWAY_TOKEN'" in out \
-        or "export CAPYBASE_API_KEY_ENV=FAST_GATEWAY_TOKEN" in out
+    # the api_key_env mapping no longer rides: nothing read the name
+    # back (no reader in src/, scripts/, docs/ or hooks/), so the
+    # export promised a fact no consumer consumed; the systemone
+    # mapping below still rides
+    assert "CAPYBASE_API_KEY_ENV" not in out
     assert "CAPYBASE_SYSTEMONE_API_KEY_ENV=SYSTEMONE_TOKEN" in out
     # never an empty-string key export (the doctrine law)
     assert "CAPYBASE_SYSTEMONE_API_KEY=''" not in out

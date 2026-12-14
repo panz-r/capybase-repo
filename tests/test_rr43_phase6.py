@@ -28,11 +28,13 @@ def test_rr43_07_shell_exported_run_starts():
     CAPYBASE_API_KEY_ENV, CAPYBASE_SYSTEMONE_API_KEY_ENV all bricked
     the run at the misspelling gate. The gate's vocabulary now unions
     the SHARED constant, the quoted literals, and the export-form scan;
-    the R42 CONSUST typo class stays refused."""
+    the R42 CONSUST typo class stays refused. The profile-path and
+    api-key-env exports left the emitter later — nothing read those two
+    names back — so they are no longer asserted; the systemone key-env
+    name still rides the export."""
     m = _load_harness()
     known = m._known_env_names()
-    for name in ("CAPYBASE_PROFILE_PATH", "CAPYBASE_API_KEY_ENV",
-                 "CAPYBASE_SYSTEMONE_API_KEY_ENV", "CAPYBASE_PROVIDER",
+    for name in ("CAPYBASE_SYSTEMONE_API_KEY_ENV", "CAPYBASE_PROVIDER",
                  "CAPYBASE_BASE_URL", "CAPYBASE_SYSTEMONE_BASE_URL"):
         assert name in known, name
     # the typo class the gate exists for stays refused

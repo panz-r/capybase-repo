@@ -1535,13 +1535,14 @@ def _run_provider(args) -> int:
         return 2
     p = resolved.provider
     if args.shell:
-        # RR21-28: the key exports ride the module's own only-when-
+        # RR21-28: the key export rides the module's own only-when-
         # configured doctrine (the M15-1 comment: exporting empty
         # strings 'would look like a configured-but-broken override')
-        # — a provider resolved without its api_key_env populated
-        # used to emit `export CAPYBASE_API_KEY=''`, and the env
-        # MAPPING (which var the subshell must populate) never rode
-        # the output at all.
+        # — a provider resolved without its api_key populated used
+        # to emit `export CAPYBASE_API_KEY=''`. The env-mapping
+        # exports (CAPYBASE_API_KEY_ENV, CAPYBASE_PROFILE_PATH) are
+        # gone: nothing read those names back, so they promised a
+        # fact no consumer consumed.
         lines = [
             f"export CAPYBASE_BASE_URL={shlex.quote(p.base_url)}",
             f"export CAPYBASE_MODEL={shlex.quote(p.model)}",
@@ -1550,14 +1551,6 @@ def _run_provider(args) -> int:
         if p.api_key:
             lines.append(
                 f"export CAPYBASE_API_KEY={shlex.quote(p.api_key)}")
-        if p.api_key_env:
-            lines.append(
-                "export CAPYBASE_API_KEY_ENV="
-                + shlex.quote(p.api_key_env))
-        if resolved.profile_path is not None:
-            lines.append(
-                f"export CAPYBASE_PROFILE_PATH={shlex.quote(str(resolved.profile_path))}"
-            )
         if p.embeddings_base_url:
             lines.append(
                 f"export CAPYBASE_EMBEDDINGS_BASE_URL={shlex.quote(p.embeddings_base_url)}"
