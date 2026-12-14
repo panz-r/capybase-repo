@@ -800,9 +800,11 @@ def probe_capabilities_detailed(
 class MechanismChoices:
     """The generation-mechanism settings selected by :func:`probe_two_phase`.
 
-    Mirrors the ModelConfig fields they overlay. All default to current built-in
-    behavior (samples=1, everything off); a field is only non-default if
-    calibration measured it to actually improve resolution quality on this model.
+    Mirrors the ModelConfig fields they overlay. The constructor defaults to
+    the built-in behavior (samples=1, everything off), but an instance
+    routinely carries the base configuration instead — the values the probes
+    ran with, which no calibration measured — because every keep path records
+    that seed rather than fresh defaults.
     """
 
     samples: int = 1
@@ -1255,7 +1257,9 @@ def _decode_point(point) -> tuple[dict, "PromptProfile"]:
     Extracted from the inline Phase-2 decode so any epoch's winning point can
     be decoded uniformly. Only profile-persisted knobs are extracted (mech
     fields → MechanismChoices kwargs; prompt axes → PromptProfile). Factors not
-    present in the point's levels fall back to DEFAULT_PROFILE / default mech.
+    present in the point's levels fall back to the base configuration — the
+    caller's base mechanism seed for the mech fields, DEFAULT_PROFILE for the
+    prompt axes — which the decoded point's own axes then update.
     """
     from capybase.prompt_profile import PromptProfile
 
