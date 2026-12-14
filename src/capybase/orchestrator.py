@@ -19198,26 +19198,25 @@ attach_brief_advisory(
             # multi-line use block, function header, or closing-brace run). Safe by
             # construction: removes only exact boundary echoes, brace-checked, and
             # the caller's whole-file loop re-validates (same contract as prefix_dedup).
-            if f"det_echo:{_sig}" not in _tried:
-                det = _try_boundary_echo_strip(
-                    failures, original, accepted, fault_idx
-                )
-                if det is not None:
-                    det_list, diag = det
-                    got = self._accept_wf_deterministic_repair(
-                        path, det_list, "det_echo", "boundary_echo_strip",
-                        extra={
-                            "variant": diag.get("variant"),
-                            "left_overlap": diag.get("left_overlap"),
-                            "right_overlap": diag.get("right_overlap"),
-                        })
-                    if got is not None:
-                        return got
-                    # RR57-62: the rung FIRED and the revalidation declined
-                    # the candidate — mark it tried like its siblings, or
-                    # the unchanged buffer re-strips the same boundary echo
-                    # every round.
-                    _tried.add(f"det_echo:{_sig}")
+            det = _rung(
+                "det_echo", lambda: _try_boundary_echo_strip(
+                    failures, original, accepted, fault_idx))
+            if det is not None:
+                det_list, diag = det
+                got = self._accept_wf_deterministic_repair(
+                    path, det_list, "det_echo", "boundary_echo_strip",
+                    extra={
+                        "variant": diag.get("variant"),
+                        "left_overlap": diag.get("left_overlap"),
+                        "right_overlap": diag.get("right_overlap"),
+                    })
+                if got is not None:
+                    return got
+                # RR57-62: the rung FIRED and the revalidation declined
+                # the candidate — mark it tried like its siblings, or
+                # the unchanged buffer re-strips the same boundary echo
+                # every round.
+                _tried.add(f"det_echo:{_sig}")
             # Deterministic import dedup repair (Phase 9): before spending an LLM
             # call, try the file_linker's deduplicate_imports on the spliced
             # buffer. This catches duplicate imports that survived the pre-validation
@@ -19225,7 +19224,7 @@ attach_brief_advisory(
             # file_linker didn't catch on the first pass because the error
             # messages guide a more targeted second dedup attempt). Mirrors how
             # _try_deterministic_brace_repair works for braces above.
-            if f"det_linker:{_sig}" not in _tried:
+            def _det_linker_rung():
                 try:
                     from capybase.file_linker import deduplicate_imports
                     spliced = _resolved_buffer(original, accepted)
@@ -19258,7 +19257,6 @@ attach_brief_advisory(
                             new_cand = cand_f.model_copy(
                                 update={"resolved_text": deduped,
                                         "provenance": (cand_f.provenance or "plain_llm") + "+file_linker"})
-                            result = [(wf_unit, new_cand)]
                             self.journal.emit(
                                 "file_linker_repair",
                                 {"duplicates_removed": dedup_count,
@@ -19266,19 +19264,24 @@ attach_brief_advisory(
                                 step_index=self.step, path=path,
                                 unit_id=unit_f.unit_id,
                             )
-                            got = self._accept_wf_deterministic_repair(
-                                path, result, "det_linker",
-                                "file_linker_repair",
-                                extra={"duplicates_removed": dedup_count})
-                            if got is not None:
-                                return got
-                            # RR57-62: the rung FIRED and the revalidation
-                            # declined the candidate — mark it tried like its
-                            # siblings, or the unchanged buffer re-runs the
-                            # dedup to the same decline every round.
-                            _tried.add(f"det_linker:{_sig}")
+                            return [(wf_unit, new_cand)], dedup_count
                 except Exception:  # noqa: BLE001
                     pass
+                return None
+            _linker = _rung("det_linker", _det_linker_rung)
+            if _linker is not None:
+                result, dedup_count = _linker
+                got = self._accept_wf_deterministic_repair(
+                    path, result, "det_linker",
+                    "file_linker_repair",
+                    extra={"duplicates_removed": dedup_count})
+                if got is not None:
+                    return got
+                # RR57-62: the rung FIRED and the revalidation declined
+                # the candidate — mark it tried like its siblings, or
+                # the unchanged buffer re-runs the dedup to the same
+                # decline every round.
+                _tried.add(f"det_linker:{_sig}")
             # gcc fix-it hints: apply the compiler's own structured repair
             # suggestions (-fdiagnostics-parseable-fixits). Subsumes the regex-
             # based cc repair below — gcc covers more error types with surgical
