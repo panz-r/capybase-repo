@@ -500,10 +500,15 @@ def test_split_declines_when_all_entities_inside_conditional():
     assert subs == [parent]
 
 
-def test_split_skips_points_inside_conditional_keeps_safe_ones():
-    """A block with one entity inside #if/#endif and one outside splits only at
-    the safe (depth-0) boundary; the conditional-wrapped entity is NOT a split
-    point, so no #if/#endif pair is divided across sub-units."""
+def test_an_entity_inside_a_conditional_leaves_no_safe_boundary():
+    """A block with one entity inside #if/#endif and one outside. The
+    entity inside the conditional is not a split point (a split there
+    divides the #if/#endif pair across sub-units), and the declaration's
+    span opens at its own line — not at the #if line a stale attribute
+    row once stretched it to — so no other entity boundary exists: the
+    side resolves as one block, the safe direction. A split at the #if
+    line itself would be safe, but the point source derives entity
+    starts only and offers none there."""
     def _fn(name: str) -> str:
         return "\n".join([
             "static int %s(int x) {" % name,
@@ -521,20 +526,18 @@ def test_split_skips_points_inside_conditional_keeps_safe_ones():
     span = (0, len(wt) - 1)
     parent = _make_unit(worktree, span, cur, rep)
     subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=4)
-    # There IS a safe split point (between safe and the #if block), so it splits
-    # into exactly 2 — NOT 3 (the entity inside the conditional is not a split
-    # point, so the conditional-wrapped entity stays whole in one sub-unit).
-    assert len(subs) == 2
+    # the only entity boundary sits inside the conditional: no safe point,
+    # so the parent comes back unchanged (never 3, never a divided pair)
+    assert subs == [parent]
     # Splice round-trip is marker-free (the split didn't break the conditional).
     out = splice_all_resolutions(
         worktree, [(s.marker_span, f"R{k}") for k, s in enumerate(subs)]
     )
     for marker in ("<<<<<<<", "=======", ">>>>>>>"):
         assert marker not in out
-    # Sub-unit 0 holds the safe (top-level) function; sub-unit 1 holds the
-    # entire #if ... wrapped ... #endif block intact (not split across units).
-    assert "#if defined(X)" in subs[1].current.text
-    assert "#endif" in subs[1].current.text
+    # the one unit keeps both functions and the whole conditional
+    assert "#if defined(X)" in subs[0].current.text
+    assert "#endif" in subs[0].current.text
 
 
 def test_no_split_boundary_on_or_inside_a_wrapped_row_section():
