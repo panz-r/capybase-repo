@@ -401,7 +401,7 @@ def _instantiate_pattern(
             any_applied = True
             continue
         # Build the replacement/insertion tokens from the category sequence.
-        repl_toks = _category_seq_to_tokens(repl_cats, base_raw.split("\x00") if base_raw else [])
+        repl_toks = _category_seq_to_tokens(repl_cats)
         if repl_toks is None:
             continue  # can't instantiate — has IDENT/NUM we can't resolve
         repl_cats_list = [_token_category(t) for t in repl_toks]
@@ -432,9 +432,7 @@ def _find_subsequence_simple(haystack: list[str], needle: list[str]) -> int:
             return i
     return -1
 
-def _category_seq_to_tokens(
-    cats: str, anchor_toks: list[str],
-) -> list[str] | None:
+def _category_seq_to_tokens(cats: str) -> list[str] | None:
     """Convert a category sequence back to concrete tokens.
 
     For literal patterns (punctuation/WS only), the categories ARE the tokens.
