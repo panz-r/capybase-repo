@@ -5,9 +5,10 @@ the post-attempt LABELS kept STRUCTURALLY SEPARATE (the
 registration's law: no post-attempt field may appear among
 the pre-decision features — a policy trained on the future
 is a leak). Deterministic (canonical sort, byte-identical on
-rerun); deduped by (session_id, seq) — the journal-copies
-law; zero repository execution (the journals are the only
-input).
+rerun); deduped by the layered identity (a real int seq,
+else step_index, else the fold's own row counter) — the
+journal-copies law; zero repository execution (the journals
+are the only input).
 """
 
 from __future__ import annotations
@@ -69,8 +70,9 @@ def _final_result(events: list) -> str:
 
 def fold_routing_dataset(roots) -> dict:
     """Scan roots for retained journals; one row per
-    mechanism_attempt, deduped by (session_id, seq), sorted
-    canonically. Returns {rows, unreadable, sessions}."""
+    mechanism_attempt, deduped by the layered identity (a real
+    int seq, else step_index, else the fold's row counter),
+    sorted canonically. Returns {rows, unreadable, sessions}."""
     rows: list = []
     unreadable = 0
     seen_dirs: set = set()

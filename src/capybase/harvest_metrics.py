@@ -38,7 +38,8 @@ THE METRICS (the feedback's two asks):
   assumed nonzero.
 
 THE DOCTRINE: the offline-journal-mining fold — tolerant
-readers, event dedup on (session_id, seq), canonical
+readers, event dedup on the layered identity (a real int
+seq, else step_index, else the scan's counter), canonical
 byte-identical render.
 """
 
@@ -93,9 +94,10 @@ _CF_COUNTERS = {
 def _scan_events(roots) -> "tuple[list, int]":
     """The tolerant scan, PROJECTED from the canonical reader (EF-M's
     one-iterator law, RF-748's retirement list): roots are journal
-    files or directories; events dedup on (session_id, seq) — the
-    journal-copies law; garbled lines counted by the iterator's own
-    unreadable counter, never fatal.
+    files or directories; events dedup on the layered identity (a
+    real int seq, else step_index, else the scan's own counter) —
+    the journal-copies law; garbled lines counted by the iterator's
+    own unreadable counter, never fatal.
 
     RR38-08: the hand parser split on splitlines' EXTENDED axis —
     the canonical writer (pydantic's model_dump_json) emits U+2028/
