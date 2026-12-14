@@ -544,7 +544,7 @@ def _reopen_path(orch, result, path, taken, failing,
     val = _verify(spans, buffer)
     flip_error = ""
     if val.passed:
-        if _land(orch, result, path, target, buffer, here, flips,
+        if _land(orch, result, path, buffer, here, flips,
                  "other_side", val, _decline, takeover_ou=takeover_ou,
                  _restore=_restore):
             return True
@@ -621,7 +621,7 @@ def _reopen_path(orch, result, path, taken, failing,
     spans, buffer = _compose(weaves)
     val = _verify(spans, buffer)
     if val.passed:
-        if _land(orch, result, path, target, buffer, here, weaves,
+        if _land(orch, result, path, buffer, here, weaves,
                  "model_weave", val, _decline, takeover_ou=takeover_ou,
                  _restore=_restore):
             return True
@@ -671,7 +671,7 @@ def _reopen_path(orch, result, path, taken, failing,
                 spans2, buffer2 = _compose(weaves2)
                 val2 = _verify(spans2, buffer2)
                 if val2.passed:
-                    if _land(orch, result, path, target, buffer2, here, weaves2,
+                    if _land(orch, result, path, buffer2, here, weaves2,
                              "model_weave", val2, _decline,
                              takeover_ou=takeover_ou, _restore=_restore):
                         return True
@@ -724,7 +724,7 @@ def _region_record(cand, unit, side, text: str, candidate: str):
     })
 
 
-def _land(orch, result, path, target: Path, buffer: str, here: list,
+def _land(orch, result, path, buffer: str, here: list,
           new_texts: dict, candidate: str, val, _decline,
           *, takeover_ou=None, _restore=None) -> bool:
     """Land a candidate and let the same gate judge. On a failed gate the
@@ -738,14 +738,14 @@ def _land(orch, result, path, target: Path, buffer: str, here: list,
     on the whole-file outcome, as the takeover did (``_land_on_take``)."""
     if takeover_ou is not None:
         landed = _land_on_take(
-            orch, result, path, target, buffer, here, new_texts, candidate,
+            orch, result, path, buffer, here, new_texts, candidate,
             val, _restore, takeover_ou=takeover_ou)
     else:
         landings = [
             (ou, _region_record(cand, unit, side, new_texts[unit.unit_id],
                                 candidate))
             for ou, unit, cand, side in here]
-        landed = land(orch, result, target, path, buffer, val, landings,
+        landed = land(orch, result, path, buffer, val, landings,
                       mechanism=MECHANISM, candidate=candidate,
                       gauntlet=f"{candidate} passes the whole-file gauntlet",
                       restore=_restore)
@@ -757,7 +757,7 @@ def _land(orch, result, path, target: Path, buffer: str, here: list,
     return False
 
 
-def _land_on_take(orch, result, path, target: Path, buffer: str, here: list,
+def _land_on_take(orch, result, path, buffer: str, here: list,
                   new_texts: dict, candidate: str, val, _restore, *,
                   takeover_ou) -> bool:
     """Land a re-merged take: the file is the take's text with its regions
@@ -813,7 +813,7 @@ def _land_on_take(orch, result, path, target: Path, buffer: str, here: list,
             else:
                 accepted_map.pop(path, None)
 
-    return land(orch, result, target, path, buffer, val,
+    return land(orch, result, path, buffer, val,
                 [(takeover_ou, whole)], mechanism=MECHANISM, candidate=candidate,
                 gauntlet=f"{candidate} passes the whole-file gauntlet",
                 restore=_restore, before=_record, undo=_unrecord)

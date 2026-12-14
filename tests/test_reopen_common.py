@@ -75,7 +75,7 @@ def test_a_landing_writes_repoints_records_and_lets_the_gate_judge(tmp_path):
     first, second, target = _landing(tmp_path)
     orch = _Orch(tmp_path, gate=lambda: True)
     val = NS(resolved_text="the text the gauntlet validated\n")
-    assert land(orch, object(), target, "lib.py", "the splice", val,
+    assert land(orch, object(), "lib.py", "the splice", val,
                 [(first, "new first"), (second, "new second")],
                 mechanism="a_rung", candidate="a seat",
                 gauntlet="the seat's gauntlet") is True
@@ -96,7 +96,7 @@ def test_a_failed_gate_unlands_records_the_skip_and_returns_false(tmp_path):
     first.accepted, first.superseded = old, False
     orch = _Orch(tmp_path, gate=lambda: False)
     orch._micro_patched_paths = ["other.py", "lib.py"]     # already on it
-    assert land(orch, object(), target, "lib.py", "the splice",
+    assert land(orch, object(), "lib.py", "the splice",
                 NS(resolved_text=None), [(first, "new first")],
                 mechanism="a_rung", candidate="a seat",
                 gauntlet="the seat's gauntlet") is False
@@ -136,7 +136,7 @@ def test_a_raise_puts_everything_back_and_surfaces(tmp_path):
         sibling.superseded = True
 
     with pytest.raises(RuntimeError, match="gate exploded"):
-        land(orch, object(), target, "lib.py", "the splice", NS(),
+        land(orch, object(), "lib.py", "the splice", NS(),
              [(first, "new first")], mechanism="a_rung", candidate="a seat",
              gauntlet="the seat's gauntlet", restore=lambda: restored.append(1),
              before=_takeover, undo=_untakeover)

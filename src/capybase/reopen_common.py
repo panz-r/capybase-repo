@@ -157,7 +157,7 @@ class CandidateFile:
         return _verify
 
 
-def land(orch, result, target: Path, path: str, buffer: str, val,
+def land(orch, result, path: str, buffer: str, val,
          landings: list, *, mechanism: str, candidate: str,
          gauntlet: str, restore=None, before=None, undo=None) -> bool:
     """Write the validated buffer, re-point each landing's outcome, and

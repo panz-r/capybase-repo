@@ -743,7 +743,7 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
                 (getattr(val, "hard_failures", None) or [""])[0])[:160]
                 or "verify failed", unit)
             continue
-        if _land(orch, result, path, target, buffer, ou, unit,
+        if _land(orch, result, path, buffer, ou, unit,
                  cand.model_copy(update={"resolved_text": text}),
                  text, val, _decline, _restore, seat=_mirror_seat(order)):
             return True
@@ -859,7 +859,7 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
                 (getattr(val, "hard_failures", None) or [""])[0])[:160]
                 or "verify failed", unit, reply_head=raw[:300])
             continue
-        if _land(orch, result, path, target, buffer, ou, unit, merge,
+        if _land(orch, result, path, buffer, ou, unit, merge,
                  text, val, _decline, _restore):
             return True
         _restore()
@@ -875,7 +875,7 @@ def _mirror_seat(order: str) -> dict:
                         "whole-file gauntlet"}
 
 
-def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
+def _land(orch, result, path, buffer: str, ou, unit, merge,
           text: str, val, _decline, _restore, *, seat=None) -> bool:
     """Land the unit's candidate (``reopen_common.land``) and let the same
     gate judge. On a failed gate the previous resolution stands again.
@@ -888,7 +888,7 @@ def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
     the seam judged."""
     seat = seat or _MODEL_SEAT
     landed = land(
-        orch, result, target, path, buffer, val,
+        orch, result, path, buffer, val,
         [(ou, merge.model_copy(update={
             "candidate_id": f"{unit.unit_id}:{MECHANISM}.{seat['candidate']}",
             "resolved_text": text,
