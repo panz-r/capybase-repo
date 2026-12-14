@@ -118,11 +118,17 @@ def test_family_line_axis_gate():
         "list_union.py": 0,
         "import_union.py": 4,   # RR61-01: the dead _replace_line
                                 # carried one; deleted with the census
-        "manifest_union.py": 3,  # the gate and the splice read one
+        "manifest_union.py": 6,  # the gate and the splice read one
                                 # matcher for a table-scoped array;
-                                # its two keepends walks (the
-                                # occurrence offsets and the context's)
-                                # remain
+                                # its keepends walks (the occurrence
+                                # offsets and the context's) remain, and
+                                # presence-in-the-table added three of
+                                # the same class: the bare-line leg's
+                                # text and context walks and the
+                                # section map's — each an offset walk
+                                # that must agree with the offsets the
+                                # scoped matcher computes for the same
+                                # text
         # RF-753 (RR38-21): ported to the family axis at allowlist
         # ZERO — the three shapes this module carried are now named
         # so a fourth cannot hide: (1) the keepends byte-offset walk
