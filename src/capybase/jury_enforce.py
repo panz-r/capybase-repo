@@ -150,8 +150,7 @@ class EnforcementOutcome:
     @property
     def is_safe_route(self) -> bool:
         """A route that does NOT alter executable code (accept is safe; the
-        comment/ human/ reopen routes carry an action). Used by tests + the
-        kill switch to confirm no merge effect."""
+        comment/ human/ reopen routes carry an action)."""
         return self.route == "accept"
 
 
@@ -715,8 +714,7 @@ class AggregateEnforcementResult:
 
     The brief's ``accept`` route: "only when the aggregate jury result contains
     no blocking finding and all required evidence is present." This aggregate
-    surfaces whether ANY claim produced a non-accept outcome, so the caller can
-    gate case-level acceptance.
+    surfaces whether ANY claim produced a non-accept outcome.
     """
     session_id: str
     outcomes: list[EnforcementOutcome] = field(default_factory=list)
@@ -750,7 +748,16 @@ class AggregateEnforcementResult:
 
 
 def aggregate(outcomes: list[EnforcementOutcome], session_id: str) -> AggregateEnforcementResult:
-    """Aggregate per-claim outcomes into a case-level result."""
+    """Aggregate per-claim outcomes into a case-level result.
+
+    Unwired: no product seat gates on this aggregate. The pipeline's
+    case gate is spelled by hand and taints a case only on human_review
+    or code_reopen (a comment counterexample goes back to the comment
+    loop), while ``has_blocking_finding`` taints on ANY non-accept
+    route — a seat taking this aggregate at its word would block cases
+    the product sends round again. The hand-spelled gate is the law in
+    force.
+    """
     return AggregateEnforcementResult(session_id=session_id, outcomes=outcomes)
 
 
