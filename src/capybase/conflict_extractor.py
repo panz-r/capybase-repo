@@ -1123,7 +1123,11 @@ def _initializer_seam_points(text: str, language: str) -> list[int]:
     pragma table) has no interior entity boundaries and the split declined.
     The table's own row markers ARE safe seams: the `/* ePragTyp: */`-style
     generated-row comments and interior preprocessor conditionals both start
-    complete entries. Returns 0-based line indices (excluding line 0).
+    complete entries. The seam pattern ALSO matches `#endif` and `#else`,
+    which start nothing — those points are not safe, and the caller's
+    preprocessor depth filter drops them (a seam on a closer starts the
+    next fragment with the closer while its opener stays behind). Returns
+    0-based line indices (excluding line 0).
     """
     if not is_c_family(language) or not text:
         return []
