@@ -546,14 +546,23 @@ class ModelProfile:
         # ABSENCE is graceful (no section, or a missing key → the
         # default); a PRESENT value that fails its intake wall fails
         # the load — the capability/quality/retrieval sections' own
-        # form. RR38-75 (RF-770): the old blanket swallow turned ANY
-        # corrupt value (NaN, a JSON true, a garbage string) into
-        # whole-section defaults with problems() empty while the
-        # journaled calibration_applied claimed the section applied
-        # (the operator believes 0.95 is in force; 0.8 is). Merely
-        # out-of-range values still route through problems().
+        # form — and a PRESENT section whose shape is not an object
+        # fails outright (the prompt section's raise below: a
+        # non-object reaches no intake wall). RR38-75 (RF-770): the
+        # old blanket swallow turned ANY corrupt value (NaN, a JSON
+        # true, a garbage string) into whole-section defaults with
+        # problems() empty while the journaled calibration_applied
+        # claimed the section applied (the operator believes 0.95 is
+        # in force; 0.8 is). Merely out-of-range values still route
+        # through problems().
         safety_section = SafetyProfile()
         raw_safety = d.get("safety")
+        if raw_safety is not None and not isinstance(raw_safety, dict):
+            raise ValueError(
+                "calibration profile 'safety' section is "
+                f"{type(raw_safety).__name__}, not an object — a "
+                "present corrupt section fails the load, it never "
+                "loads as defaults")
         if isinstance(raw_safety, dict):
             # a missing key takes the section's own default (one
             # spelling — the fresh instance above, not re-typed numbers)
