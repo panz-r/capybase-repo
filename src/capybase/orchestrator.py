@@ -1548,7 +1548,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             _val_cfg.cc_build_command = _pre
         # Build-target narrowing (if configured): verify_file compiles
         # only the conflict file's translation unit.
-        _target_tmpl = getattr(config.validation, "cc_build_target_template", "")
+        _target_tmpl = config.validation.cc_build_target_template
         if _target_tmpl:
             _val_cfg.cc_build_target_template = _target_tmpl
         # S28-180: side-consistent repair feedback — same rounds,
@@ -1728,9 +1728,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # plain branch below always has (previously the
                 # fallback silently ran on defaults here)
                 max_recovery_retries_per_unit=config.policy.max_recovery_retries_per_unit,
-                enable_recovery_retry=getattr(
-                    config.validation, "enable_recovery_retry", True
-                ),
+                enable_recovery_retry=config.validation.enable_recovery_retry,
             )
         else:
             self.risk = RiskEngine(
@@ -1740,9 +1738,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 max_critic_retries_per_unit=config.policy.max_critic_retries_per_unit,
                 critic_confidence_escalate_threshold=config.policy.critic_confidence_escalate_threshold,
                 max_recovery_retries_per_unit=config.policy.max_recovery_retries_per_unit,
-                enable_recovery_retry=getattr(
-                    config.validation, "enable_recovery_retry", True
-                ),
+                enable_recovery_retry=config.validation.enable_recovery_retry,
             )
         # Acceptance-strictness policy (#10): tightens the accept branch per the
         # configured mode (interactive/dry_run/ci/unattended). Inert in the
@@ -8183,7 +8179,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 f"  session intent coverage: {ratio:.1%} "
                 f"({preserved}/{total} units preserved across {n_units} unit(s))\n"
             )
-            slo = getattr(self.config.validation, "session_coverage_slo", 0.0)
+            slo = self.config.validation.session_coverage_slo
             if slo and ratio < slo:
                 self.journal.emit_advisory(
                     "session_coverage_below_slo",
@@ -8254,7 +8250,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         continues. Returns None when there are no findings (nothing to do).
         """
         cfg = self.config.validation
-        if not getattr(cfg, "enable_cross_commit_guardian", True):
+        if not cfg.enable_cross_commit_guardian:
             return None
         plan = getattr(self, "_history_plan", None)
         if plan is None or not getattr(plan, "source_commits", None):
@@ -8370,7 +8366,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         Returns None when there are no findings.
         """
         cfg = self.config.validation
-        if not getattr(cfg, "enable_evolution_audit", True):
+        if not cfg.enable_evolution_audit:
             return None
         plan = getattr(self, "_history_plan", None)
         if plan is None or not getattr(plan, "source_commits", None):
@@ -12980,9 +12976,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # accepted anyway).
                                 _build_cmd = _phase2_fallback_build_cmd(
                                     getattr(self.config.tests, "pre_continue", ""),
-                                    enabled=getattr(
-                                        self.config.validation,
-                                        "cc_phase2_full_build_fallback", True),
+                                    enabled=self.config.validation.cc_phase2_full_build_fallback,
                                 )
                                 # Sprint-19 P3: a full build already timed
                                 # out this session — re-running the full-
@@ -24513,8 +24507,7 @@ attach_brief_advisory(prompt, _brief, _window)
                         + recovery_retry_count < 99
                         and not getattr(self, "_cap_recovery_used", set())
                         .intersection({(unit.path, unit.unit_id)})
-                        and getattr(self.config.validation,
-                                    "enable_recovery_retry", True)):
+                        and self.config.validation.enable_recovery_retry):
                     _header_repaired = True
                     pending_recovery = True
                     if not hasattr(self, "_cap_recovery_used"):
@@ -27437,8 +27430,7 @@ attach_brief_advisory(prompt, _brief, _window)
         """
         if not units or not buffer:
             return None
-        if not getattr(self.config.validation, "enable_resurrection_detection",
-                       True):
+        if not self.config.validation.enable_resurrection_detection:
             return None  # user disabled resurrection detection: not our call
         # S28-164: detect_resurrection's histogram seam is super-linear and
         # OOMs on monster generated files (php-0089/0122: 123K-line stage
@@ -29812,7 +29804,7 @@ attach_brief_advisory(prompt, _brief, _window)
         would surface. Returns "" when no per-file target is available.
         """
         from pathlib import PurePosixPath as _P
-        template = getattr(self.config.validation, "cc_build_target_template", "") or ""
+        template = self.config.validation.cc_build_target_template or ""
         if not template:
             return ""
         stem = _P(path).stem

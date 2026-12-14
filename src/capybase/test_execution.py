@@ -209,7 +209,7 @@ class TestExecutionMixin:
         build_passed = (ok and getattr(result, "tests_passed", None)
                          is not False)
         build_words = getattr(self, "_last_test_verdict", None)
-        tests = getattr(getattr(self, "config", None), "tests", None)
+        tests = self.config.tests
         suite = getattr(tests, "suite", None)
         if not suite:
             return ok
@@ -294,8 +294,7 @@ class TestExecutionMixin:
                 step_index=self.step)
             return record.passed is True
 
-        budget = int(getattr(self.config.tests, "suite_timeout_seconds", 0)
-                     or 1800)
+        budget = int(self.config.tests.suite_timeout_seconds or 1800)
         self.journal.emit(
             "suite_gate_started",
             {"command": cmd[:200], "content_sha": sha, "timeout_s": budget},
@@ -346,7 +345,7 @@ class TestExecutionMixin:
         elif returncode != 0:
             outcome, passed = "fail", False
         else:
-            pattern = str(getattr(self.config.tests, "suite_ok", "") or "")
+            pattern = str(self.config.tests.suite_ok or "")
             try:
                 matched = (not pattern
                            or _ss_re.search(pattern, output) is not None)

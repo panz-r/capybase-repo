@@ -759,8 +759,7 @@ class PreservationHeuristicValidator:
                 # Phase 2 compiles the spliced buffer. Gated by
                 # validation.preservation_deletion_carveout.
                 if (conflict_type == "deletion"
-                        and getattr(ctx.config,
-                                   "preservation_deletion_carveout", True)):
+                        and ctx.config.preservation_deletion_carveout):
                     return VerificationCheckResult(
                         name=self.name,
                         passed=True,
@@ -1070,7 +1069,7 @@ class IntentCoverageValidator:
     def verify(self, ctx: VerificationContext) -> VerificationCheckResult:
         unit = ctx.unit
         lang = unit.language
-        floor = getattr(ctx.config, "min_preservation_ratio", 0.5)
+        floor = ctx.config.min_preservation_ratio
         if not floor or not has_structural_tooling(lang):
             return VerificationCheckResult(
                 name=self.name, passed=True,
@@ -1776,7 +1775,7 @@ class VerifierModelValidator:
             # perfect (both ratios 1.0, no dropped additions), the math definitively
             # contradicts the critic. Suppress regardless of confidence — zero
             # extra LLM calls. Never fires on a genuine drop (which lowers a ratio).
-            if getattr(cfg, "enable_verifier_guardrail", True) and dp.unanimous:
+            if cfg.enable_verifier_guardrail and dp.unanimous:
                 preserves_both = True
                 dropped = []
                 guardrail_suppressed = True
@@ -1792,9 +1791,9 @@ class VerifierModelValidator:
             # floor — when entities are genuinely missing, the critic is likely
             # right and a reassessment call would waste budget.
             elif (
-                getattr(cfg, "enable_verifier_reflection", True)
+                cfg.enable_verifier_reflection
                 and getattr(dp, "structural_participated", True)
-                and dp.min_ratio >= getattr(cfg, "verifier_reflection_coverage_floor", 0.9)
+                and dp.min_ratio >= cfg.verifier_reflection_coverage_floor
             ):
                 rev_ok = self._reassess(
                     ctx, data, dp,
@@ -2044,8 +2043,8 @@ class PolicyGateValidator:
 
     def verify(self, ctx: VerificationContext) -> VerificationCheckResult:
         cfg = ctx.config
-        rules = list(getattr(cfg, "policy_rules", ()) or ())
-        if not getattr(cfg, "enable_policy_gate", False) or not rules:
+        rules = list(cfg.policy_rules or ())
+        if not cfg.enable_policy_gate or not rules:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
@@ -2256,7 +2255,7 @@ class CodeSmellValidator:
 
     def verify(self, ctx: VerificationContext) -> VerificationCheckResult:
         cfg = ctx.config
-        if not getattr(cfg, "enable_code_smell_checks", False):
+        if not cfg.enable_code_smell_checks:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
@@ -6414,7 +6413,7 @@ class RustSyntaxValidator(_StandaloneSyntaxValidator):
         # can infer the crate's edition from the nearest Cargo.toml (the
         # same stash idiom as CcsSyntaxValidator's _unit_path).
         self._unit_path = ctx.unit.path or ""
-        self._repo_root = ctx.repo_root or getattr(ctx.config, "repo_root", "") or ""
+        self._repo_root = ctx.repo_root or ctx.config.repo_root or ""
         result = super().verify(ctx)
         # Evidence envelope: record WHICH edition the gate ran under. An
         # era-sensitive crate (tikv's rust-2015 ``box`` syntax) passing under
@@ -6426,7 +6425,7 @@ class RustSyntaxValidator(_StandaloneSyntaxValidator):
         return result
 
     def _resolve_compiler(self, cfg: object) -> str | None:
-        return _resolve_tool(getattr(cfg, "rustc_path", "rustc"))
+        return _resolve_tool(cfg.rustc_path)
 
     def _compile(self, spliced: str, tool: str, cfg: object) -> tuple[bool, str]:
         # Edition precedence: explicit rust_edition override, else the crate's
@@ -6440,8 +6439,8 @@ class RustSyntaxValidator(_StandaloneSyntaxValidator):
         # documented contract), never resolve against the process CWD where
         # an unrelated Cargo.toml would silently re-edition the gate.
         _root = (getattr(self, "_repo_root", "")
-                 or getattr(cfg, "repo_root", ""))
-        edition = getattr(cfg, "rust_edition", "") or (
+                 or cfg.repo_root)
+        edition = cfg.rust_edition or (
             _infer_rust_edition(
                 _root, getattr(self, "_unit_path", "") or "")
             if _root else "2021")
@@ -6565,8 +6564,7 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
         # candidate with the real gcc message (so unit retries see it);
         # no route / other-path errors / include-resolution death keep the
         # stage-1 verdict byte-identically.
-        repo_root = getattr(ctx, "repo_root", "") or getattr(
-            ctx.config, "repo_root", "") or ""
+        repo_root = ctx.repo_root or ctx.config.repo_root or ""
         # The excuse doctrine outranks stage 2: an EXCUSED failure (every
         # error line the blanked baseline already had — sqlite-0039's lemon
         # templates, tikv's era syntax) is the file's pre-existing shape,
@@ -7942,10 +7940,8 @@ def _cc_fallback_profile(
     candidates at the syntax gate (see :func:`_speaks_cpp`)."""
     cpp = _speaks_cpp(language, path, text)
     if cpp:
-        return (getattr(config, "cxx_path", "g++"),
-                getattr(config, "cpp_std", "c++17"), ".cpp")
-    return (getattr(config, "cc_path", "gcc"),
-            getattr(config, "c_std", "c11"), ".c")
+        return (config.cxx_path, config.cpp_std, ".cpp")
+    return (config.cc_path, config.c_std, ".c")
 
 
 def _compile_ccs(
@@ -10431,7 +10427,7 @@ class VerificationEngine:
         # the per-unit check is OPT-OUT via enable_per_unit_syntax_check so the
         # hermetic suite (whose fake clients produce partial snippets) can
         # disable it without disabling Phase B.
-        if getattr(config, "enable_per_unit_syntax_check", True):
+        if config.enable_per_unit_syntax_check:
             validators.append(PythonSyntaxValidator())
             validators.append(RustSyntaxValidator())
             validators.append(CcsSyntaxValidator())
@@ -10446,12 +10442,12 @@ class VerificationEngine:
         # enables it — unlike the VerifierModelValidator, which needs an LLM
         # client and is therefore registered by the orchestrator. No rules → the
         # gate is a no-op even when enabled, so registering it is harmless.
-        if getattr(config, "enable_policy_gate", False) and getattr(config, "policy_rules", ()):
+        if config.enable_policy_gate and config.policy_rules:
             validators.append(PolicyGateValidator())
         # LLM code-smell checks: same shape as the policy gate —
         # deterministic, dependency-free (stdlib ast), so the factory wires it
         # when enabled. A cheap pre-test quality filter.
-        if getattr(config, "enable_code_smell_checks", False):
+        if config.enable_code_smell_checks:
             validators.append(CodeSmellValidator())
         return cls(validators, config)
 
@@ -10465,7 +10461,7 @@ class VerificationEngine:
     ) -> VerificationResult:
         ctx = VerificationContext(
             unit=unit, candidate=candidate, config=self.config,
-            repo_root=getattr(self.config, "repo_root", "") or "",
+            repo_root=self.config.repo_root or "",
             pristine_sides_of=self.pristine_sides_of,
         )
         hard: list[VerificationFailure] = []
@@ -10989,9 +10985,7 @@ class VerificationEngine:
                     # cargo path (when a real crate is available) already
                     # suppresses them via compute_diagnostic_delta.
                     if not ok:
-                        suppress = set(
-                            getattr(self.config, "rust_suppress_codes", [])
-                            or [])
+                        suppress = set(self.config.rust_suppress_codes or [])
                         if suppress and any(
                             f"[{code}]" in msg for code in suppress
                         ):
@@ -11057,7 +11051,7 @@ class VerificationEngine:
             # No semantic filter here: the whole file has full translation-unit
             # context (in either path), so an undeclared identifier IS a real
             # defect (mirrors how the cargo path doesn't suppress E0432).
-            build_cmd = getattr(self.config, "cc_build_command", "") or ""
+            build_cmd = self.config.cc_build_command or ""
             # Build-target narrowing: if a target template is configured,
             # compile ONLY the conflict file's translation unit instead of
             # the full project build. This cuts build verification from ~54s
@@ -11370,7 +11364,7 @@ class VerificationEngine:
                         # Targeted-build fallback: if the Makefile doesn't have
                         # a rule for this target (e.g. cmake projects), retry
                         # with the full build command.
-                        _full_cmd = getattr(self.config, "cc_build_command", "") or ""
+                        _full_cmd = self.config.cc_build_command or ""
                         if (
                             proc.returncode != 0
                             and target_tmpl
@@ -12712,7 +12706,7 @@ class VerificationEngine:
         baseline_diags = list(baseline.diagnostics)
         new_findings = compute_diagnostic_delta(
             baseline_diags, list(after.diagnostics),
-            suppress_codes=set(getattr(self.config, "rust_suppress_codes", []) or []),
+            suppress_codes=set(self.config.rust_suppress_codes or []),
         )
         features["clippy_new_finding_count"] = len(new_findings)
         if new_findings:
@@ -13105,7 +13099,7 @@ class VerificationEngine:
         new_errors = compute_diagnostic_delta(
             list(baseline.errors),
             list(after.errors),
-            suppress_codes=set(getattr(self.config, "rust_suppress_codes", []) or []),
+            suppress_codes=set(self.config.rust_suppress_codes or []),
         )
         features["lsp_new_error_count"] = len(new_errors)
         _append_diagnostic_failure(

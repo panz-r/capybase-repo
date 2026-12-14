@@ -1,14 +1,15 @@
 """THE DECLARED-DEFAULT CENSUS: a declared field reads without a fallback.
 
-Every field named below is DECLARED on its receiver — the engine's
-``ValidationConfig`` mirror (verification.py) or a pydantic config section
-(config.py) — so the attribute cannot be absent on a live config and a
-``getattr(receiver, "field", <literal>)`` is a second, contradicting
-spelling of the declaration's default: an auditor of "what is the default"
-gets two answers. This pin derives the seats once, by AST over every
-``getattr`` call in ``src/`` and ``scripts/``, so a new fallback literal on
-a declared field cannot arrive unannounced. The receivers that are
-genuinely foreign — the name may be absent on them, and the getattr is
+The forbidden set is DERIVED from the two declarations — the engine's
+``ValidationConfig`` mirror (verification.py, its annotations) and the
+pydantic config section (config.py, its ``model_fields``) — so a field
+added to either twin joins this census and a new fallback literal on a
+declared field cannot arrive unannounced. A ``getattr(receiver, "field",
+<literal>)`` on such a name is a second, contradicting spelling of the
+declaration's default: an auditor of "what is the default" gets two
+answers. This pin finds the seats once, by AST over every ``getattr``
+call in ``src/`` and ``scripts/``. The receivers that are genuinely
+foreign — the name may be absent on them, and the getattr is
 load-bearing — are named here with the reason.
 """
 from __future__ import annotations
@@ -21,32 +22,44 @@ import capybase
 _ROOT = Path(capybase.__file__).resolve().parent.parent.parent
 _SRC = _ROOT / "src"
 
-# Fields declared on the receiver every live caller passes: the engine's
-# ValidationConfig mirror or a pydantic config section.
-DECLARED_FIELDS = frozenset({
-    "verifier_severity",
-    "code_smell_severity",
-    "clippy_severity",
-    "require_syntax_if_supported",
-    "enable_syntax_preflight",
-    "enable_wholesale_winner_floor",
-    "required",
-    "model",
-})
+
+def _mirror_declared_fields() -> frozenset[str]:
+    """Names the engine's ValidationConfig mirror declares (annotations)."""
+    tree = ast.parse(
+        (_SRC / "capybase" / "verification.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "ValidationConfig":
+            return frozenset(
+                stmt.target.id for stmt in node.body
+                if isinstance(stmt, ast.AnnAssign)
+                and isinstance(stmt.target, ast.Name))
+    raise AssertionError("the engine's ValidationConfig mirror is missing")
+
+
+def _section_declared_fields() -> frozenset[str]:
+    """Names the pydantic ValidationConfig section declares (model_fields)."""
+    from capybase.config import ValidationConfig as Section
+
+    return frozenset(Section.model_fields)
+
+
+DECLARED_FIELDS = _mirror_declared_fields() | _section_declared_fields()
 
 # (file, receiver, field) where the name may be genuinely absent.
 FOREIGN_RECEIVERS = {
-    # Duck-typed embedder client: the Protocol's model field may be absent
-    # (a wrapper client keys "" through the config chain instead), and the
-    # wrapper's config itself is an optional getattr.
-    ("src/capybase/memory/retriever.py", "self.client", "model"),
-    ("src/capybase/memory/retriever.py",
-     "getattr(self.client, 'config', None)", "model"),
-    # Best-effort read of a config that may be None and declares neither
-    # name on either config class (model | model_name).
-    ("src/capybase/verification.py", "cfg", "model"),
-    # ResolvedProvider.profile is Optional — the profile may be unset.
-    ("src/capybase/provider_config.py", "resolved.profile", "model"),
+    # The pydantic twin dropped enable_verifier_model (the critic's
+    # activation moved to [features] llm_critic; the mirror keeps the
+    # seeded copy): a config that is the section genuinely lacks the
+    # name, and the default True is the documented "no opinion".
+    ("src/capybase/verification.py", "cfg", "enable_verifier_model"),
+    # The mirror twin has no cc_build_target_template field; the
+    # orchestrator attaches it onto the mirror only when the section's
+    # value is non-empty, so a mirror-built engine genuinely lacks it.
+    ("src/capybase/verification.py", "self.config", "cc_build_target_template"),
+    # The receiver is getattr(orch.config, "validation", None) and may be
+    # None outright; both getattrs are that guard.
+    ("src/capybase/takeover.py", "_rv", "resurrection_min_block_lines"),
+    ("src/capybase/takeover.py", "_rv", "resurrection_min_similarity"),
 }
 
 
