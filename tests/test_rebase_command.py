@@ -528,3 +528,57 @@ def test_clean_rebase_stop_texts_name_the_reset(py_repo_clean_rebase,
     joined = "\n".join(outs)
     assert "reset --hard" in joined
     assert "rebase is left stopped" not in joined
+
+
+def test_failed_adoption_resume_leaves_the_escalation_standing(
+        tmp_path, monkeypatch):
+    """THE HANDOFF RIDES THE RESUME: the adoption's resume mechanics
+    (`rebase --abort`, the branch ref to the trajectory tip, the
+    checkout) can fail operationally after the adoption itself landed —
+    then the repository still holds a paused, conflicted rebase while
+    the branch ref stands at the trajectory's tip. The handoff flag
+    tells rebase() to return the adoption as the completed result it
+    is; set over a FAILED resume it reports "rebase completed
+    (conflicts resolved)" over a worktree that git status shows paused
+    in conflict. A stubbed `rebase --abort` that raises after a
+    passing adoption must leave the escalation standing — the
+    abort-on-escalation rollback is the honest tail (and a second
+    failed abort fails loudly), not a completed report."""
+    import capybase.orchestrator as _orch_mod
+    from capybase.git_backend import GitError
+    from capybase.preflight import PreflightCheck, PreflightReport
+    from tests.test_series_recovery_seat_s30 import (
+        _armed_for_adoption, _events, _result)
+
+    repo, orch, _t1 = _armed_for_adoption(
+        tmp_path, "l1Y\nl2\nl3X\nl4\n")
+    # The resume's abort fails operationally (lock contention or any
+    # git failure — the class the seat's own comment calls
+    # operational); every other git call runs for real.
+    real_run_raw = orch.git._run_raw
+
+    def failing_abort(args):
+        if args == ["rebase", "--abort"]:
+            raise GitError("rebase --abort: lock held")
+        return real_run_raw(args)
+
+    monkeypatch.setattr(orch.git, "_run_raw", failing_abort)
+    # The same stubbed posture as the completed-handoff pin: the seats
+    # under test are the recovery tail and the escalation handling,
+    # not the resolution loop.
+    monkeypatch.setattr(
+        _orch_mod, "run_rebase_preflight",
+        lambda *a, **k: PreflightReport(
+            checks=[PreflightCheck(name="stub", ok=True, blocking=True,
+                                   detail="stubbed")]))
+    monkeypatch.setattr(orch, "run", lambda: _result())
+    res = orch.rebase("upstream", autostash=True, interactive=False)
+    # The resume honestly journaled its failure...
+    ad = _events(orch, "series_adoption")
+    assert ad and ad[0]["outcome"] == "adopted"
+    assert ad[0]["resumed"].startswith("resume_mechanics_failed")
+    # ...and rebase() does NOT answer completed over the paused
+    # worktree: the escalation stands and the rollback aborts the
+    # still-paused rebase.
+    assert res.escalated
+    assert not _rebase_in_progress(repo)
