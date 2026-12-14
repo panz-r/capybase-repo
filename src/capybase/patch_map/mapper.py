@@ -98,7 +98,6 @@ def map_versions(
     trees. Each path is an (old, new) pair (either side None for
     created/deleted files)."""
     file_mappings: list[FileMapping] = []
-    mapped: list[MappedChange] = []
     for old_path, new_path in changed_paths:
         src_path = old_path or new_path
         assert src_path, "a change group touches at least one path"
