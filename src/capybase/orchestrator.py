@@ -20757,7 +20757,8 @@ attach_brief_advisory(prompt, _brief, _window)
             "decomposed_resolve",
             "oversized: decomposed into entity-components")
 
-    def _accept_rescue_candidate(self, unit, cand, mechanism, reason):
+    def _accept_rescue_candidate(self, unit, cand, mechanism, reason,
+                                 retry_count=0):
         """S30-47: the oversized rescues' SHARED accept machinery
         (verify + strictness + the records) — the decomposed resolve
         and the delete-rewrite adjudication speak it. None-safe: a
@@ -20771,6 +20772,10 @@ attach_brief_advisory(prompt, _brief, _window)
             return None
         out = UnitOutcome(unit=unit, validation=val, attempts=[cand])
         out.accepted = cand
+        # every accept seat stamps the count: the feature vector and
+        # the memory record read it, and an unstamped accept reports
+        # "accepted in 0 retries" (the no-progress rescue's own law)
+        out.retry_count = retry_count
         self._record_resolution_attempt(
             out, mechanism=mechanism, candidate=cand,
             validation=val, decision="accept", reason=reason)
@@ -21180,6 +21185,7 @@ attach_brief_advisory(prompt, _brief, _window)
 
     def _empty_fast_fail_recovery(
         self, unit: ConflictUnit, failed: "CandidateResolution",
+        retry_count: int = 0,
     ) -> "UnitOutcome | None":
         """Deterministic recovery after a first empty LLM response.
 
@@ -21241,6 +21247,10 @@ attach_brief_advisory(prompt, _brief, _window)
             outcome = UnitOutcome(
                 unit=unit, validation=validation, attempts=[failed, cand])
             outcome.accepted = cand
+            # every accept seat stamps the count: the feature vector and
+            # the memory record read it, and an unstamped accept reports
+            # "accepted in 0 retries" (the no-progress rescue's own law)
+            outcome.retry_count = retry_count
             self._record_resolution_attempt(
                 outcome, mechanism="empty_fast_fail",
                 candidate=cand, validation=validation,
@@ -21346,6 +21356,9 @@ attach_brief_advisory(prompt, _brief, _window)
                         _outcome_p2.attempts = [_wf_cand]
                         _outcome_p2.mechanism = "p2_whole_side_fallback"
                         _outcome_p2.validation = _val_p2
+                        # every accept seat stamps the count (the
+                        # no-progress rescue's own law)
+                        _outcome_p2.retry_count = retry_count
                         self._record_resolution_attempt(
                             _outcome_p2,
                             mechanism="p2_whole_side_fallback",
@@ -21574,7 +21587,8 @@ attach_brief_advisory(prompt, _brief, _window)
         self._step_preservation_stash.pop(unit.unit_id, None)
         return outcome
 
-    def _accept_r3(self, unit, candidate, validation, context):
+    def _accept_r3(self, unit, candidate, validation, context,
+                   retry_count=0):
         """Accept an R3 best-of-N winning candidate.
 
         RR29-33: accept-path symmetry — the strictness consult the
@@ -21598,6 +21612,10 @@ attach_brief_advisory(prompt, _brief, _window)
         outcome.attempts = [candidate]
         outcome.validation = validation
         outcome.mechanism = "r3_best_of_n"
+        # every accept seat stamps the count: the feature vector and
+        # the memory record read it, and an unstamped accept reports
+        # "accepted in 0 retries" (the no-progress rescue's own law)
+        outcome.retry_count = retry_count
         self._record_resolution_attempt(
             outcome, mechanism="r3_best_of_n",
             candidate=candidate, validation=validation,
@@ -23111,7 +23129,8 @@ attach_brief_advisory(prompt, _brief, _window)
                         self._try_delete_rewrite_adjudication(
                             unit, outcome),
                         "delete_rewrite_adjudication",
-                        "oversized: delete-vs-rewrite adjudicated")) \
+                        "oversized: delete-vs-rewrite adjudicated",
+                        retry_count=retry_count)) \
                         is not None:
                     return _dra
                 # IC-ASYM-NO-LLM (TRIAL-R62): the composition gap the
@@ -23127,7 +23146,8 @@ attach_brief_advisory(prompt, _brief, _window)
                             unit, outcome, essential_t, available_t),
                         "asym_era_take",
                         "oversized: era-voted side take "
-                        "(asym composition)")) is not None:
+                        "(asym composition)",
+                        retry_count=retry_count)) is not None:
                     return _aet
                 return outcome
 
@@ -23356,7 +23376,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     # to the normal feedback-retry loop (the policy
                     # tightened the accept, it never relaxes a retry).
                     _r3_outcome = self._accept_r3(
-                        unit, _r3_pair[0], _r3_pair[1], context)
+                        unit, _r3_pair[0], _r3_pair[1], context,
+                        retry_count=retry_count)
                     if _r3_outcome is not None:
                         return _r3_outcome
             # Surface a retrieval failure as an advisory (#idea 4): the context
@@ -23459,6 +23480,14 @@ attach_brief_advisory(prompt, _brief, _window)
                                 cegis_cap_reached=False)
                             if (_dco := self._accept_decomposed_resolve(
                                     unit)) is not None:
+                                # every accept seat stamps the count —
+                                # the decomposed accept minted this
+                                # outcome attempt-blind, and THIS site
+                                # runs in-loop where the count can
+                                # exceed zero (the pre-construction
+                                # twin sits at attempt zero, where the
+                                # helper's default is the truth)
+                                _dco.retry_count = retry_count
                                 return _dco
                             outcome.escalated = True
                             outcome.retry_count = retry_count
@@ -24848,7 +24877,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     step_index=self.step, path=unit.path, unit_id=unit.unit_id,
                 )
                 _ef = (
-                    self._empty_fast_fail_recovery(unit, cand)
+                    self._empty_fast_fail_recovery(unit, cand,
+                                                   retry_count=retry_count)
                 )
                 if _ef is not None:
                     return _ef

@@ -234,3 +234,165 @@ def test_rollback_skips_the_restage_of_a_refused_restore(tmp_path):
         assert rollbacks[0]["restore_failed"] == ["lib.py"]
     finally:
         target.chmod(0o644)
+
+
+# --- the rescue-accept helpers stamp the retry count ------------------
+#
+# The unit loop's accept seats stamp outcome.retry_count (the feature
+# vector and the memory record read it — an unstamped accept reports
+# "accepted in 0 retries"). The rescue-accept helpers minted their
+# outcomes without the stamp, and one of their callers — the
+# post-construction oversized check — fires in-loop where the count
+# can exceed zero.
+
+def _accept_orch():
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.step = 0
+
+    class _Journal:
+        def emit(self, name, payload=None, **kw):
+            pass
+
+    orch.journal = _Journal()
+    orch.verification = NS(verify=lambda unit, cand: NS(
+        passed=True, hard_failures=[]))
+    orch.git = NS(repo="/tmp/nowhere")
+    orch._strictness_blocks_pre_llm = (
+        lambda unit, cand, val, mechanism: False)
+    orch._journal_validation = lambda *a, **kw: None
+    return orch
+
+
+def _accept_unit():
+    return NS(path="lib.py", unit_id="lib.py:1",
+              base=NS(text=""), current=NS(text="body_one()"),
+              replayed=NS(text="body_two()"), marker_span=(1, 2),
+              original_worktree_text="")
+
+
+def _accept_cand(unit):
+    from capybase.conflict_model import CandidateResolution
+    return CandidateResolution(
+        candidate_id=f"{unit.unit_id}:rescue", unit_id=unit.unit_id,
+        model_name="rescue", prompt_version="v1",
+        resolved_text="body_one()\n")
+
+
+def test_rescue_candidate_accept_stamps_the_count():
+    orch = _accept_orch()
+    unit = _accept_unit()
+    out = orch._accept_rescue_candidate(
+        unit, _accept_cand(unit), "mech", "why", retry_count=2)
+    assert out is not None and out.retry_count == 2
+
+
+def test_r3_accept_stamps_the_count():
+    orch = _accept_orch()
+    unit = _accept_unit()
+    out = orch._accept_r3(
+        unit, _accept_cand(unit), NS(passed=True, hard_failures=[]),
+        None, retry_count=3)
+    assert out is not None and out.retry_count == 3
+
+
+def test_empty_fast_fail_accepts_stamp_the_count():
+    orch = _accept_orch()
+    unit = _accept_unit()
+    # P1 arm: the single-side fallback accepts (verify passes).
+    out = orch._empty_fast_fail_recovery(unit, NS(), retry_count=4)
+    assert out is not None and out.retry_count == 4
+
+    # P2 arm: both single sides fail, the whole-file side accepts.
+    orch.verification = NS(
+        verify=lambda unit, cand: NS(passed=False, hard_failures=[]),
+        verify_file=lambda *a, **kw: NS(passed=True, hard_failures=[]))
+    orch._micro_stage_sides = lambda path: (
+        {"current": "side_body()\n", "replayed": "side_body()\n"}, "")
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="lib.py", language="python",
+        conflict_type="UU", unit_id="lib.py:1",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="body_one()"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="body_two()"),
+        original_worktree_text="", marker_span=None)
+    out = orch._empty_fast_fail_recovery(unit, NS(), retry_count=5)
+    assert out is not None and out.retry_count == 5
+
+
+def test_oversized_retry_accept_stamps_the_loop_count(tmp_path):
+    """The corner: a RETRY whose prompt outgrows the window lands on the
+    post-construction oversized check, and its decomposed-resolve accept
+    returned the helper's outcome with retry_count == 0 — accepted in 0
+    retries for an outcome produced on a retry."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for cmd in (["init", "-q", "-b", "main"],
+                ["config", "user.email", "t@t"],
+                ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", str(repo), *cmd], check=True)
+    (repo / "a.c").write_text("int x = 1;\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "a.c"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "init"],
+                   check=True)
+
+    from capybase.config import Config
+    from capybase.conflict_model import CandidateResolution, ConflictSide, \
+        ConflictUnit
+
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.model.context_window = 8192
+    cfg.journal.enabled = False
+    cfg.journal.store_prompts = False
+    cfg.future.enable_source_portfolio = False
+
+    builds = {"n": 0}
+
+    class _FakeEngine:
+        config = cfg.model
+
+        def build_attempt_prompt(self, unit, context, **kw):
+            builds["n"] += 1
+            if builds["n"] == 1:
+                return ("resolve the unit", "v1", [])
+            return ("word " * 12000, "v1", [])   # oversized on the retry
+
+        def propose(self, unit, context, **kw):
+            return [CandidateResolution(
+                candidate_id=f"{unit.unit_id}:bad", unit_id=unit.unit_id,
+                model_name="fake", resolved_text="<<<<<<< HEAD\n",
+                prompt_version="v1")]
+
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=_FakeEngine())
+    orch.step = 1
+    orch.journal.store_prompt = lambda *a, **kw: None
+    orch._try_structural_resolve = lambda unit: None
+    orch._try_combination_search = lambda unit: None
+    orch._try_test_gated_side = lambda unit: None
+    orch._try_block_capture = lambda unit: None
+
+    unit = ConflictUnit(
+        session_id=orch.session_id, step_index=1, path="a.c",
+        language="c", conflict_type="UU", unit_id="a.c:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int x = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="int x = 2;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="int x = 3;\n"),
+        original_worktree_text="int x = 2;\n", marker_span=(0, 1))
+
+    from capybase.unit_outcomes import UnitOutcome
+    stub = UnitOutcome(unit=unit, accepted=NS())
+    orch._accept_decomposed_resolve = lambda unit: stub
+
+    outcome = orch._resolve_unit(unit)
+    assert outcome is stub
+    assert builds["n"] >= 2          # the oversized guard fired on a retry
+    assert outcome.retry_count == 1  # the loop's count, not 0
