@@ -457,10 +457,12 @@ model has global entity awareness. LSP diagnostics (`rust-analyzer`,
 
 C/C++ whole-tree builds are non-uniform (no single `cargo check` equivalent),
 so the build command is user-supplied per repo via `[tests] pre_continue`
-(e.g. `make -j4`, `cmake --build build`, `./configure && make`). When the
-build command can't complete (missing autotools macros, no compiler), the gate
-falls back to per-unit `gcc -fsyntax-only` and never falsely rejects a correct
-merge on an infrastructure failure.
+(e.g. `make -j4`, `cmake --build build`, `./configure && make`), or the repo's
+`compile_commands.json` stands in for it. When the build machinery itself dies
+(missing autotools macros, a broken toolchain), no verdict is reached: a
+single-file parse still runs as a syntax check — it reports a parse failure,
+and nothing more — and the candidate is held for review rather than passed or
+failed on the infrastructure.
 
 ### Reasoning models
 

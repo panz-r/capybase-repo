@@ -527,6 +527,23 @@ def test_verify_file_c_unbalanced_braces_get_rich_diagnostic(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+def test_verify_file_c_a_pre_check_without_a_compiler_is_skipped(tmp_path, monkeypatch):
+    """A build command stands, and the compiler the syntax pre-check would
+    use cannot be resolved. The pre-check cannot run, and that is not a
+    verdict against the buffer: it is skipped and the build decides. It
+    used to fail the buffer here — a correct merge rejected because a
+    pre-check's tool was missing while the real oracle stood ready."""
+    import capybase.adapters.lsp as lsp_mod
+    monkeypatch.setattr(lsp_mod, "_resolve", lambda cmd: None)
+    conflict = "<<<<<<< H\n=======\n>>>>>>> b\nint main(void) { return 0; }\n"
+    eng = VerificationEngine.default(ValidationConfig(cc_build_command="true"))
+    res = eng.verify_file(
+        "src/main.c", "c", conflict, [((0, 2), "")], repo_root=str(tmp_path))
+    assert res.passed, [f.message for f in res.hard_failures]
+    assert res.features["syntax_passed"] is True
+    assert res.features["syntax_tool"] == "cc_build_command"
+
+
 @skip_no_gcc
 def test_verify_file_c_build_command_passes(tmp_path):
     """When cc_build_command is set, verify_file runs it (not standalone gcc).

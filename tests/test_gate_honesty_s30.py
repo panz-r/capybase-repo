@@ -123,11 +123,13 @@ def _engine(events) -> VerificationEngine:
 _CODE = "int main(void) { return 0; }\n"
 
 
-def test_libtool_death_abstains_and_falls_to_parse(monkeypatch):
+def test_libtool_death_abstains_and_no_verdict_is_stamped(monkeypatch):
     """The complete-when leg 1: a build dying on the libtool signature
     yields the environmental class — no hard failure, the gate-infra
     event journaled with the verbatim reason, the abstention recorded in
-    features, the census probe outcome infra_abstain."""
+    features, the census probe outcome infra_abstain. The single-file
+    parse that runs in the build's place is a syntax check: a clean one
+    leaves the outcome unknown."""
     import capybase.verification as V
 
     events: list = []
@@ -142,9 +144,13 @@ def test_libtool_death_abstains_and_falls_to_parse(monkeypatch):
     assert r.features.get("build_infra_abstain") == "libtool_version_mismatch"
     assert "Version mismatch error" in r.features.get(
         "build_infra_evidence", "")
-    # The parse oracle DID run and passed — recorded honestly, not as a
-    # build pass.
-    assert r.features.get("syntax_passed") is True
+    # The single-file parse ran and was clean — and that is no verdict. It
+    # saw one file under no project flags; the build that says whether the
+    # file builds here never read a source line. No syntax_passed is
+    # stamped (the clean parse used to be recorded as the pass) and the
+    # outcome is unknown: the candidate is held for review, not accepted.
+    assert "syntax_passed" not in r.features
+    assert r.features.get("syntax_outcome") == "unknown"
     infra = [p for e, p in events if e == "gate_infra_abstain"]
     assert infra and infra[0]["signature"] == "libtool_version_mismatch"
     assert infra[0]["site"] == "whole_file_build"

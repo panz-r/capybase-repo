@@ -233,10 +233,13 @@ def test_rr39_22_abstain_vanish_is_unknown_not_pass(monkeypatch, tmp_path):
     assert r.features.get("syntax_outcome") == "unknown"
 
 
-def test_rr39_22_abstain_with_real_parse_still_passes(monkeypatch, tmp_path):
-    """Control (the s30-4a fixture's own contract, unchanged): when the
-    fallback compiler DOES run and the parse passes, the abstention
-    records the honest pass."""
+def test_rr39_22_abstain_with_clean_parse_is_unknown_too(monkeypatch, tmp_path):
+    """The control beside the vanish arm: when the compiler DOES run and
+    the single-file parse is clean, the abstention still records no
+    verdict. A clean parse says one file parses alone under no project
+    flags; it is not the answer to whether the file builds here, and the
+    build that would answer it died. (It used to be stamped as the
+    honest pass.)"""
     import capybase.verification as V
 
     eng = _engine()
@@ -249,4 +252,5 @@ def test_rr39_22_abstain_with_real_parse_still_passes(monkeypatch, tmp_path):
     r = eng.verify_file(
         "main.c", "c", _code, [], repo_root=str(tmp_path), whole_text=_code)
     assert r.passed
-    assert r.features.get("syntax_passed") is True
+    assert "syntax_passed" not in r.features
+    assert r.features.get("syntax_outcome") == "unknown"

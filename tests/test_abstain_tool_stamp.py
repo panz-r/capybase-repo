@@ -1,10 +1,9 @@
-"""Pins: the infra-abstain path records the oracle that ACTUALLY
-decided. The whole-file C build stamps ``syntax_tool`` before running;
-when the build machinery dies and the gate abstains to the standalone
-fallback, that pre-build stamp would read in the journal as a build
-verdict and would exclude the abstain world from the repair-damage
-revert (which skips exactly the build stamp, on the premise that the
-build gate applies the identical tolerances)."""
+"""Pins: the infra-abstain path records what ACTUALLY ran. The
+whole-file C build stamps ``syntax_tool`` before running; when the
+build machinery dies and the single-file syntax check runs in its
+place, that pre-build stamp would read in the journal as a build
+verdict. The check is no oracle: its clean parse is no verdict, and
+the gate records the outcome as unknown rather than a pass."""
 
 from __future__ import annotations
 
@@ -38,11 +37,12 @@ def _engine(events) -> VerificationEngine:
     return eng
 
 
-def test_abstain_stamps_the_oracle_that_decided(monkeypatch):
-    """On the abstain path the standalone fallback decides the verdict,
-    so the deciding-oracle stamp is the fallback's — not the build
-    command's. A machinery-death build whose fallback parse passes must
-    not journal the build as its oracle."""
+def test_abstain_stamps_what_ran_and_withholds_a_verdict(monkeypatch):
+    """On the abstain path only the single-file syntax check ran, so the
+    tool stamp names it — not the build command. A machinery-death build
+    whose parse is clean must not journal the build as its oracle, and
+    must not stamp the parse's pass as the verdict either: nothing
+    decided whether the file builds here."""
     import capybase.verification as V
 
     events: list = []
@@ -59,3 +59,5 @@ def test_abstain_stamps_the_oracle_that_decided(monkeypatch):
     assert r.passed, "machinery death must never reject the merge"
     assert r.features.get("build_infra_abstain") == "ltmain_missing"
     assert r.features.get("syntax_tool") == "standalone_gcc"
+    assert "syntax_passed" not in r.features
+    assert r.features.get("syntax_outcome") == "unknown"

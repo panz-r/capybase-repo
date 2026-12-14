@@ -11143,53 +11143,59 @@ class VerificationEngine:
                 _all_real_errors: list[str] = []
                 _build_env = _ccache_env()
 
-                def _syntax_only_fallback(reason: str) -> tuple[bool, str]:
-                    """Standalone gcc -fsyntax-only parse of ``whole``.
+                def _single_file_syntax_check(
+                    reason: str, text: str | None = None,
+                ) -> tuple[bool, bool, str]:
+                    """One ``-fsyntax-only`` parse of a single file: the
+                    buffer, or ``text`` when given. Returns ``(failed,
+                    ran, message)``.
 
-                    Shared by the timeout path and the degraded-session
-                    skip: strictly less authoritative than a full build
-                    (no sibling #include resolution) but completes in
-                    seconds and never rejects on infrastructure.
+                    A SYNTAX CHECK, never the verdict. It compiles one
+                    file with no project flags, so it owns only what a
+                    parse can own: the tolerances below set aside what
+                    the missing translation unit explains, and its PASS
+                    is not evidence that the file builds — the caller
+                    that stands behind a build lets the build decide.
+                    When no compiler can be run, ``ran`` is False and
+                    nothing is concluded either way.
+
                     Pre-existing parse errors (the sqlite-0039 lemon-
                     template class) are excused when the ORIGINAL
                     conflicted text fails identically — the merge
                     introduced nothing.
                     """
                     from capybase.adapters.lsp import _resolve as _resolve_cc_fb
+                    _text = whole if text is None else text
                     _cc_name_fb, _std_fb, _suffix_fb = _cc_fallback_profile(
-                        language, path, whole, self.config)
+                        language, path, _text, self.config)
                     _cc_fb = _resolve_cc_fb(_cc_name_fb)
                     if _cc_fb is None:
-                        return False, f"{reason}: no fallback compiler"
+                        return False, False, (
+                            f"{reason}: no compiler for the syntax check")
                     _inc_fb = [str(repo_root)]
                     _fdir = (Path(repo_root) / path).parent
                     if str(_fdir) != str(repo_root):
                         _inc_fb.append(str(_fdir))
                     try:
                         ok_fb, msg_fb = _compile_ccs(
-                            whole, cc_path=_cc_fb, std=_std_fb,
+                            _text, cc_path=_cc_fb, std=_std_fb,
                             suffix=_suffix_fb, include_paths=_inc_fb,
                         )
                     except FileNotFoundError:
-                        # RR39-22: the s27-72 UNKNOWN contract reaches
-                        # the fallback's own vanish arm — the bare True
-                        # stamped syntax_passed=True for an oracle that
-                        # never ran (the resolve-failure twin one arm
-                        # above already declines with False). Not a
-                        # failure (the parse never rejected the text),
-                        # never a pass. When the full build then runs
-                        # and delivers its own verdict, the reset at
-                        # the verdict stamp supersedes this unknown.
-                        nonlocal _cc_syntax_unknown
-                        _cc_syntax_unknown = True  # UNKNOWN is not pass
-                        return True, "fallback compiler not available"
+                        # the compiler vanished between resolve and run:
+                        # the check did not run, so it concludes nothing
+                        # (neither a failure nor a pass)
+                        return False, False, (
+                            "compiler vanished before the syntax check")
                     if not ok_fb and _CCS_SEMANTIC_RE.search(msg_fb):
-                        return True, (f"cc fallback: semantic pattern skipped "
-                                      f"({msg_fb[:50]})")
-                    # this standalone parse adds no -Werror itself: only an
+                        return False, True, (
+                            f"syntax check: semantic pattern skipped "
+                            f"({msg_fb[:50]})")
+                    # this parse adds no -Werror itself: only an
                     # explicit [-Werror=…] tag is a promotion here
                     if not ok_fb and _is_cc_werror_warning(msg_fb):
-                        return True, f"cc fallback: -Werror skipped ({msg_fb[:50]})"
+                        return False, True, (
+                            f"syntax check: -Werror skipped ({msg_fb[:50]})")
                     if not ok_fb and original:
                         # sqlite-0039 (lemon-template class): the file is
                         # not valid C by construction; the ORIGINAL
@@ -11204,10 +11210,10 @@ class VerificationEngine:
                         _fl = _first_error_line(msg_fb)
                         if (not _bok and _fl
                                 and _first_error_line(_bmsg) == _fl):
-                            return True, (
-                                f"cc fallback: pre-existing parse error "
+                            return False, True, (
+                                f"syntax check: pre-existing parse error "
                                 f"excused ({_fl[:50]})")
-                    return ok_fb, msg_fb
+                    return (not ok_fb), True, msg_fb
 
                 # S30-240: the build-timeout system is REMOVED — no
                 # project-independent cap can know whether a tree
@@ -11236,19 +11242,24 @@ class VerificationEngine:
                     proc = None
                     # S28-345: sequenced syntax-first arbitration — a
                     # buffer that does not PARSE will not compile; the
-                    # seconds-cheap standalone check runs BEFORE the
-                    # first full build of this content (the ordering
+                    # seconds-cheap single-file syntax check runs BEFORE
+                    # the first full build of this content (the ordering
                     # optimization survives the timeout removal — it
-                    # saves a build, not a cap).
+                    # saves a build, not a cap). Its pass decides
+                    # nothing: the build below judges the buffer. A check
+                    # that cannot run is skipped, never held against the
+                    # buffer — the build decides then too.
                     if (self.config.enable_syntax_preflight
                             and not target_tmpl):
-                        _pf_ok, _pf_msg = _syntax_only_fallback(
-                            "preflight")
-                        if not _pf_ok:
-                            # The fallback compiled the buffer from a
-                            # /tmp copy, so gcc names the tmp path. The
-                            # failed-proc tail localizes errors by file
-                            # stem — a tmp stem classifies as a SIBLING
+                        _pf_failed, _pf_ran, _pf_msg = (
+                            _single_file_syntax_check("pre-check"))
+                        _pf_ok = not _pf_failed
+                        if _pf_ran and not _pf_ok:
+                            # The check compiled the buffer from a
+                            # scratch copy, so gcc names the copy's
+                            # path. The failed-proc tail localizes
+                            # errors by file stem — a copy's stem
+                            # classifies as a SIBLING
                             # error and the verdict fails OPEN (passing a
                             # buffer that does not parse). Rewrite the
                             # location to the conflict file: the error IS
@@ -11265,7 +11276,7 @@ class VerificationEngine:
                         # state); this one raised AttributeError
                         # inside the try (only FileNotFoundError is
                         # caught downstream), crashing validation.
-                        if _bs is not None:
+                        if _pf_ran and _bs is not None:
                             _bs.record_probe(
                                 # RR29-55: the short-circuit leg never
                                 # ran the build — the probe records the
@@ -11277,7 +11288,7 @@ class VerificationEngine:
                                 "pass" if _pf_ok else "skip_syntax_failed",
                                 path=path, note="S28-345 preflight",
                                 errors=None if _pf_ok else _pf_view[:300])
-                        if not _pf_ok:
+                        if _pf_ran and not _pf_ok:
                             syntax_ok = False
                             # RR29-55: stamp the deciding oracle
                             features["syntax_tool"] = \
@@ -11405,32 +11416,45 @@ class VerificationEngine:
                                 # s29 ESCALATEs were exactly this class
                                 # (in-tree libtool 1.5.26 × host 2.5.4).
                                 # Not evidence about the merge: ABSTAIN —
-                                # no hard failure, fall to the standalone
-                                # parse (the timeout path's fallback),
-                                # journal gate-infra with the VERBATIM
-                                # reason (never laundered), and record
-                                # the abstention in features for the
-                                # acceptance/census readers. A parse
-                                # failure still hard-fails below: a
-                                # genuine parse error is
+                                # no hard failure; journal gate-infra
+                                # with the VERBATIM reason (never
+                                # laundered), and record the abstention
+                                # in features for the acceptance/census
+                                # readers. The single-file syntax check
+                                # runs in the build's place, as a check
+                                # and nothing more: its parse failure is
                                 # merge-attributable whatever the
-                                # machinery did.
+                                # machinery did (a hard failure below);
+                                # its clean parse says that one file
+                                # parses alone under no project flags —
+                                # not that it builds here. No verdict was
+                                # reached, so none is stamped:
+                                # syntax_passed is withheld and the
+                                # outcome is unknown (the candidate is
+                                # held for review, never accepted on the
+                                # parse's word).
                                 _sig, _sig_ev = _infra
                                 _build_infra_abstain = _sig
                                 features["build_infra_abstain"] = _sig
                                 features["build_infra_evidence"] = _sig_ev
-                                syntax_ok, _infra_fb = (
-                                    _syntax_only_fallback(
-                                        f"build machinery failure "
-                                        f"({_sig})"))
-                                # The build did not decide — the
-                                # standalone fallback did. Re-stamp the
-                                # deciding oracle: the pre-build stamp
+                                # (the middle slot — whether the check
+                                # ran — is not read: a clean parse and
+                                # no parse at all leave the same unknown)
+                                _abs_failed, _abs_ran, _infra_fb = (
+                                    _single_file_syntax_check(
+                                        f"build machinery failure ({_sig})"))
+                                syntax_ok = not _abs_failed
+                                if not _abs_failed:
+                                    # UNKNOWN is not pass: nothing decided
+                                    # whether the file builds here. The
+                                    # tail withholds syntax_passed on
+                                    # this flag.
+                                    _cc_syntax_unknown = True
+                                # The build did not decide — nothing did.
+                                # Re-stamp the tool: the pre-build stamp
                                 # would read in the journal as a build
                                 # verdict on a tree the build never
-                                # judged, and would exclude this world
-                                # from the repair-damage revert (which
-                                # skips exactly the build stamp).
+                                # judged.
                                 features["syntax_tool"] = "standalone_gcc"
                                 msg = (
                                     f"build: infrastructure signature "
