@@ -1146,8 +1146,9 @@ def fingerprint_region(
 # Token-set Jaccard floor for pairing an entity across names when the body is
 # NOT exactly equal (a rename WITH a small edit, e.g. a renamed fn whose body
 # also gained a line). Exact body-content equality always pairs first (the strong
-# signal from structural_resolver._detect_renames); this is the fallback for
-# near-equal bodies. Tuned conservatively — too low conflates distinct entities.
+# signal from this module's own detect_renames_2way call, above); this is the
+# fallback for near-equal bodies. Tuned conservatively — too low conflates
+# distinct entities.
 _RENAME_BODY_JACCARD_THRESHOLD = 0.80
 
 # Mid-band embedding similarity needs a corroborating signal: a body Jaccard
