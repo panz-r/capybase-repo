@@ -5820,8 +5820,10 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     do the same setup — the only code that previously differed between their
     ~40-line preambles was whitespace and comment wording. This consolidates it:
 
-      1. Guard: structural parser available, language is python/rust, an
-         enclosing container is known.
+      1. Guard: structural parser available, the language is one of
+         ``_ENTITY_MERGE_LANGUAGES``, and a container comes from the
+         metadata's ``enclosing_node_text`` or, when the metadata has
+         none, from current's own text.
       2. Enumerate entities (base/current/replayed), descending into the
          container body when the top-level enumeration returned only the
          container itself.
