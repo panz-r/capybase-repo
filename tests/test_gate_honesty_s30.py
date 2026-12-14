@@ -107,7 +107,12 @@ def test_autotools_sibling_signatures():
 # ---------------------------------------------------------------------------
 
 def _engine(events) -> VerificationEngine:
-    eng = VerificationEngine.default(ValidationConfig())
+    # these pins exercise the BUILD oracle's honesty (abstention, libtool
+    # death, the parse-failure hard fail) — the sequenced preflight would
+    # retire the build before it runs on a parse-failed buffer, so the
+    # pin says the preflight is off
+    eng = VerificationEngine.default(
+        ValidationConfig(enable_syntax_preflight=False))
     eng.config.cc_build_command = "make -j4"
     eng.config.require_syntax_if_supported = True
     eng.build_state = BuildStateTracker(

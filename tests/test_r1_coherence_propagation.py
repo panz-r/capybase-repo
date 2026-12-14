@@ -477,8 +477,11 @@ def test_repair_damage_revert_never_reverses_a_project_build_failure(tmp_path):
         import pytest
         pytest.skip("false not available")
     from capybase.verification import VerificationEngine, ValidationConfig
+    # the pin exercises the project build as the deciding oracle; the
+    # sequenced preflight would retire the build on a parse-failed buffer
     eng = VerificationEngine.default(
-        ValidationConfig(cc_build_command="false"))
+        ValidationConfig(cc_build_command="false",
+                         enable_syntax_preflight=False))
     res = eng.verify_file(
         "src/f.c", "c", _C_DEAD_BRANCH_ORIG,
         [(_span(_C_DEAD_BRANCH_ORIG), "    return n + 1;\n")],

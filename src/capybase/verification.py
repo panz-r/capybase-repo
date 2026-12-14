@@ -202,14 +202,15 @@ class ValidationConfig:
     cc_build_command: str = ""
     # S28-345 sequenced syntax-first preflight (mirrors config.ValidationConfig
     # — the config twin is the LIVE flag, default True since the pilot
-    # graduated; this bridge target defaults False and is populated from the
-    # twin by from_dict, so an unbridged construction reads OFF). A
+    # graduated; this mirror declares the SAME default, so an unbridged
+    # construction reads what a real session reads — the bridge always
+    # writes the live value anyway). A
     # parse-failed C/C++ buffer retires its first full-build window without
     # the (retired 300s-cap) full build — builds run UNBOUNDED, S30-240.
     # NOTE: a field that exists only on config.py's
     # pydantic twin is silently dropped by from_dict
     # (tests/test_validation_bridge_parity_s28.py guards the set).
-    enable_syntax_preflight: bool = False
+    enable_syntax_preflight: bool = True
     # Clippy lint check (mirrors config.ValidationConfig; the live flags).
     enable_clippy: bool = False
     clippy_severity: str = "warning"
