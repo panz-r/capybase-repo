@@ -2917,11 +2917,14 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
     cur_mech = _is_mechanical_side(cur_ops, len(bt), base, current)
     rep_mech = _is_mechanical_side(rep_ops, len(bt), base, replayed)
     if cur_mech != rep_mech:
+        # the contract is the semantic text and the mechanical opcodes:
+        # the mechanical side's TEXT is never read below (its transforms
+        # are re-derived from mech_ops and applied to the OTHER side)
         if cur_mech:
-            mech_text, sem_text = current, replayed
+            sem_text = replayed
             mech_ops = cur_ops
         else:
-            mech_text, sem_text = replayed, current
+            sem_text = current
             mech_ops = rep_ops
         detected_transforms = _detect_lint_transforms_from_ops(
             mech_ops, bt)
