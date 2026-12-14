@@ -659,10 +659,13 @@ def _state_counts(diags, roots) -> dict:
 
 
 def _baseline_diagnostics(baseline: ValidationEvidence | None) -> tuple[Diagnostic, ...]:
-    """The baseline's diagnostic SET. A PASS outcome carries its parsed
-    diagnostics (warnings on a passing run are exactly the nonfatal
-    baseline state the ESCALATED comparison needs); an UNKNOWN outcome
-    proves nothing (None sentinel)."""
+    """The baseline's diagnostic SET (a None baseline answers ()).
+
+    The body carries no outcome law: an UNKNOWN baseline's diagnostics
+    come back like any other's. The UNKNOWN filter lives in the
+    caller's base selection, which drops such a baseline before this
+    runs (classify_delta) — a PASS baseline's parsed warnings are the
+    nonfatal state the ESCALATED comparison needs."""
     if baseline is None:
         return ()
     return baseline.diagnostics
