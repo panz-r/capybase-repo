@@ -261,8 +261,10 @@ def _substitution_candidates(cluster: RepairCluster, graph,
               if graph.files_defining_in_candidate(s)}
     if not viable:
         return []
-    if graph.files_defining(old) and not \
-            graph.files_defining_in_candidate(old):
+    # ``old`` is GONE from the candidate here (the GUARD above returned
+    # otherwise, and nothing since touches the graph) — so a target-side
+    # definition means the attributed edit removed it
+    if graph.files_defining(old):
         removed_base = (f"'{old}' was removed from the candidate by the "
                         f"attributed edit (target-side definition sites: "
                         f"{', '.join(sorted(graph.files_defining(old)))})")
