@@ -87,11 +87,10 @@ def _is_correct(candidate_text: str, expected: str) -> bool:
     # block's own edge char is a word char: normalization strips
     # whitespace, so a block with punctuation edges (`["core",...]`)
     # sits legitimately flush against surrounding words.
-    import re as _re
-    _pre = r"(?<![\w])" if _re.match(r"\w", norm_exp) else ""
-    _post = r"(?![\w])" if _re.search(r"\w$", norm_exp) else ""
-    if not _re.search(
-            _pre + _re.escape(norm_exp) + _post, norm_cand):
+    _pre = r"(?<![\w])" if re.match(r"\w", norm_exp) else ""
+    _post = r"(?![\w])" if re.search(r"\w$", norm_exp) else ""
+    if not re.search(
+            _pre + re.escape(norm_exp) + _post, norm_cand):
         return False
     return len(norm_cand) <= len(norm_exp) * 1.25 + 50
 

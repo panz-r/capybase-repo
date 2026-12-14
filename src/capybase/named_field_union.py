@@ -80,14 +80,13 @@ def _is_tuple_struct(header: str) -> bool:
     the paren scan. ``where`` is a reserved word in Rust: a bare
     lowercase ``where`` can only be the clause keyword, never an
     identifier in the head."""
-    import re as _re
-    stripped = _re.sub(r"<[^<>]*>", "", header)
+    stripped = re.sub(r"<[^<>]*>", "", header)
     while "<" in stripped and ">" in stripped:
-        stripped = _re.sub(r"<[^<>]*>", "", stripped)
+        stripped = re.sub(r"<[^<>]*>", "", stripped)
     if "struct" not in stripped:
         return False
     head = stripped.split("struct", 1)[1].split("{", 1)[0]
-    head_no_where = _re.split(r"\bwhere\b", head, maxsplit=1)[0]
+    head_no_where = re.split(r"\bwhere\b", head, maxsplit=1)[0]
     return "(" in head_no_where
 
 

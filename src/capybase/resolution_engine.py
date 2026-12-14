@@ -3949,7 +3949,6 @@ def _side_convention_note(unit, failures) -> str:
     Deterministic grep of the sides; same repair rounds (zero new model
     requests — the anti-S28-74: sharper evidence, not a bigger budget).
     """
-    import re as _re
     if not _SIDE_CONVENTION_ENABLED:
         return ""
     cur = unit.current.text or ""
@@ -3969,7 +3968,7 @@ def _side_convention_note(unit, failures) -> str:
     for f in failures:
         msg = getattr(f, "message", "") or ""
         for pat in _SIDE_SYMBOL_PATTERNS:
-            m = _re.search(pat, msg)
+            m = re.search(pat, msg)
             if m and m.group(1) not in syms:
                 syms.append(m.group(1))
     # S28-230: the grep runs on COMMENT-MASKED text (the canonical
@@ -3982,7 +3981,7 @@ def _side_convention_note(unit, failures) -> str:
     notes: list[str] = []
     one_sided: list[str] = []
     for sym in syms[:3]:
-        pat = _re.compile(rf"^.*\b{_re.escape(sym)}\b.*$", _re.MULTILINE)
+        pat = re.compile(rf"^.*\b{re.escape(sym)}\b.*$", re.MULTILINE)
 
         # RR39-28: pair per-occurrence on the SAME LINE INDEX — the
         # old zip(findall(masked), findall(raw)) misaligned the k-th
@@ -4040,7 +4039,6 @@ def _missing_symbol_decl_guard(failures) -> str:
     before the deterministic C1 injection (which knows the right shape)
     could land. The pipeline owns declarations; the model owns the merge.
     """
-    import re as _re
     from capybase.verification import RUST_NOT_FOUND_SYM
     syms: list[str] = []
     for f in failures:
@@ -4050,7 +4048,7 @@ def _missing_symbol_decl_guard(failures) -> str:
             r"[\'\"](\w+)[\'\"] undeclared",
             r"undeclared identifier [\'\"](\w+)[\'\"]",
         ):
-            for m in _re.finditer(pat, msg):
+            for m in re.finditer(pat, msg):
                 if m.group(1) not in syms:
                     syms.append(m.group(1))
         # S30-118: the rust shapes from THE ONE shared source. The
@@ -6944,7 +6942,6 @@ def _shattered_window_from_prompt(prompt: str) -> "tuple[int, int] | None":
     a multi-line error message can embed rustc/gcc caret diagnostics
     ('123 | code'), and a whole-prompt scan would take those for window
     edges."""
-    import re as _re
     # RR-N-09: anchor the fence search AFTER the window's marker line —
     # the error text renders BEFORE the window fence and can embed its
     # own ``` pair (rustc help-suggestion blocks), which the old
@@ -6956,11 +6953,11 @@ def _shattered_window_from_prompt(prompt: str) -> "tuple[int, int] | None":
     # names a located line, and the one that says none was named
     _anchor = _text.find("(line numbers are from your previous output)")
     _scope = _text[_anchor:] if _anchor >= 0 else _text
-    fence = _re.search(r"```.*?```", _scope, _re.S)
+    fence = re.search(r"```.*?```", _scope, re.S)
     if fence is None:
         return None
     nums = [int(m.group(1)) for m in
-            _re.finditer(r"^\s*(\d{1,6})\|", fence.group(0), _re.M)]
+            re.finditer(r"^\s*(\d{1,6})\|", fence.group(0), re.M)]
     if not nums:
         return None
     return nums[0] - 1, nums[-1]  # 1-based inclusive -> 0-based [lo, hi)
@@ -7001,7 +6998,6 @@ def _apply_shattered_window(cand, prev_candidate, prompt: str):
     if not prev_lines or lo < 0 or hi < lo or lo >= len(prev_lines):
         return cand
     hi = min(hi, len(prev_lines))
-    import re as _re
     # RR7-36: the answer's trailing-"" split element is the join
     # model's TERMINATOR, not always an artifact — the RR3-14/RR4-16
     # context law through the ONE shared helper (never splitlines':
@@ -7011,7 +7007,7 @@ def _apply_shattered_window(cand, prev_candidate, prompt: str):
     # runs to the previous candidate's end (it IS the file terminator).
     from capybase.adapters.parsers import _resolved_splice_lines
     ans_lines = [
-        _re.sub(r"^\s*\d{1,6}\| ?", "", ln)
+        re.sub(r"^\s*\d{1,6}\| ?", "", ln)
         for ln in _resolved_splice_lines(
             cand.resolved_text or "", followed=bool(prev_lines[hi:]))]
     new_text = "\n".join(prev_lines[:lo] + ans_lines + prev_lines[hi:])
@@ -7084,7 +7080,6 @@ def build_shattered_repair_prompt(
     re-looping) the whole merge. For redis-0052's class — true looping
     where temperature alone does not break the cycle.
     """
-    import re as _re
 
     cand_text = candidate.resolved_text or ""
     lines = cand_text.split("\n")
@@ -7117,7 +7112,7 @@ def build_shattered_repair_prompt(
         # the coordinate form found nothing, so prose never preempts a
         # real gcc/rustc coordinate on a later failure.
         for f in failures:
-            m = _re.search(r"\bline\s+(\d+)\b", getattr(f, "message", "") or "")
+            m = re.search(r"\bline\s+(\d+)\b", getattr(f, "message", "") or "")
             if m:
                 err_line = int(m.group(1)) - 1
                 err_msg = f.message

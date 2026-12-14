@@ -9,7 +9,6 @@ monkeypatch seams that resolve through orchestrator's globals).
 """
 
 from __future__ import annotations
-import re as _fixit_re_mod  # the block's own alias (moved with it)
 
 from capybase.context_builder import _parse_failure_line
 import re
@@ -504,16 +503,15 @@ def _failures_shape_is_type_only(failures) -> bool:
     one shape, so the FIRST-named symbol's shape is the round's routing
     fact (the symbol the rungs would act on). Quote-normalized (the
     S28-327 lesson)."""
-    import re as _re_sh
-    _type_re = _re_sh.compile(
+    _type_re = re.compile(
         r"['\u2018](\w+)['\u2019] does not name a type")
     _other_res = (
         # gcc QUOTES the symbol: 'cache' was not declared in this scope
-        _re_sh.compile(r"\b(\w+)['\u2019]? was not declared in this scope"),
-        _re_sh.compile(r"['\u2018](\w+)['\u2019] is not a member of"),
-        _re_sh.compile(r"no member named ['\u2018]?(\w+)"),
-        _re_sh.compile(r"use of undeclared identifier ['\u2018]?(\w+)"),
-        _re_sh.compile(r"unknown type name ['\u2018]?(\w+)"),
+        re.compile(r"\b(\w+)['\u2019]? was not declared in this scope"),
+        re.compile(r"['\u2018](\w+)['\u2019] is not a member of"),
+        re.compile(r"no member named ['\u2018]?(\w+)"),
+        re.compile(r"use of undeclared identifier ['\u2018]?(\w+)"),
+        re.compile(r"unknown type name ['\u2018]?(\w+)"),
     )
     for f in failures:
         msg = (getattr(f, "message", "") or "").replace(
@@ -533,7 +531,6 @@ def _failures_name_compiler_absent_member(failures):
     target class (redis-0032 never fired). Returns (symbol, suggestion)
     — suggestion is gcc's "did you mean 'N'" rename hint when present —
     or (None, None)."""
-    import re as _re_t
     seen: list[tuple[str, str]] = []
     for f in failures:
         # S28-327: gcc's in-tree diagnostics quote with U+2018/U+2019 —
@@ -546,16 +543,16 @@ def _failures_name_compiler_absent_member(failures):
         msg = msg.replace("\u2018", "'").replace("\u2019", "'")
         if not any(pat in msg for pat in _TA_SYMBOL_PATTERNS):
             continue
-        m = (_re_t.search(r"named\s+[\u2018']([A-Za-z_]\w*)", msg)
-             or _re_t.search(r"call to\s+[\u2018']([\w:]+)", msg)
-             or _re_t.search(r"[\u2018']([A-Za-z_]\w*)[\u2019']? does not name", msg)
-             or _re_t.search(r"[\u2018']([A-Za-z_]\w*)[\u2019']? was not declared", msg))
+        m = (re.search(r"named\s+[\u2018']([A-Za-z_]\w*)", msg)
+             or re.search(r"call to\s+[\u2018']([\w:]+)", msg)
+             or re.search(r"[\u2018']([A-Za-z_]\w*)[\u2019']? does not name", msg)
+             or re.search(r"[\u2018']([A-Za-z_]\w*)[\u2019']? was not declared", msg))
         if not m:
             continue
         sym = m.group(1).split("::")[-1]
         if len(sym) < 4 or any(sym == s for s, _ in seen):
             continue
-        sug_m = _re_t.search(r"did you mean\s+[\u2018']([A-Za-z_]\w*)[\u2019']?", msg)
+        sug_m = re.search(r"did you mean\s+[\u2018']([A-Za-z_]\w*)[\u2019']?", msg)
         seen.append((sym, sug_m.group(1) if sug_m else ""))
     return (seen[0] if seen else (None, None))
 
@@ -579,9 +576,8 @@ def _exptok_variants(failures) -> list[tuple[str, int, int, str]]:
 
     Returns [] when no failure carries a covered expected-token shape.
     """
-    import re as _re_et
     for _f in failures:
-        _m = _re_et.search(
+        _m = re.search(
             r":(\d+):(\d+): error: expected "
             r"[\u2018']([^'\u2019]+)[\u2019'](.*)",
             getattr(_f, "message", "") or "")
@@ -762,7 +758,7 @@ def _failure_lines_out_of_span(
                 return False, lines
     return True, lines
 
-_FIXIT_RE = _fixit_re_mod.compile(
+_FIXIT_RE = re.compile(
     r'fix-it:"[^"]+":\{(\d+):(\d+)-(\d+):(\d+)\}:"(.*)"'
 )
 

@@ -115,7 +115,6 @@ def _manifest_codec():
     """The manifest-array codec (stage 3: the SWITCH — the engine is now
     the authoritative implementation; this codec was shadow-verified at
     6/6 agreement with the original inline lifecycle)."""
-    import re as _re
     from capybase.change_accounting import classify_channel as _cc
 
     class _ManifestCodec:
@@ -184,7 +183,7 @@ def _manifest_codec():
             # valid TOML, cargo-clean, the addition permanently lost
             # under an APPLIED certificate). Closes at the first
             # unquoted ']'.
-            arr_rx = (rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
+            arr_rx = (rf"^\s*[\"']?{re.escape(item_key)}[\"']?"
                       rf"\s*=\s*\["
                       rf"((?:[^\"\[\]]|\"[^\"]*\"|'[^']*')*)"
                       rf"\](?:\s*#.*)?$")
@@ -192,7 +191,7 @@ def _manifest_codec():
             off = 0
             for raw_line in text.splitlines(keepends=True):
                 line = raw_line.rstrip("\r\n")
-                m_old = _re.match(arr_rx, line)
+                m_old = re.match(arr_rx, line)
                 if m_old:
                     occs.append((off, line, m_old))
                 off += len(raw_line)
@@ -205,7 +204,7 @@ def _manifest_codec():
                 ctx_off = 0
                 for raw_ctx in context.splitlines(keepends=True):
                     ctx_line = raw_ctx.rstrip("\r\n")
-                    m_ctx = _re.match(arr_rx, ctx_line)
+                    m_ctx = re.match(arr_rx, ctx_line)
                     if m_ctx:
                         ctx_norms = {
                             _toml_array_item_norm(v)
@@ -258,8 +257,8 @@ def _manifest_codec():
                 # line anchor already refuses).
                 stripped = item.strip()
                 key = self._item_key(stripped)
-                key_rx = (_re.compile(
-                            rf"^\s*[\"']?{_re.escape(key)}[\"']?\s*=")
+                key_rx = (re.compile(
+                            rf"^\s*[\"']?{re.escape(key)}[\"']?\s*=")
                           if key else None)
                 # Presence is decided in the table the ADDITION
                 # targets: the context (the dropped side's manifest)
@@ -297,8 +296,8 @@ def _manifest_codec():
                     if any(ln.strip() == stripped
                            for ln in file_lines(text)):
                         return True
-                    return bool(key) and bool(_re.search(
-                        rf"(?m)^\s*[\"']?{_re.escape(key)}[\"']?\s*=",
+                    return bool(key) and bool(re.search(
+                        rf"(?m)^\s*[\"']?{re.escape(key)}[\"']?\s*=",
                         text))
                 off = 0
                 for raw_line in text.splitlines(keepends=True):
@@ -346,7 +345,7 @@ def _manifest_codec():
                 q = s[0]
                 end = s.find(q, 1)
                 return s[1:end] if end != -1 else ""
-            m = _re.match(r"\s*([\w.-]+)", s)
+            m = re.match(r"\s*([\w.-]+)", s)
             return m.group(1) if m else ""
 
         @staticmethod
@@ -388,17 +387,17 @@ def _manifest_codec():
             # RR20-22: the key may appear QUOTED in the text
             # ("serde_json" = {...}) — quote-optional on both sides of
             # the escaped key, unquoted shapes byte-identical.
-            pat = (rf"(?m)^\s*[\"']?{_re.escape(item_key)}[\"']?"
+            pat = (rf"(?m)^\s*[\"']?{re.escape(item_key)}[\"']?"
                    rf"\s*=\s*\{{"
                    rf"[^}}]*?features\s*=\s*\[([^\]]*)\]")
-            matches = list(_re.finditer(pat, text))
+            matches = list(re.finditer(pat, text))
             if not matches:
                 return None
             want_norms = {_toml_array_item_norm(v) for v in item_vals
                           if _toml_array_item_norm(v)}
             target_section = None
             if context:
-                for cm in _re.finditer(pat, context):
+                for cm in re.finditer(pat, context):
                     cm_norms = {
                         _toml_array_item_norm(v)
                         for v in _parse_toml_array_items(cm.group(1))}

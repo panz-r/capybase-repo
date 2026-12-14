@@ -13,7 +13,7 @@ from __future__ import annotations
 from capybase.conflict_model import CandidateResolution, ConflictUnit
 from capybase.unit_outcomes import UnitOutcome
 
-import re as _re_pat  # the block's own alias (moved with it)
+import re
 
 def _is_statement_line(line: str) -> bool:
     """Whether a line is a structurally-significant statement (not blank/comment).
@@ -193,7 +193,6 @@ def _overlap_is_actionable(overlap_lines: list[str]) -> bool:
     not a bare delimiter). Delimiter-only lines contribute to a multi-line
     overlap but don't independently authorize a transform.
     """
-    import re as _re
     nonblank = [l for l in overlap_lines if l.strip()]
     if len(nonblank) >= 2:
         return True
@@ -203,7 +202,7 @@ def _overlap_is_actionable(overlap_lines: list[str]) -> bool:
         # code line (``fn foo() {``, ``use std::io;``) from a bare delimiter
         # (``}``, ``};``, ``)``) or punctuation-only line.
         line = nonblank[0].strip()
-        return bool(_re.search(r"[A-Za-z_][A-Za-z0-9_]+", line))
+        return bool(re.search(r"[A-Za-z_][A-Za-z0-9_]+", line))
     return False
 
 def _find_core_line_span(
@@ -238,7 +237,7 @@ def _find_core_line_span(
                 best = i
     return best
 
-_TOKEN_RE_PAT = _re_pat.compile(r"[A-Za-z_]\w*|[0-9]+|\s+|[^\sA-Za-z0-9]+")
+_TOKEN_RE_PAT = re.compile(r"[A-Za-z_]\w*|[0-9]+|\s+|[^\sA-Za-z0-9]+")
 
 def _tokenize_for_pattern(text: str) -> list[str]:
     """Tokenize for pattern extraction (Summer's 4-category lossless tokenizer)."""
@@ -251,9 +250,9 @@ def _token_category(tok: str) -> str:
     punctuation kept verbatim. Two conflicts with the same structure but
     different variable names normalize to the same category sequence.
     """
-    if _re_pat.fullmatch(r"[A-Za-z_]\w*", tok):
+    if re.fullmatch(r"[A-Za-z_]\w*", tok):
         return "IDENT"
-    if _re_pat.fullmatch(r"[0-9]+", tok):
+    if re.fullmatch(r"[0-9]+", tok):
         return "NUM"
     if tok.strip() == "":
         return "WS"
@@ -632,7 +631,7 @@ def _extract_alternates(
     }
     return alternates, consensus
 
-_IDENT_TOKEN_RE = _re_pat.compile(r"\b[A-Za-z_]\w*\b")
+_IDENT_TOKEN_RE = re.compile(r"\b[A-Za-z_]\w*\b")
 
 
 def _ident_set_of(text: str) -> frozenset:
@@ -658,15 +657,14 @@ def _has_undeclared_side_local_identifier(
 
     Returns the undeclared identifier name, or None.
     """
-    import re as _re
     from collections import Counter as _Counter
     if not candidate:
         return None
-    _term_re = _re.compile(
-        r"^\s*(return|throw|break|continue)\s+(.+?);", _re.MULTILINE
+    _term_re = re.compile(
+        r"^\s*(return|throw|break|continue)\s+(.+?);", re.MULTILINE
     )
-    _ident_re = _re.compile(r"[A-Za-z_]\w*")
-    _decl_re = _re.compile(
+    _ident_re = re.compile(r"[A-Za-z_]\w*")
+    _decl_re = re.compile(
         r"\b(?:int|long|short|char|bool|float|double|void|auto|const|unsigned|"
         r"signed|std::\w+|"
         # User-defined types: require either a capital letter (CamelCase

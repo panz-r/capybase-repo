@@ -1599,10 +1599,9 @@ def _statement_split_points_side(
     # and only the FIRST arm of a conditional counts (the skipped
     # #else/#elif arm is brace-neutral too) — first-arm-wins is an
     # approximation, but strictly better than crediting both arms.
-    import re as _re_pp
-    _PP_IF = _re_pp.compile(r"#\s*(?:if|ifdef|ifndef)\b")
-    _PP_ELSE = _re_pp.compile(r"#\s*(?:el(?:se|if))\b")
-    _PP_ENDIF = _re_pp.compile(r"#\s*endif\b")
+    _PP_IF = re.compile(r"#\s*(?:if|ifdef|ifndef)\b")
+    _PP_ELSE = re.compile(r"#\s*(?:el(?:se|if))\b")
+    _PP_ENDIF = re.compile(r"#\s*endif\b")
     pp_skip = 0          # >0: inside a skipped alternative arm
     for ln in mlines:
         s = ln.strip()

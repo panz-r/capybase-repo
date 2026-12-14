@@ -3791,9 +3791,8 @@ def _token_skeleton_ok(bad: str, best: str, floor: float = 0.3) -> bool:
     tokens — the 0127 garbage (line 1 replaced by a function header
     dissimilar to everything) scores ~0 and declines; a true
     counterpart of the same statement shares most tokens and passes."""
-    import re as _re_t
-    toks_a = set(_re_t.findall(r"[A-Za-z_]\w*", bad))
-    toks_b = set(_re_t.findall(r"[A-Za-z_]\w*", best))
+    toks_a = set(re.findall(r"[A-Za-z_]\w*", bad))
+    toks_b = set(re.findall(r"[A-Za-z_]\w*", best))
     if not toks_a or not toks_b:
         return False
     return (len(toks_a & toks_b) / len(toks_a | toks_b)) >= floor
@@ -3823,7 +3822,6 @@ def find_replacement_line(
         (:func:`_token_skeleton_ok`).
     """
     import difflib as _dl
-    import re as _re_c1b
 
     def _basename(p: str) -> str:
         # RR15-38: EXACT basename, extension kept — the extension-
@@ -3839,7 +3837,7 @@ def find_replacement_line(
     # matches in the error text, only those naming the conflict file
     # may anchor the buffer.
     err_line = None
-    matches = list(_re_c1b.finditer(r"(\S+?):(\d+):\d+", error_text))
+    matches = list(re.finditer(r"(\S+?):(\d+):\d+", error_text))
     if file_path:
         want = _basename(file_path)
         for m in matches:
@@ -3849,7 +3847,7 @@ def find_replacement_line(
         if err_line is None:
             return None  # the errors name other files — not ours to fix
     else:
-        m = _re_c1b.search(r":(\d+):\d+", error_text)
+        m = re.search(r":(\d+):\d+", error_text)
         if not m:
             return None
         err_line = int(m.group(1)) - 1
@@ -3878,7 +3876,7 @@ def find_replacement_line(
             # jump/return when live statements follow it in the same block:
             # that turns the remaining statements into unreachable dead code
             # while making the buffer appear to compile (php-history-0076).
-            _jump_re = _re_c1b.compile(
+            _jump_re = re.compile(
                 r"^(?:return|break|continue|goto|throw|raise)\b")
             if (_jump_re.match(best.strip())
                     and not _jump_re.match(bad.strip())):
@@ -3890,7 +3888,7 @@ def find_replacement_line(
                     # A block/case boundary or label means nothing live
                     # follows in this block.
                     if (_ns.startswith(("}", "case ", "default:"))
-                            or _re_c1b.match(r"^[A-Za-z_]\w*\s*:$", _ns)):
+                            or re.match(r"^[A-Za-z_]\w*\s*:$", _ns)):
                         break
                     # For indentation-delimited languages (Python), a dedent
                     # ends the block.
@@ -3940,9 +3938,8 @@ def _split_use_group(canonical: str):
     ``{A,B}`` when ``{A,B,error::*}`` exists binds A and B identically (a
     ``*`` item glob-imports its module's contents, not sibling items).
     """
-    import re as _re
 
-    m = _re.match(
+    m = re.match(
         r"^((?:pub(?:\([^)]*\))?\s+)?use\s+[A-Za-z_][\w:]*::)\{([^{}]*)\}$",
         canonical)
     if not m:
@@ -3963,13 +3960,12 @@ def _use_stmt_canonical_key(stmt_text: str) -> str | None:
     statement has unbalanced/unusually-nested braces — the caller then
     skips dedup for it (conservative).
     """
-    import re as _re
 
-    t = _re.sub(r"\s+", " ", stmt_text).strip().rstrip(";").strip()
+    t = re.sub(r"\s+", " ", stmt_text).strip().rstrip(";").strip()
     if t.count("{") != t.count("}"):
         return None
 
-    def _sort_group(m: "_re.Match[str]") -> str:
+    def _sort_group(m: "re.Match[str]") -> str:
         items = [i.strip().rstrip(",") for i in m.group(1).split(",") if i.strip()]
         return "{" + ",".join(sorted(items)) + "}"
 
@@ -3977,7 +3973,7 @@ def _use_stmt_canonical_key(stmt_text: str) -> str | None:
     # Braces remain in the canonical form (they are use syntax) — the loop
     # just needs to reach a fixed point.
     for _ in range(3):
-        new = _re.sub(r"\{([^{}]*)\}", _sort_group, t)
+        new = re.sub(r"\{([^{}]*)\}", _sort_group, t)
         if new == t:
             break
         t = new
@@ -4672,9 +4668,8 @@ def splice_level_delimiter_repair(
         #    this candidate is last-resort and the downstream oracle-sim
         #    catches semantic loss.
         detected = None
-        import re as _re_splice
         for m in messages:
-            _m = _re_splice.search(r"detected at line (\d+)", m or "")
+            _m = re.search(r"detected at line (\d+)", m or "")
             if _m:
                 detected = int(_m.group(1))
                 break
@@ -5216,7 +5211,6 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
         # declaration of the name (keep-first semantics — the FIRST
         # declaration stands), cut exactly that line. The re-parse is
         # the rail.
-        import re as _rl
         _msg_s = str(error_msg or "")
         if _dup_def_diagnostic(_msg_s) is None:
             return None
@@ -5226,20 +5220,20 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
         # a legitimate line from the preface's position)
         _phrase_at = _msg_s.find(_dup_def_diagnostic(_msg_s))
         _ln_m = None
-        for _lm in _rl.finditer(r":(\d+):\d+", _msg_s[:_phrase_at]):
+        for _lm in re.finditer(r":(\d+):\d+", _msg_s[:_phrase_at]):
             _ln_m = _lm
         if _ln_m is None:
-            _ln_m = _rl.search(r":(\d+):\d+", _msg_s)
+            _ln_m = re.search(r":(\d+):\d+", _msg_s)
         # RR40-33: either anchor shape names the symbol — in ASCII,
         # gcc's typographic quotes (the UTF-8-locale era; the sibling
         # rung's S30-156a bracket class), or rustc's backticks
         _qo, _qc, _qb = ("['`\u2018\u201c]", "['`\u2019\u201d]",
                          "[^'`\u2019\u201d]+")
-        _nm_m = (_rl.search(r"re(?:declaration|definition) of\s+"
+        _nm_m = (re.search(r"re(?:declaration|definition) of\s+"
                             + _qo + "(" + _qb + ")" + _qc, _msg_s)
-                 or _rl.search(_qo + "(" + _qb + ")" + _qc
+                 or re.search(_qo + "(" + _qb + ")" + _qc
                                + r" is already defined", _msg_s)
-                 or _rl.search(_qo + "(" + _qb + ")" + _qc
+                 or re.search(_qo + "(" + _qb + ")" + _qc
                                + r" is defined multiple times", _msg_s))
         if not _ln_m or not _nm_m:
             return None  # no line/name anchor — decline (never guess)
@@ -5448,7 +5442,6 @@ def _try_adapt_member_receiver(whole: str, error_msg: str, sides):
     the MEMBER onward must match — anchored at the member so an
     arrow receiver matches a side's dot receiver, the real 0126
     shape). One call per fire; None on any precondition failure."""
-    import re as _ra
     m = _CC_NO_MEMBER_RE.search(error_msg or "")
     if not m:
         return None
@@ -5465,7 +5458,7 @@ def _try_adapt_member_receiver(whole: str, error_msg: str, sides):
     if not (0 <= i < len(lines)):
         return None
     failing = lines[i]
-    _tail_m = _ra.search(
+    _tail_m = re.search(
         rf"(?:\.|-\>)\s*({re.escape(member)}\b.*)$", failing)
     if _tail_m is None:
         return None
@@ -5524,7 +5517,6 @@ def _try_inject_missing_member(whole: str, error_msg: str, sides):
     in a side, insert it before the struct's closing brace in the
     merged text. One member per fire — the re-gate's next error
     drives the next insert. None when any precondition fails."""
-    import re as _rm
     m = _CC_NO_MEMBER_RE.search(error_msg or "")
     if not m:
         return None
@@ -5549,10 +5541,10 @@ def _try_inject_missing_member(whole: str, error_msg: str, sides):
             # excludes both, and the access-operator guard stays
             # (defense in depth).
             if (s.endswith(";")
-                    and _rm.match(
+                    and re.match(
                         rf"\s*(?:[\w:*&<>]+\s+)+"
                         rf"\b{re.escape(member)}\b\s*(?:\(|;)", s)
-                    and not _rm.search(rf"[.>]\s*{re.escape(member)}\b", s)
+                    and not re.search(rf"[.>]\s*{re.escape(member)}\b", s)
                     and "=" not in s.split(member)[0]):
                 decl = s
                 break
@@ -5569,7 +5561,7 @@ def _try_inject_missing_member(whole: str, error_msg: str, sides):
         # bare word test, bound the FUNCTION as the struct (its own
         # `{` defeated the forward-decl walk), and the member was
         # injected into the function body.
-        if not _rm.match(
+        if not re.match(
                 rf"\s*(?:typedef\s+)?(struct|class)\s+"
                 rf"{re.escape(short)}\b(?!\s*[*&])", ln):
             continue
@@ -5617,8 +5609,7 @@ def _try_repair_struct_semicolon(text: str, error_msg: str):
     signature: duckdb-0063/0093's wall). The error names the line;
     insert ``;`` after that line's closing brace. One-shot; declines
     when no closing brace is findable."""
-    import re as _rs
-    sm = _rs.search(
+    sm = re.search(
             r"expected ';' after (?:struct|class|union|enum) "
             r"definition", error_msg or "")
     if not sm:
@@ -6167,10 +6158,9 @@ class _StandaloneSyntaxValidator:
         # "line N" diagnostic rides (python's tmp-file form, the c
         # family's path:line:col).
         if not ok:
-            import re as _re_r100c
-            _lm = _re_r100c.search(r"line (\d+)", msg or "")
+            _lm = re.search(r"line (\d+)", msg or "")
             if not _lm:
-                _lm = _re_r100c.search(r":(\d+):\d+:", msg or "")
+                _lm = re.search(r":(\d+):\d+:", msg or "")
             if _lm:
                 _ln = int(_lm.group(1))
                 _lines = (spliced or "").split("\n")
@@ -6819,8 +6809,7 @@ class PythonSyntaxValidator(_StandaloneSyntaxValidator):
             # it, never a blind defer). A verbatim side transport IS
             # the union's case: the input's defect, provably carried.
             return None
-        import re as _re_pyx
-        return [_re_pyx.sub(r"at line \d+", "at line <N>", msg)]
+        return [re.sub(r"at line \d+", "at line <N>", msg)]
 
 
 class AstPreservationValidator:
@@ -7061,8 +7050,7 @@ def _compile_python(source: str) -> tuple[bool, str]:
     # and the deterministic closer (and any analysis) needs it.
     tail = (proc.stderr.strip() or "py_compile failed").splitlines()[-1]
     if "line " not in tail:
-        import re as _re_cp
-        m = _re_cp.search(r'File "[^"]+", line (\d+)', proc.stderr or "")
+        m = re.search(r'File "[^"]+", line (\d+)', proc.stderr or "")
         if m:
             tail = f"{tail} (at line {m.group(1)})"
     return False, tail
@@ -7317,7 +7305,6 @@ def _c_rawline_dupes(text: str):
     #ifdef-aware (points inside preprocessor conditionals drop:
     same-named structs in mutually-exclusive #if/#else branches are
     legitimate C). Returns None when nothing duplicates."""
-    import re as _re_dd
     mask = _mask_strings_and_comments(text, "c")
     lines = mask.split("\n")
 
@@ -7393,16 +7380,16 @@ def _c_rawline_dupes(text: str):
         # so two adjacent complete headers are unaffected).
         _nxt = _slines[_i].lstrip() if _i < len(_slines) else ""
         _j = (_ln + " " + _nxt) if _nxt else _ln
-        _m = _re_dd.match(
+        _m = re.match(
             r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
             r"([A-Za-z_]\w*)\s*[^(;{]*\{", _ln) or (
-            _re_dd.match(
+            re.match(
                 r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
                 r"([A-Za-z_]\w*)\s*[^(;{]*\{", _j))
         if _m is None:
             # Allman: header line with no brace, '{' on a following
             # non-blank line, nothing between
-            _h = _re_dd.match(
+            _h = re.match(
                 r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
                 r"([A-Za-z_]\w*)\s*[^(;{]*$", _ln)
             if _h is not None and _i < len(lines):
@@ -13453,9 +13440,8 @@ def find_misplaced_declaration(
     (remove it; C1's derived-prototype re-places it at file scope)
     short-circuits those rounds.
     """
-    import re as _re
 
-    m = _re.search(
+    m = re.search(
         r"invalid storage class for function ['‘']([A-Za-z_]\w*)[''’]",
         error_text)
     if not m:
@@ -13480,12 +13466,12 @@ def find_misplaced_declaration(
     # was deleted from its body and injected at file scope. The
     # statement keywords that can lead a call never count as a type
     # (`return foo(x);`).
-    decl_pat = _re.compile(rf"\b([A-Za-z_]\w*)[\s*&]+{_re.escape(symbol)}\s*\(")
+    decl_pat = re.compile(rf"\b([A-Za-z_]\w*)[\s*&]+{re.escape(symbol)}\s*\(")
     # the diagnostic's own position (the LAST path:line:col before the
     # message — an include-chain preamble precedes it) wins among
     # several in-body declarations
     diag_idx = None
-    for _lm in _re.finditer(r":(\d+):\d+:", error_text[:m.start()]):
+    for _lm in re.finditer(r":(\d+):\d+:", error_text[:m.start()]):
         diag_idx = int(_lm.group(1)) - 1
     depth = 0
     first_hit = None

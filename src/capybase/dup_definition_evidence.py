@@ -456,7 +456,6 @@ def _enrich_duplicate_definition_failures(
     if not orig_text.strip():
         return
 
-    import re as _re_dup
     try:
         from capybase.structural_resolver import _extract_definition_names
     except Exception:  # noqa: BLE001 - enrichment degrades gracefully
@@ -519,7 +518,7 @@ def _enrich_duplicate_definition_failures(
         # IN-REGION copy (the one the candidate is replacing), so the
         # CEGIS note pointed the model at the copy it was authoring
         # instead of the thousands-of-lines-away real definition.
-        fm = _re_dup.search(r"::(\w+)\(", fmsg_n)
+        fm = re.search(r"::(\w+)\(", fmsg_n)
         if fm:
             fn = fm.group(1)
             hit = _rest_hit(fn)
@@ -682,11 +681,10 @@ def _shared_context_duplicate_definitions(
     whitespace-normalized text, so legitimate overloads (different
     params) don't fire. Returns the duplicated keys (empty = healthy).
     """
-    import re as _re
 
     lang = (language or "").lower()
     if lang in ("cpp", "c", "c++", "cxx", "cc", "hpp", "h"):
-        patterns = [_re.compile(
+        patterns = [re.compile(
             r"^\s*(?:(?:static|inline|constexpr|virtual|explicit)\s+)*"
             r"(?:[A-Za-z_][\w:<>]*\s+)+\**[A-Za-z_]\w*\s*\([^;{}]*\)\s*"
             r"(?:const\s*)?(?:noexcept\s*)?\{\s*$")]
@@ -694,8 +692,8 @@ def _shared_context_duplicate_definitions(
                       "return", "sizeof", "typeof"}
     elif lang in _lang_any_of("rust"):
         patterns = [
-            _re.compile(r"^\s*(?:pub\s+)?(?:\w+\s+)*fn\s+\w+[^{]*\{\s*$"),
-            _re.compile(r"^\s*(?:pub\s+)?(?:struct|enum|trait)\s+\w+"),
+            re.compile(r"^\s*(?:pub\s+)?(?:\w+\s+)*fn\s+\w+[^{]*\{\s*$"),
+            re.compile(r"^\s*(?:pub\s+)?(?:struct|enum|trait)\s+\w+"),
         ]
         skip_names = set()
     elif lang in _lang_any_of("python"):
@@ -709,9 +707,9 @@ def _shared_context_duplicate_definitions(
     # a greedy any-length match lets a lifetime's apostrophe eat text
     # to the next quote and corrupt the depth count), then remaining
     # lifetime apostrophes dropped so they can never pair.
-    _str_re = _re.compile(r'r#*"(?:[^"\\]|\\.)*"')
-    _chr_re = _re.compile(r"'(?:\\.|[^\\'])'")
-    _lt_re = _re.compile(r"'(?=\w)")
+    _str_re = re.compile(r'r#*"(?:[^"\\]|\\.)*"')
+    _chr_re = re.compile(r"'(?:\\.|[^\\'])'")
+    _lt_re = re.compile(r"'(?=\w)")
 
     from capybase.adapters.parsers import is_marker_line as _marker_kind
     counts: dict[str, int] = {}
@@ -756,10 +754,10 @@ def _shared_context_duplicate_definitions(
             continue
         for pat in patterns:
             if pat.match(line):
-                name = _re.search(r"[A-Za-z_]\w*\s*\(", line)
+                name = re.search(r"[A-Za-z_]\w*\s*\(", line)
                 if name and name.group().rstrip(" (") in skip_names:
                     break
-                key = _re.sub(r"\s+", " ", line).strip()
+                key = re.sub(r"\s+", " ", line).strip()
                 counts[key] = counts.get(key, 0) + 1
     if depth != 0:
         # Unbalanced brace count ⇒ the depth tracking itself was fooled

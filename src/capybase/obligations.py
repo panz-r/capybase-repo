@@ -342,13 +342,12 @@ def obligations_satisfied(
     # presented as load-bearing. A line with NO identifier character
     # carries no obligation; the counts stay visible in the prompt block
     # (telemetry), only the satisfied-check excludes them.
-    import re as _re_noise
     # RR38-31: the ident class is \w (Unicode-aware) — the ASCII set
     # classified every all-non-ASCII line (CJK comments, CJK
     # identifiers) as noise, silently unenforced by this default-on
     # gate; punctuation/brace noise stays exempt in every language
     # (punctuation is not \w).
-    _has_ident = _re_noise.compile(r"\w")
+    _has_ident = re.compile(r"\w")
 
     # The tokens both sides introduce. An added line kept with one of them
     # changed is the line, not a drop of it: the same tokens in the same

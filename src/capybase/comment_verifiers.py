@@ -369,8 +369,7 @@ def _check_style_violation(plan, frontier_by_id,
             # the `//` hunt, and accept `#` followed by digits or
             # preceded by a word char (C#): only a bare marker-looking
             # `#` (not before digits, not word-prefixed) is leakage.
-            import re as _re3
-            mid_nc = _re3.sub(r"[a-zA-Z][a-zA-Z0-9+.\-]*://", "", mid)
+            mid_nc = re.sub(r"[a-zA-Z][a-zA-Z0-9+.\-]*://", "", mid)
             # RR35-04 (RF-712): BOTH hunts consume the ONE normalized
             # text — the hash hunt rode the RAW `mid`, so a URL
             # fragment (`https://example.com/#faq` — the # preceded
@@ -379,7 +378,7 @@ def _check_style_violation(plan, frontier_by_id,
             # remove without breaking the link: an unfulfillable
             # verifier, CEGIS retry burn.
             slash_hit = hunt_slash and "//" in mid_nc
-            hash_hit = hunt_hash and _re3.search(
+            hash_hit = hunt_hash and re.search(
                 r"(?<!\w)#(?!\d)", mid_nc)
             if slash_hit or hash_hit:
                 issues.append(
@@ -412,10 +411,9 @@ def _check_style_violation(plan, frontier_by_id,
                 # violation — without it the line fits; the first form
                 # exempted any line merely CONTAINING a long token,
                 # and a padded prose line rode one URL past the gate.
-                import re as _re4
                 _excess = len(line) - _STYLE_MAX_LINE
                 if any(len(t) >= _excess for t in
-                       _re4.findall(r"\S{40,}", line)):
+                       re.findall(r"\S{40,}", line)):
                     continue
                 issues.append(
                     f"rewrite produces a {len(line)}-char line; no source "

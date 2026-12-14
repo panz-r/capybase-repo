@@ -768,10 +768,9 @@ def _looks_like_definition(line_text: str, symbol: str) -> bool:
     qualifier, then the SYMBOL opening its parameter list at the line
     head (the same shape moved_to_object scans for; qualified CALL
     statements ending in ';' are excluded)."""
-    import re as _re
     rx = (rf"^(?:{_RET_TYPE_CHUNK})?(?:[\w:<>,\s]*::)?"
-          rf"{_re.escape(symbol)}\s*\(")
-    return bool(_re.match(rx, line_text)) and not line_text.rstrip().endswith(";")
+          rf"{re.escape(symbol)}\s*\(")
+    return bool(re.match(rx, line_text)) and not line_text.rstrip().endswith(";")
 
 
 # --- the resolve-seat glue (M15-5 first live milestone) -----------------------

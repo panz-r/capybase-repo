@@ -411,7 +411,6 @@ def _is_item_definition(line: str) -> bool:
     trait/impl/const/type/class/def/macro_rules!). Sibling definitions
     legitimately share signatures (overload families, generated table
     fns)."""
-    import re as _re
     s = (line or "").strip()
     if not s:
         return False
@@ -421,12 +420,12 @@ def _is_item_definition(line: str) -> bool:
     # classified as a STATEMENT (sibling FFI definitions then read as
     # mutual renames through their shared signatures, arming the
     # rename-exclusivity guard against clean additions).
-    return bool(_re.match(
+    return bool(re.match(
         r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:pub\s+)?"
         r"(?:async\s+|unsafe\s+|extern(?:\s+\"[^\"]+\")?\s+)*"
         r"(?:" + _ITEM_HEAD_KEYWORDS + r")\b",
         s)
-        or _re.match(r"^\s*(?:async\s+)?def\s+\w+|^\s*class\s+\w+", s)
+        or re.match(r"^\s*(?:async\s+)?def\s+\w+|^\s*class\s+\w+", s)
         # a macro head's keyword ends in ``!``, which cannot sit in
         # the \b-closed alternation above — the prefix alone decides
         or s.startswith("macro_rules!"))

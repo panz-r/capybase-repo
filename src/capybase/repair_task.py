@@ -258,13 +258,12 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
     examples, the callsites — HYPOTHESES, not a repository dump."""
     header = _PROMPT_HEADER
     if allowed_kinds is not None:
-        import re as _re
 
         full = " | ".join(TYPED_KINDS)
         narrow = " | ".join(allowed_kinds)
         header = header.replace(full, narrow)
         if "FREEFORM" not in allowed_kinds:
-            header = _re.sub(
+            header = re.sub(
                 r"Use FREEFORM only when no typed kind can express the "
                 r"repair\.\n?", "", header)
     parts = [header]
