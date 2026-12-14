@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 
 from capybase.config import SystemOneConfig
+from capybase.preflight import _check_not_self_rebase
 from capybase.decisions import (
     ERR_MALFORMED_QUESTION,
     OUTCOME_ABSTAINED,
@@ -73,3 +74,17 @@ def test_packet_chars_never_raises_on_malformed_question():
     """Sizing takes the same wall: an unbuildable body reports a size
     no packet budget admits, so the packet loop refuses it locally."""
     assert _bad().packet_chars() > 10**9
+
+
+def test_not_self_rebase_unresolvable_refs_is_unknown_not_pass():
+    """A could-not-run check is UNKNOWN, never a pass: with target/HEAD
+    unresolvable the not-self-rebase seat must journal ok=false. It
+    stays non-blocking (the report's `passed` reads blocking checks
+    alone), so the two flags together move no gate."""
+    class _NoRefs:
+        def resolve_ref(self, ref):
+            return None
+
+    check = _check_not_self_rebase(_NoRefs(), "main")
+    assert check.ok is False
+    assert check.blocking is False

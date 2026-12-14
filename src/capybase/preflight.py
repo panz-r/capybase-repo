@@ -226,9 +226,13 @@ def _check_not_self_rebase(git: "GitBackend", target: str) -> PreflightCheck:
     target_oid = git.resolve_ref(target)
     head_oid = git.resolve_ref("HEAD")
     if target_oid is None or head_oid is None:
-        # Already reported by target-resolves / on-branch; be non-blocking here.
+        # a check that could not run is UNKNOWN, never a pass: ok=False
+        # journals the honest flag (the pass form recorded a check that
+        # did not run); blocking=False moves no gate (the report's
+        # `passed` and the check loop read blocking checks alone, and
+        # target-resolves / on-branch already reported the state)
         return PreflightCheck(
-            name="not-self-rebase", ok=True, blocking=True,
+            name="not-self-rebase", ok=False, blocking=False,
             detail="target/HEAD unresolvable (see earlier checks)",
         )
     # RR21-21's neighborhood, RR21-20: the raw-string equality missed
