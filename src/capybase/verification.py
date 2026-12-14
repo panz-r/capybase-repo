@@ -7032,7 +7032,8 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess | None:
     with the directory that holds it. A source that compiles makes
     py_compile write its bytecode into a cache directory beside the file it
     read — neither ``-B`` nor ``PYTHONDONTWRITEBYTECODE`` stops that write —
-    so the file alone leaves one cached file in the scratch root per probe.
+    which is why removing the file alone used to leave one cached file per
+    probe in the scratch root.
     Uses ``_CARGO_HARD_CEILING_S`` as the never-infinite ceiling; returns None
     on expiry (undecidable, never a failure).
     """
