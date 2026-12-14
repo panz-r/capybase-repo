@@ -477,6 +477,12 @@ class TestExecutionMixin:
                     f"[tests] {label} to your suite's command."
                 )
                 return False
+            # No command, no verdict: clear what a previous gate's suite
+            # stage left on the step, or a re-gate reads that stale False
+            # as the build's and relabels the suite's failure as the
+            # build's first (the reopen rungs enter on the suite prefix
+            # alone and never fire).
+            result.tests_passed = None
             return True
         # Whether the configured command is the shipped default (vs an explicit
         # user choice). The default is Python-centric ("pytest"); for a repo it
@@ -574,6 +580,10 @@ class TestExecutionMixin:
                 f"{_why_not}); skipping the {label} test gate. Set "
                 f"[tests] {label} to your suite's command to enable it."
             )
+            # As on the no-command arm: this stage wrote no verdict, so
+            # clear what a previous gate's suite stage left rather than
+            # let a re-gate read it as the build's.
+            result.tests_passed = None
             return True
         # Sprint-19 P4 (D4.2): compiler-authority attribution. When the gate
         # command IS a build and it failed with error lines that positively
