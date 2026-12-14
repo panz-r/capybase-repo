@@ -145,3 +145,36 @@ def test_canary_names_a_pair_unreadable_on_both_sides(tmp_path):
     names = sorted(report.corrupt_artifacts)
     assert "candidate_before:b_gone.txt" in names, names
     assert "candidate_after:a_gone.txt" in names, names
+
+
+def test_run_level_resolved_event_has_its_own_name(py_repo_before_rebase):
+    """The whole fallback's completion emit carries its own event name.
+    The per-unit and per-file emitters share ``interactive_resolved``
+    with their own payload shapes; the run-level shape (paths + step)
+    rode the same name, and the first census reading the event tripped
+    on the second shape it met."""
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.test_interactive_fallback import (
+        FailingClient, ScriptedReader, _config, _force_interactive)
+
+    repo = py_repo_before_rebase["repo"]
+    merged = py_repo_before_rebase["merged"]
+    engine = ResolutionEngine(_config(repo).model, client=FailingClient())
+    reader = ScriptedReader(["1", merged])
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        stdin_reader=reader, out=lambda *_a, **_k: None,
+    )
+    _force_interactive(orch)
+    result = orch.rebase("main")
+    assert not result.escalated, result.reason
+    events = orch.journal.read_events()
+    run_level = [e for e in events
+                 if e.event_type == "interactive_fallback_resolved"]
+    assert run_level, "no run-level resolved event under its own name"
+    assert run_level[-1].payload["paths"] == ["app.py"]
+    shared = [e for e in events
+              if e.event_type == "interactive_resolved"]
+    assert shared, "the per-unit/per-file emits keep the shared name"
+    assert all("paths" not in e.payload for e in shared)

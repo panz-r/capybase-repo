@@ -388,17 +388,18 @@ def test_rr22_37_none_text_cannot_reach_the_bundle_writer(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The run-level interactive_resolved event: the RESOLVED paths.
+# The run-level interactive_fallback_resolved event: the RESOLVED paths.
 # ---------------------------------------------------------------------------
 
 
 def test_run_level_resolved_event_carries_the_resolved_paths(
         py_repo_before_rebase):
-    """The interactive fallback's RUN-level ``interactive_resolved``
-    event must carry the paths the human resolved — not the loop
-    variable's last key dressed in a dead `if not aborted` guard (an
-    aborted run returns long before the emit). The per-unit and
-    per-file events keep their own payload shapes."""
+    """The interactive fallback's RUN-level event must carry the paths
+    the human resolved — not the loop variable's last key dressed in a
+    dead `if not aborted` guard (an aborted run returns long before the
+    emit). It carries its own name, ``interactive_fallback_resolved``:
+    the per-unit and per-file emitters keep ``interactive_resolved``
+    and their own payload shapes."""
     repo = py_repo_before_rebase["repo"]
     merged = py_repo_before_rebase["merged"]
     engine = ResolutionEngine(_config(repo).model, client=FailingClient())
@@ -411,9 +412,11 @@ def test_run_level_resolved_event_carries_the_resolved_paths(
     result = orch.rebase("main")
     assert not result.escalated, result.reason
     evs = [e for e in orch.journal.read_events()
-           if e.event_type == "interactive_resolved"]
+           if e.event_type == "interactive_fallback_resolved"]
     run_level = [e for e in evs if "paths" in e.payload]
     assert run_level, "no run-level resolved event with paths"
     assert run_level[-1].payload["paths"] == ["app.py"]
-    # the per-unit/per-file emitters keep their own shapes
-    assert any("mode" in e.payload for e in evs)
+    # the per-unit/per-file emitters keep their name and their own shapes
+    others = [e for e in orch.journal.read_events()
+              if e.event_type == "interactive_resolved"]
+    assert any("mode" in e.payload for e in others)

@@ -205,12 +205,15 @@ class InteractiveMixin:
         result.escalated = False
         result.reason = None
         self.journal.emit(
-            "interactive_resolved",
-            # the RESOLVED paths — the files the human settled this run
-            # (the old payload carried the loop's LAST key under a dead
-            # `if not aborted` guard: an aborted run returned long
-            # before this emit). The per-unit/per-file emitters keep
-            # their own payload shapes.
+            # The whole fallback's OWN event name: the per-unit and
+            # per-file emitters keep `interactive_resolved` (and their
+            # own payload shapes), and a reader of that event — or the
+            # first census reading it — no longer trips on this
+            # run-level shape. The payload is the RESOLVED paths — the
+            # files the human settled this run (the old payload carried
+            # the loop's LAST key under a dead `if not aborted` guard:
+            # an aborted run returns long before this emit).
+            "interactive_fallback_resolved",
             {"paths": resolved_paths, "step": self.step},
             step_index=self.step,
         )
