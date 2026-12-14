@@ -87,7 +87,7 @@ def test_rr29_50_micro_patch_strip_is_position_aware():
 def test_rr29_53_member_split_computes_parent_meta():
     src = (REPO / "src/capybase/conflict_extractor.py").read_text()
     i = src.index("def _try_member_split_decline")
-    seg = src[i:i + 2500]
+    seg = src[i:src.index("\ndef ", i + 10)]
     assert "_compute_parent_deletion_meta(unit)" in seg
 
 
