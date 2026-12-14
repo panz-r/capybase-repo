@@ -1025,7 +1025,12 @@ def nonconflicting_commit_hunks(
     # RR57-91: commit content is UNTRUSTED DATA riding into the
     # prompt — wrapped like every sibling advisory block (a commit
     # message/diff can carry instruction-shaped text; the header
-    # stays outside the wrap).
-    from capybase.model_probes import UNTRUSTED_BEGIN, UNTRUSTED_END
+    # stays outside the wrap). The cargo rides the belt's one
+    # helper, not a bare delimiter join: a diff line equal to the
+    # END delimiter closed the sealed region mid-cargo and the
+    # forged tail read as trusted, and a conflict-marker line rode
+    # sealed where the belt redacts it — both redact to the named
+    # placeholder now.
+    from capybase.model_probes import wrap_untrusted
     return "\n".join(
-        [parts[0], UNTRUSTED_BEGIN, *parts[1:], UNTRUSTED_END])
+        [parts[0], wrap_untrusted("\n".join(parts[1:]))])
