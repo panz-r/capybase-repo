@@ -192,6 +192,26 @@ def _match_fstring_prefix(src: str, quote_idx: int) -> bool:
     return "".join(reversed(runes)).lower() in ("f", "fr", "rf")
 
 
+def _opens_fstring_field(src: str, brace_idx: int) -> bool:
+    """True when the ``{`` at ``src[brace_idx]`` opens a replacement field.
+
+    Python's doubled-brace law: a brace run renders its pairs as literal
+    braces and, when the run is odd, its final brace opens a field — so
+    a brace opens a field only when an EVEN number of braces immediately
+    precede it in its run AND the next source character is not ``{``
+    (``f"{{x}}"`` is a literal; ``f"{{{x}}}"`` renders braces around a
+    live field). Refusing the entry on the next char alone is not
+    enough: the second brace of a doubled pair is followed by the field
+    text and would open on it.
+    """
+    j = brace_idx - 1
+    left = 0
+    while j >= 0 and src[j] == "{":
+        left += 1
+        j -= 1
+    return left % 2 == 0 and src[brace_idx + 1 : brace_idx + 2] != "{"
+
+
 def _match_cpp_raw_prefix(src: str, quote_idx: int, n: int) -> str | None:
     """Detect a C++ raw-string opener ending at ``src[quote_idx] == '"'``.
 
@@ -562,6 +582,7 @@ def _blank_strings_and_comments_scan(
                     preserve_fstring_interpolation
                     and st.in_fstring
                     and ch == "{"
+                    and _opens_fstring_field(src, i)
                     and st.in_fstring_interp is None
                 ):
                     st.in_fstring_interp = st.in_str
@@ -579,6 +600,7 @@ def _blank_strings_and_comments_scan(
                 and preserve_fstring_interpolation
                 and st.in_fstring
                 and ch == "{"
+                and _opens_fstring_field(src, i)
                 and not st.in_cpp_raw
                 and st.hash_count == 0
                 and st.in_fstring_interp is None
@@ -598,6 +620,7 @@ def _blank_strings_and_comments_scan(
                 and preserve_fstring_interpolation
                 and st.in_fstring
                 and ch == "{"
+                and _opens_fstring_field(src, i)
                 and st.hash_count == 0
                 and st.in_fstring_interp is None
             ):

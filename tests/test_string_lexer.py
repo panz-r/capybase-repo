@@ -710,6 +710,39 @@ def test_plain_braced_string_and_cpp_raw_body_do_not_ride_verbatim():
     assert "{this}" in tri_f
 
 
+def test_doubled_brace_template_region_does_not_ride_verbatim():
+    """(fails pre-fix): ``f\"{{max_retries}}\"`` is a literal — Python's
+    doubled-brace law renders ``{max_retries}`` and evaluates nothing.
+    The interpolation entry opened on the first ``{`` of any f-string
+    and the depth counter read the second ``{`` as a nested field, so a
+    literal ``{{...}}`` region rode the code mask verbatim: the
+    corroborator then recorded a code use at that line and the applier
+    rewrote inside string content. A doubled CLOSE after a real field
+    needs no law of its own — once the field's interpolation ends the
+    stray ``}`` blanks as ordinary string content."""
+    from capybase.families import _code_mask
+    mask = _code_mask('t = f"{{max_retries}}"', "python")
+    assert mask is not None
+    assert "max_retries" not in mask, repr(mask)
+    # the whole literal region (braces included) blanks with its string
+    assert mask == "t = f" + "\x00" * len('"{{max_retries}}"'), repr(mask)
+    # control: a real field keeps riding verbatim, as designed
+    real = _code_mask('t = f"configure {max_retries}"', "python")
+    assert "{max_retries}" in real
+    # an odd run opens a real field after the literal pairs: f"{{{x}}}"
+    # renders "{" + str(x) + "}" — the field is evaluated code
+    odd = blank_strings_and_comments(
+        't = f"{{{max_retries}}}"\n', lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{max_retries}" in odd, repr(odd)
+    # an even run is all literal: f"{{{{x}}}}" renders "{{x}}"
+    even = blank_strings_and_comments(
+        't = f"{{{{max_retries}}}}"\n', lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{" not in even and "}" not in even, repr(even)
+    assert "max_retries" not in even, repr(even)
+
+
 def test_single_quoted_fstring_interpolation_rides_verbatim():
     """(fails pre-fix): Python f-strings accept all four quotes and the
     single-quoted form is the common one. Its opener classified by the
