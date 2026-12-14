@@ -185,8 +185,8 @@ def build_hypotheses(graph, candidate_texts, target_texts, *,
         if r.old not in old_syms:
             old_syms.append(r.old)
 
-    def _span_lines(path, sym, texts_map):
-        span = graph._span_for(path, sym)   # RR37-36: identity-keyed
+    def _span_lines(path, sym, texts_map, side="candidate"):
+        span = graph._span_for(path, sym, side=side)   # RR37-36
         if not span:
             return None
         lo, hi = span
@@ -211,7 +211,10 @@ def build_hypotheses(graph, candidate_texts, target_texts, *,
     examples = []
     for sym in old_syms[:2]:
         for f in sorted(graph.files_defining(sym))[:1]:
-            rendered = _span_lines(f, sym, target_texts)
+            # the TARGET side's span: the examples are the old API as
+            # the target holds it, and an edit above the definition
+            # moves the two sides' line numbers apart
+            rendered = _span_lines(f, sym, target_texts, side="target")
             if rendered:
                 # the TARGET marker rides each line: the section may
                 # scroll away from its header

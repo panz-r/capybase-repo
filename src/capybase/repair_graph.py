@@ -288,15 +288,27 @@ class RepairGraph:
         # RR37-36: a LIST per (file, name) — same-named entities of
         # different classes are distinct; a single-valued map (under any
         # key) collapsed them onto the first in file order and the
-        # cluster showed the model the WRONG body. [(kind, span)], the
-        # candidate side first, target filling gaps.
+        # cluster showed the model the WRONG body. [(side, kind, span)],
+        # the candidate side first, the target's tagged beside it.
         self._entity_spans: dict[
-            tuple[str, str], list[tuple[str, tuple[int, int]]]] = {}
+            tuple[str, str],
+            list[tuple[str, str, tuple[int, int]]]] = {}
 
-    def _span_for(self, path: str, sym: str) -> "tuple[int, int] | None":
-        """RR37-36: the FIRST span of a possibly-multi entity."""
+    def _span_for(self, path: str, sym: str,
+                  side: str = "candidate") -> "tuple[int, int] | None":
+        """RR37-36: the FIRST span of a possibly-multi entity, on the
+        asked side (candidate by default). The candidate default falls
+        back to a target-only name's recorded span (the cluster
+        snippet's existing law); the target ask answers None for a name
+        the target does not define — a span from the other side would
+        slice the text at lines it does not describe."""
         lst = self._entity_spans.get((path, sym)) or []
-        return lst[0][1] if lst else None
+        for s, _k, sp in lst:
+            if s == side:
+                return sp
+        if side == "target":
+            return None
+        return lst[0][2] if lst else None
 
     # -- construction -----------------------------------------------------
 
@@ -573,7 +585,8 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
             # onto the first, and the cluster showed the model the WRONG
             # body
             g._entity_spans.setdefault(
-                (f, ent.name), []).append((ent.kind, ent.span))
+                (f, ent.name), []).append(
+                ("candidate", ent.kind, ent.span))
             g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                        g.add_node(NODE_SYMBOL, ent.name),
                        provenance=f"{ent.kind} {ent.name} @{ent.span}",
@@ -585,11 +598,16 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
         ttext = (target_texts or {}).get(f)
         if ttext is not None and ttext != text:
             for ent in (_entities(ttext, lang) or []):
+                # the target side rides TAGGED beside the candidate's:
+                # the prompt's target examples slice the target text and
+                # must ask for the target's own span (an edit above the
+                # definition moves the two sides' line numbers apart)
+                g._entity_spans.setdefault(
+                    (f, ent.name), []).append(
+                    ("target", ent.kind, ent.span))
                 if ent.name in g._defined[f]:
                     continue
                 g._defined[f].add(ent.name)
-                g._entity_spans.setdefault(
-                    (f, ent.name), []).append((ent.kind, ent.span))
                 g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                            g.add_node(NODE_SYMBOL, ent.name),
                            provenance=f"target-only: {ent.kind} {ent.name} "
