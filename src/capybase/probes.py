@@ -1340,15 +1340,18 @@ def probe_two_phase(
         if existing_choices is not None or existing_profile is not None:
             kept = "keeping existing config"
         else:
-            kept = "no stored config to keep — defaults recorded"
+            kept = "no stored config to keep — base config recorded"
         decisions.append(
             f"corpus too small for two-phase selection ({n} < "
             f"{_MIN_CORPUS_FOR_MECHANISM_SELECTION} min); {kept}"
         )
         # s27-90: the guard PRESERVES the stored mechanism config (never a
-        # fresh samples=1 decision — that would silently downgrade).
+        # fresh samples=1 decision — that would silently downgrade); with
+        # nothing stored it records the BASE config for the same reason:
+        # the saved profile is applied OVER the TOML at run time, so a
+        # default-seeded keep would replace a tuned configuration.
         preserved_choices = existing_choices if existing_choices is not None \
-            else choices
+            else MechanismChoices(**_base_mechanism_kwargs(model_cfg))
         preserved_profile = existing_profile if existing_profile is not None \
             else winner_profile
         return (
@@ -2062,7 +2065,7 @@ def run_calibration(
             _note(
                 "mechanism selection refused (corpus below the "
                 f"{_MIN_CORPUS_FOR_MECHANISM_SELECTION}-conflict "
-                "floor); preserved config recorded — a larger "
+                "floor); the stored or base config recorded — a larger "
                 "corpus re-enables selection")
         else:
             _note("no mechanism beat the single-sample "

@@ -41,10 +41,17 @@ def test_rr35_02_the_preserve_seam_is_wired():
     assert tp.ok is False
     assert "keeping existing config" in tp.detail
     assert choices.samples == 5 and choices.two_pass is True
-    # no prior fed: the text tells the truth about the defaults
-    tp2, choices2, _ = probe_two_phase(_Boom(), None)
-    assert "no stored config to keep — defaults recorded" in tp2.detail
-    assert choices2.samples == 1
+    # no prior fed: the guard records the BASE config, not fresh
+    # defaults — a default-seeded keep silently downgrades a tuned
+    # TOML when the saved profile is applied over it at run time —
+    # and the text says which configuration was recorded
+    from capybase.config import ModelConfig
+    base_cfg = ModelConfig(samples=3, diverse_sampling=True)
+    tp2, choices2, _ = probe_two_phase(_Boom(), base_cfg)
+    assert "no stored config to keep — base config recorded" \
+        in tp2.detail
+    assert choices2.samples == 3
+    assert choices2.diverse_sampling is True
     # the wiring legs (source-form): the CLI passes the prior and
     # run_calibration forwards the prompt profile
     cli_src = (SRC / "cli.py").read_text(encoding="utf-8")
