@@ -178,7 +178,7 @@ def factor_common_spans(
         return None
     spans = ["\n".join(base_lines[lo:hi]) for lo, hi, *_ in ranges]
 
-    def _render(side_lines: list[str], shift_for) -> str:
+    def _render(side_lines: list[str], shift_for) -> str | None:
         """Render one side: differing segments inline, ``@Ak`` reference
         lines at each shared span. ``shift_for(k)`` maps the k-th range's
         base coordinates to this side's coordinates (identity for base)."""
