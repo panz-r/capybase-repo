@@ -422,6 +422,39 @@ _CONTAINER_HEAD_RE = re.compile(
     r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+|async\s+)*"
     r"(?:impl|trait|class|fn)\s+[A-Za-z_<(\[]"
 )
+_TOML_TABLE_HEADER_RE = re.compile(
+    r"^\s*(\[\[?\s*[A-Za-z0-9_.\-\"'()\s]+\s*\]?\]?)\s*(?:#.*)?$"
+)
+
+
+def _is_toml_table_header(line: str) -> str | None:
+    """Return normalized TOML table header (e.g. ``[dependencies]`` or
+    ``[[bin]]``) when ``line`` is a standalone TOML table header, else None."""
+    s = line.strip()
+    if not s.startswith("["):
+        return None
+    # Strip trailing inline comment outside quotes
+    if "#" in s:
+        in_q = None
+        for idx_c, ch in enumerate(s):
+            if ch in ('"', "'") and (idx_c == 0 or s[idx_c - 1] != "\\"):
+                in_q = None if in_q == ch else (ch if in_q is None else in_q)
+            elif ch == "#" and in_q is None:
+                s = s[:idx_c].rstrip()
+                break
+    if s.startswith("[[") and s.endswith("]]") and len(s) > 4:
+        inner = s[2:-2].strip()
+        if inner and "=" not in inner and "\n" not in inner:
+            return f"[[{inner}]]"
+    elif (s.startswith("[") and s.endswith("]") and not s.startswith("[[")
+          and len(s) > 2):
+        inner = s[1:-1].strip()
+        # Exclude JSON/Python/Rust list literals like ["a", "b"] or [1, 2]
+        if (inner and "=" not in inner and "," not in inner
+                and not (inner.startswith('"') and inner.endswith('"'))
+                and not (inner.startswith("'") and inner.endswith("'"))):
+            return f"[{inner}]"
+    return None
 
 
 def _enclosing_container(lines: list[str], idx: int) -> str | None:
@@ -486,6 +519,14 @@ def _enclosing_container(lines: list[str], idx: int) -> str | None:
     for j in range(idx):
         depth += _mcount(j)
     if depth <= 0:
+        # TOML [table] headers scope top-level key assignments so the same key
+        # under [dependencies] and [dev-dependencies] lives in distinct
+        # containers.
+        if 0 <= idx < len(lines) and _is_toml_table_header(lines[idx]) is None:
+            for j in range(idx - 1, -1, -1):
+                hdr = _is_toml_table_header(lines[j])
+                if hdr is not None:
+                    return hdr
         return None
     d = depth
     for j in range(idx - 1, -1, -1):
@@ -590,6 +631,43 @@ def _derive_trait_set(line: str) -> frozenset[str]:
         return frozenset()
     traits = m.group(1)
     return frozenset(t.strip() for t in traits.split(",") if t.strip())
+
+
+_TOML_KEY_ASSIGN_RE = re.compile(
+    r"""^\s*(?:["'][A-Za-z0-9_.\-]+["']|[A-Za-z0-9_.\-]+)\s*=\s*(.+)$"""
+)
+
+
+def _toml_additive_items(line: str) -> frozenset[str]:
+    """Extract normalized items from a TOML key assignment whose RHS is an
+    array (``key = ["a", "b"]``) or an inline table carrying an array
+    (``tokio = { version = "1", features = ["rt", "net"] }``). Returns an
+    empty set for non-list assignments so scalar replacements stay exclusive."""
+    m = _TOML_KEY_ASSIGN_RE.match(line.strip())
+    if not m:
+        return frozenset()
+    rhs = m.group(1).strip()
+    arr_body: str | None = None
+    if rhs.startswith("["):
+        am = re.match(r"^\[([^\]]*)\]", rhs)
+        if am:
+            arr_body = am.group(1)
+    elif rhs.startswith("{") and "[" in rhs:
+        am = re.search(r"\[([^\]]*)\]", rhs)
+        if am:
+            arr_body = am.group(1)
+    if arr_body is None:
+        return frozenset()
+    items = []
+    for raw in arr_body.split(","):
+        s = raw.strip()
+        if not s:
+            continue
+        if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+            s = s[1:-1]
+        if s:
+            items.append(s)
+    return frozenset(items)
 
 
 def derive_missing_obligations(
@@ -738,6 +816,21 @@ def derive_missing_obligations(
                                             or cand_traits >= missing_traits):
                                         exclusive = False
                                         break
+                # TOML array / inline-table list refinement: two same-key TOML
+                # list assignments sharing items (or superset) are ADDITIVE so
+                # manifest_union can merge them; disjoint replacements stay
+                # exclusive.
+                if exclusive:
+                    added_toml = _toml_additive_items(changed)
+                    if added_toml:
+                        for _i in res_anchors[anchor]:
+                            cand_toml = _toml_additive_items(res_lines[_i])
+                            if cand_toml and (
+                                    added_toml & cand_toml
+                                    or added_toml >= cand_toml
+                                    or cand_toml >= added_toml):
+                                exclusive = False
+                                break
                 # Rename-type exclusive: different leading identifiers but the
                 # SAME trailing structure (e.g. ``Self { stream }`` vs
                 # ``Sse { stream }`` — a type rename). When the anchors differ
@@ -969,6 +1062,17 @@ def _derive_missing_for_genuine_merge(
                                     missing_traits & cand_traits
                                     or missing_traits >= cand_traits
                                     or cand_traits >= missing_traits):
+                                exclusive = False  # shared/superset — additive
+                                break
+                else:
+                    added_toml = _toml_additive_items(changed)
+                    if added_toml:
+                        for _i in res_anchors[anchor]:
+                            cand_toml = _toml_additive_items(res_lines[_i])
+                            if cand_toml and (
+                                    added_toml & cand_toml
+                                    or added_toml >= cand_toml
+                                    or cand_toml >= added_toml):
                                 exclusive = False  # shared/superset — additive
                                 break
                 if exclusive:

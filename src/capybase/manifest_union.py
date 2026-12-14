@@ -215,14 +215,13 @@ def _manifest_codec():
                                 context, ctx_off)
                             break
                     ctx_off += len(raw_ctx)
-            chosen = occs[0]
             if target_section is not None:
                 for cand_off, _cl, _m in occs:
                     if self._section_at(text, cand_off) == \
                             target_section:
-                        chosen = (cand_off, _cl, _m)
-                        break
-            return chosen
+                        return (cand_off, _cl, _m)
+                return None  # source table absent in candidate: decline
+            return occs[0]
 
         def _merge_raw(self, old_vals, item_vals):
             """Union two raw-item lists: dedupe by normalized form keeping
@@ -352,6 +351,7 @@ def _manifest_codec():
                     if self._section_at(text, m.start()) == \
                             target_section:
                         return m
+                return None  # source table absent in candidate: decline
             return matches[0]
 
         def try_edit(self, text, item, context):

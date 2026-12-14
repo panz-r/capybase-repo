@@ -492,3 +492,98 @@ def test_rr37_16_version_only_presence_is_key_anchored_not_a_substring():
     assert c.already_present(
         '[dependencies]\n"my-crate" = "1.0"\n',
         '"my-crate" = "1.0"') is True
+
+
+def test_toml_additive_lists_produce_non_exclusive_obligation_and_union():
+    """Both sides growing a TOML array or inline-table features list must
+    produce a non-exclusive MISSING obligation in both the single-branch
+    and genuine-merge paths so propose_manifest_union runs and unions them.
+    Disjoint replacements remain exclusive."""
+    from capybase.change_accounting import (
+        _derive_missing_for_genuine_merge,
+        derive_missing_obligations,
+    )
+
+    base = '[package]\nname = "demo"\nfeatures = ["rt"]\n'
+    cur = '[package]\nname = "demo"\nfeatures = ["rt", "macros"]\n'
+    rep = '[package]\nname = "demo"\nfeatures = ["rt", "net"]\n'
+
+    # Single-branch path: candidate copies current -> replayed's features line
+    # must be MISSING and non-exclusive.
+    branch_obs = derive_missing_obligations(base, cur, rep, cur)
+    feat_obs = [o for o in branch_obs if "features" in o.line]
+    assert len(feat_obs) == 1
+    assert feat_obs[0].status == "MISSING"
+    assert feat_obs[0].exclusive is False
+
+    # Genuine-merge path: candidate kept current's line -> must emit a MISSING
+    # obligation (not drop it as exclusive).
+    merge_obs = _derive_missing_for_genuine_merge(base, cur, rep, cur)
+    mfeat = [o for o in merge_obs if "features" in o.line]
+    assert len(mfeat) == 1 and mfeat[0].status == "MISSING"
+    assert mfeat[0].exclusive is False
+
+    # End-to-end: the codec unions the missing item into the candidate.
+    res = propose_manifest_union(cur, branch_obs, other_side_text=rep)
+    assert res.status == STATUS_APPLIED
+    assert '"macros"' in res.text and '"net"' in res.text and '"rt"' in res.text
+
+    # Inline-table features list: same additive treatment.
+    base_it = '[dependencies]\ntokio = { version = "1", features = ["rt"] }\n'
+    cur_it = '[dependencies]\ntokio = { version = "1", features = ["rt", "macros"] }\n'
+    rep_it = '[dependencies]\ntokio = { version = "1", features = ["rt", "net"] }\n'
+    it_obs = derive_missing_obligations(base_it, cur_it, rep_it, cur_it)
+    it_feat = [o for o in it_obs if "tokio" in o.line]
+    assert len(it_feat) == 1 and it_feat[0].exclusive is False
+    it_res = propose_manifest_union(cur_it, it_obs, other_side_text=rep_it)
+    assert it_res.status == STATUS_APPLIED
+    assert '"macros"' in it_res.text and '"net"' in it_res.text
+
+    # Control: disjoint array replacement stays exclusive.
+    base_d = 'features = ["old"]\n'
+    cur_d = 'features = ["alpha"]\n'
+    rep_d = 'features = ["beta"]\n'
+    disj_obs = derive_missing_obligations(base_d, cur_d, rep_d, cur_d)
+    assert len(disj_obs) == 1 and disj_obs[0].exclusive is True
+
+
+def test_toml_table_container_scoping_and_missing_target_section_declines():
+    """TOML [table] headers are distinct containers: the same key under
+    [dependencies] and [dev-dependencies] is not an exclusive choice. And
+    when the source table header has no matching key in the candidate,
+    manifest_union must decline rather than editing a different table."""
+    from capybase.change_accounting import (
+        _enclosing_container,
+        derive_missing_obligations,
+    )
+    from capybase.manifest_union import _manifest_codec
+
+    toml_lines = [
+        "[dependencies]",
+        'serde = { version = "1", features = ["derive"] }',
+        "[dev-dependencies]",
+        'serde = { version = "1", features = ["rc"] }',
+    ]
+    assert _enclosing_container(toml_lines, 1) == "[dependencies]"
+    assert _enclosing_container(toml_lines, 3) == "[dev-dependencies]"
+
+    base = "[dependencies]\nserde = \"1\"\n"
+    cur = '[dependencies]\nserde = { version = "1", features = ["derive"] }\n'
+    rep = (
+        '[dependencies]\nserde = "1"\n'
+        '[dev-dependencies]\nserde = { version = "1", features = ["rc"] }\n'
+    )
+    obs = derive_missing_obligations(base, cur, rep, cur)
+    dev_obs = [o for o in obs if '"rc"' in o.line]
+    assert len(dev_obs) == 1 and dev_obs[0].exclusive is False
+
+    # Codec decline: context says the addition lives under [dev-dependencies],
+    # candidate only has `serde` under [dependencies] -> must return None,
+    # never mutate [dependencies].
+    codec = _manifest_codec()
+    assert codec.try_edit(
+        cur, 'serde = { version = "1", features = ["rc"] }', rep) is None
+    # Same for plain array keys across tables:
+    cur_arr = '[dependencies]\nmembers = ["a"]\n'
+    rep_arr = '[dependencies]\nmembers = ["a"]\n[workspace]\nmembers = ["b"]\n'
+    assert codec.try_edit(cur_arr, 'members = ["b"]', rep_arr) is None
