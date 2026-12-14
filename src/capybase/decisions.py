@@ -47,6 +47,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -131,6 +132,7 @@ ERR_PACKET_BUDGET_EXHAUSTED = "packet_budget_exhausted"
 ERR_BAD_ANCHOR = "invalid_source_anchor"
 ERR_BAD_CLAIM = "invalid_claim"
 ERR_PREDICATE_UNKNOWN = "predicate_outside_vocabulary"
+ERR_MALFORMED_QUESTION = "malformed_question"
 ERR_TRANSPORT = "transport_error"
 ERR_HTTP_STATUS = "http_status"
 ERR_MALFORMED_ANSWER = "malformed_answer"
@@ -261,8 +263,16 @@ class DecisionQuestion:
         return s
 
     def packet_chars(self) -> int:
-        """Size of the wire body — the budget unit (overhead included)."""
-        return len(json.dumps(self.to_body(model="")))
+        """Size of the wire body — the budget unit (overhead included).
+
+        A body that cannot be built (a malformed question — the
+        context's items are count-guarded, not type-guarded) reports a
+        size no budget admits, so every packet loop refuses the
+        question locally: sizing never raises (the module's law)."""
+        try:
+            return len(json.dumps(self.to_body(model="")))
+        except Exception:  # noqa: BLE001 — never raise out of sizing
+            return sys.maxsize
 
     def to_body(self, *, model: str) -> dict[str, Any]:
         """The SYSTEMONE wire contract (the user's example, verbatim
@@ -486,8 +496,16 @@ class SystemOneClient:
         if refusal is not None:
             return refusal
 
-        body = json.dumps(
-            question.to_body(model=self.config.model)).encode("utf-8")
+        try:
+            body = json.dumps(
+                question.to_body(model=self.config.model)).encode("utf-8")
+        except Exception as exc:  # noqa: BLE001 — the never-raises law
+            # the body build sits outside the retry loop's transport
+            # try, so a malformed question must be refused HERE — the
+            # contract's locally-refused class, never a TypeError
+            return DecisionOutcome(
+                ok=False, error=ERR_MALFORMED_QUESTION,
+                error_detail=str(exc), question=question)
         headers = {"Content-Type": "application/json"}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -567,8 +585,15 @@ class SystemOneClient:
         path applies the SAME local refusal — a question too large for
         one request is too large for a batch slot; locally refused
         questions never reach the wire and never spend)."""
-        body = json.dumps(
-            question.to_body(model=self.config.model)).encode("utf-8")
+        try:
+            body = json.dumps(
+                question.to_body(model=self.config.model)).encode("utf-8")
+        except Exception as exc:  # noqa: BLE001 — the never-raises law
+            # an unbuildable body cannot be sized: refuse it with the
+            # malformed-question class (same wall as _ask's build)
+            return DecisionOutcome(
+                ok=False, error=ERR_MALFORMED_QUESTION,
+                error_detail=str(exc), question=question)
         if len(body) > self.config.max_packet_chars:
             return DecisionOutcome(
                 ok=False, error=ERR_PACKET_TOO_LARGE,
@@ -835,9 +860,17 @@ class CachedClient:
 
     def ask(self, question: DecisionQuestion,
             *, unit_key: str = "session") -> DecisionOutcome:
-        key = hashlib.sha256(json.dumps(
-            question.to_body(model=self.inner.config.model),
-            sort_keys=True).encode("utf-8")).hexdigest()
+        try:
+            key = hashlib.sha256(json.dumps(
+                question.to_body(model=self.inner.config.model),
+                sort_keys=True).encode("utf-8")).hexdigest()
+        except Exception as exc:  # noqa: BLE001 — the never-raises law
+            # the cache key builds the same body the inner client does;
+            # refusing here keeps the raise off the chokepoint (and the
+            # budget untouched — no probe is admitted for this ask)
+            return DecisionOutcome(
+                ok=False, error=ERR_MALFORMED_QUESTION,
+                error_detail=str(exc), question=question)
         hit = self._cache.get(key)
         if hit is not None:
             self.cache_hits += 1
@@ -958,6 +991,7 @@ _OUTCOME_OF_ERROR = {
     ERR_BAD_ANCHOR: OUTCOME_ABSTAINED,
     ERR_BAD_CLAIM: OUTCOME_ABSTAINED,
     ERR_PREDICATE_UNKNOWN: OUTCOME_ABSTAINED,
+    ERR_MALFORMED_QUESTION: OUTCOME_ABSTAINED,
     ERR_MALFORMED_ANSWER: OUTCOME_REJECTED,
     ERR_CHOICE_OUT_OF_OPTIONS: OUTCOME_REJECTED,
 }
