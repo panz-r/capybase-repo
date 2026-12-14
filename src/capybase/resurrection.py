@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from capybase.materialization import blob_in_tree
 from capybase.merge_intent import (
     ResurrectedBlock,
     classify_deletion_stability,
@@ -112,8 +113,10 @@ def scan_resurrections(
     ``keep_block``.
 
     Returns one :class:`ResurrectionFinding` per path with a hit, sorted by
-    resurrected-line count (largest first). Empty when nothing was deleted or
-    none of the deletions came back — the common, safe case. Never raises.
+    resurrected-line count (largest first). Empty when nothing was deleted, none
+    of the deletions came back, or a side read failed while the tree still named
+    the path (a failed read is declined, never mined as the side's empty value) —
+    the common, safe case. Never raises.
     """
     excluded = exclude_paths or set()
     findings: list[ResurrectionFinding] = []
@@ -142,6 +145,14 @@ def scan_resurrections(
             side_blob = _blob_text(git, side_oid, path)
             result_blob = _blob_text(git, result_oid, path)
             if base_blob is None or result_blob is None:
+                continue
+            # A None side read means the path is absent (a deletion the
+            # side expressed — the value the scan mines) or the read
+            # FAILED. When the side tree still names the path the read
+            # failed: mining it as the side's honest empty value would
+            # fabricate a deletion nobody expressed (every base block
+            # becomes a removed region), so decline the path.
+            if side_blob is None and blob_in_tree(git.repo, side_oid, path):
                 continue
             # The histogram seam's memory is the full cross-product of
             # matching line positions, unbounded on a generated file of
