@@ -130,3 +130,62 @@ def test_rr15_38_header_error_never_anchors_the_source_file():
     assert find_replacement_line(
         buffer, "src/other.h:1:1: error: type defaults to 'int'",
         "c", parent, file_path="src/lexer.c") is None
+
+
+def test_find_replacement_line_refuses_early_return_ahead_of_live_code():
+    """php-history-0076: find_replacement_line replaced an assignment
+    (`*dest = is_truthy(arg);`) with an unconditional `return is_truthy(arg);`
+    from the other parent right before an exception-handling `if` block,
+    making the check unreachable dead code while still compiling. Replacing a
+    non-exiting statement with an unconditional return/break/continue/goto/
+    throw when executable code follows in the same block must be refused."""
+    buf = (
+        "int parse_flag(int arg) {\n"
+        "    if (arg) {\n"
+        "        *dest = is_truthy(arg);\n"
+        "        if (has_error()) {\n"
+        "            return -1;\n"
+        "        }\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    parent = (
+        "int parse_flag(int arg) {\n"
+        "    if (arg) {\n"
+        "        return is_truthy(arg);\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    err = "src/api.c:3:10: error: 'dest' undeclared (first use in this function)"
+    assert find_replacement_line(
+        buf, err, "c", parent, file_path="src/api.c") is None
+
+    # Control 1: when no live statement follows in the block, replacement works.
+    buf_tail = (
+        "int parse_flag(int arg) {\n"
+        "    if (arg) {\n"
+        "        *dest = is_truthy(arg);\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    assert find_replacement_line(
+        buf_tail, err, "c", parent, file_path="src/api.c") == (
+        2, "        return is_truthy(arg);")
+
+    # Control 2: replacing an existing return with another return still works.
+    buf_ret = (
+        "int parse_flag(int arg) {\n"
+        "    if (arg) {\n"
+        "        return is_truthy(bad_arg);\n"
+        "        if (has_error()) { return -1; }\n"
+        "    }\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    err_ret = "src/api.c:3:26: error: 'bad_arg' undeclared"
+    assert find_replacement_line(
+        buf_ret, err_ret, "c", parent, file_path="src/api.c") == (
+        2, "        return is_truthy(arg);")

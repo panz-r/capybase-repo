@@ -3874,6 +3874,34 @@ def find_replacement_line(
             None, bad.strip(), best.strip(), autojunk=False).ratio()
         if (0.3 < ratio < 1.0 and best.strip() and best.strip() != bad.strip()
                 and _token_skeleton_ok(bad, best)):
+            # Do not replace a non-exiting statement with an unconditional
+            # jump/return when live statements follow it in the same block:
+            # that turns the remaining statements into unreachable dead code
+            # while making the buffer appear to compile (php-history-0076).
+            _jump_re = _re_c1b.compile(
+                r"^(?:return|break|continue|goto|throw|raise)\b")
+            if (_jump_re.match(best.strip())
+                    and not _jump_re.match(bad.strip())):
+                _next_live = False
+                for _nxt in lines[err_line + 1:]:
+                    _ns = _nxt.strip()
+                    if (not _ns or _ns.startswith(("//", "/*", "*", "#"))):
+                        continue
+                    # A block/case boundary or label means nothing live
+                    # follows in this block.
+                    if (_ns.startswith(("}", "case ", "default:"))
+                            or _re_c1b.match(r"^[A-Za-z_]\w*\s*:$", _ns)):
+                        break
+                    # For indentation-delimited languages (Python), a dedent
+                    # ends the block.
+                    if (language == "python"
+                            and (len(_nxt) - len(_nxt.lstrip()))
+                            < (len(bad) - len(bad.lstrip()))):
+                        break
+                    _next_live = True
+                    break
+                if _next_live:
+                    continue
             return (err_line, best)
     return None
 
