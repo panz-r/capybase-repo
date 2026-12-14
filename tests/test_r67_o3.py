@@ -94,3 +94,90 @@ def test_shared_raw_ask_honors_window():
                        "reason": "r"}
     asked, ptok = _asked_max_tokens(orch)
     assert asked <= WINDOW - ptok
+
+
+# --- the empty-fast-fail P2 arm's span gate at the loop head ---------
+#
+# A marker-span unit's whole-file side is not a span resolution: the
+# arm is gated to span-None units. The gate stood after the
+# fragment-share check and the whole-file verify — for a marker-span
+# unit the P2 loop compiled each stage side as the whole file and
+# emitted the fragment-share decline rows, all discarded by the gate.
+
+def _scaffold_conflict():
+    """A conflicted file whose hunk's neighborhood carries 12 distinct
+    scaffold lines the judge can score."""
+    scaffold = [f"scaffold_line_{i}" for i in range(12)]
+    conflict = "\n".join(
+        scaffold
+        + ["<<<<<<< HEAD", "current_side_body()",
+           "=======", "replayed_side_body()", ">>>>>>> other"])
+    return scaffold, conflict
+
+
+def _p2_orch(side_text, conflict):
+    """An orch whose model replies are empty (both P1 sides fail
+    verify) and whose stage sides are present, with the whole-file
+    verify recorded, never passing."""
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.config = NS(journal=NS(enabled=True, store_prompts=False))
+    events: list[str] = []
+
+    class _Journal:
+        def emit(self, name, payload=None, **kw):
+            events.append(name)
+
+    class _Verification:
+        def __init__(self) -> None:
+            self.file_verifies: list[tuple] = []
+
+        def verify(self, unit, cand):
+            return NS(passed=False, hard_failures=[])
+
+        def verify_file(self, path, language, worktree, spans, *,
+                        repo_root, whole_text, whole_is_pristine_side):
+            self.file_verifies.append((path, whole_text))
+            return NS(passed=False, hard_failures=[])
+
+    ver = _Verification()
+    orch.journal = _Journal()
+    orch.step = 0
+    orch.verification = ver
+    orch.git = NS(repo="/tmp/nowhere")
+    orch._micro_stage_sides = lambda path: (
+        {"current": side_text, "replayed": side_text}, conflict)
+
+    from types import SimpleNamespace as NSUnit
+    unit = NSUnit(
+        unit_id="f.py:1", path="f.py", language="python",
+        marker_span=(12, 16), unit_kind="marker",
+        original_worktree_text=conflict,
+        base=NSUnit(text=""),
+        current=NSUnit(text="current_side_body()"),
+        replayed=NSUnit(text="replayed_side_body()"),
+    )
+    failed = NSUnit(attempts=[])
+    return orch, unit, failed, ver, events
+
+
+def test_p2_arm_compiles_no_stage_side_for_a_marker_span_unit():
+    """The span gate stands before the fragment-share check and the
+    whole-file verify: a marker-span unit reaching the arm spends no
+    compiler invocation on results the gate discards."""
+    scaffold, conflict = _scaffold_conflict()
+    side_text = "\n".join(scaffold) + "\nside_body()\n"   # share 1.0
+    orch, unit, failed, ver, events = _p2_orch(side_text, conflict)
+    assert orch._empty_fast_fail_recovery(unit, failed) is None
+    assert ver.file_verifies == []
+
+
+def test_p2_arm_emits_no_fragment_decline_for_a_marker_span_unit():
+    """The span gate stands before the fragment-share check: a
+    marker-span unit emits no fragment-share decline row the gate
+    could never act on."""
+    scaffold, conflict = _scaffold_conflict()
+    side_text = "scaffold_line_0\nfragment_body()\n"      # share ~1/12
+    orch, unit, failed, ver, events = _p2_orch(side_text, conflict)
+    assert orch._empty_fast_fail_recovery(unit, failed) is None
+    assert "whole_file_side_declined" not in events
+    assert ver.file_verifies == []

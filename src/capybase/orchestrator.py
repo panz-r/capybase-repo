@@ -21257,6 +21257,19 @@ attach_brief_advisory(prompt, _brief, _window)
                     _side_text = _sides_p2.get(_side_name, "")
                     if not _side_text.strip():
                         continue
+                    # RR29-80: the arm is gated to span-None units
+                    # exactly as P1's fragment guard scopes — a
+                    # marker-span unit's whole-file side is not a span
+                    # resolution (attaching it made _resolved_buffer
+                    # splice the entire side file INTO the conflict
+                    # span: lines 1-99 + the whole side + 111-500, a
+                    # doubled module that can parse and ship). The gate
+                    # stands at the loop head: the fragment-share check
+                    # and verify_file below compile the side as the
+                    # whole file, and a marker-span unit's result was
+                    # discarded anyway.
+                    if unit.marker_span is not None:
+                        continue
                     # M12-5c (S30-39b): THE FRAGMENT GUARD, this seat —
                     # deterministic_structural is the provenance on
                     # php-0148's live collapse, and verify_file passes a
@@ -21299,16 +21312,6 @@ attach_brief_advisory(prompt, _brief, _window)
                         # consult the P1 arm one scope up already runs,
                         # plus the funnel record this arm skipped — a
                         # decline continues to the next side / None.
-                        # RR29-80: the arm is gated to span-None
-                        # units exactly as P1's fragment guard scopes
-                        # — a marker-span unit's whole-file side is
-                        # not a span resolution (attaching it made
-                        # _resolved_buffer splice the entire side file
-                        # INTO the conflict span: lines 1-99 + the
-                        # whole side + 111-500, a doubled module that
-                        # can parse and ship).
-                        if unit.marker_span is not None:
-                            continue
                         if self._strictness_blocks_pre_llm(
                                 _wf_unit, _wf_cand, _val_p2,
                                 "p2_whole_side_fallback"):
