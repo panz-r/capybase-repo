@@ -760,6 +760,13 @@ def _import_codec():
             self.closed_lines: list[str] = []
             self.edit_strings: list[str] = []
             self.unresolved_paths: list[str] = []
+            # The obligation line each applicable item came from
+            # (whitespace-normalized). A brace group's items are its
+            # RENDERED LEAVES, so the engine's closed list — the item
+            # itself — never spelled the obligation, and the claim
+            # filter (which compares obligation lines) never claimed
+            # it. try_edit closes on the origin beside the leaf.
+            self.item_origins: dict[str, str] = {}
             self.preconditions: dict[str, bool] = {
                 "same_visibility": True,
                 "same_cfg_domain": True,
@@ -787,8 +794,13 @@ def _import_codec():
                 leaves = parse_use_leaves(line)
                 if leaves is None:
                     continue
+                origin = " ".join(line.split())
                 for leaf in leaves:
-                    out.append(_render_leaf_line(leaf))
+                    rendered = _render_leaf_line(leaf)
+                    # first spelling wins: the leaf is closed once and
+                    # claims the first obligation that rendered it
+                    self.item_origins.setdefault(rendered, origin)
+                    out.append(rendered)
             return out
 
         def already_present(self, text, item, context=None):
@@ -904,7 +916,11 @@ def _import_codec():
                         self.edit_strings.append(new_line.strip())
                         self.closed_paths.append("::".join(leaf.path))
                         self.closed_lines.append(
-                            " ".join(item.split()))   # RR33-23
+                            # RR33-23: the OBLIGATION line — a group
+                            # item is its rendered leaf, and the claim
+                            # filter compares obligation lines
+                            self.item_origins.get(
+                                item, " ".join(item.split())))
                         self._closed_leaves.append(leaf)
                         return (start, start + len(ln),
                                 new_line.rstrip("\r\n") + ending)
@@ -944,7 +960,11 @@ def _import_codec():
                     self.edit_strings.extend(added)
                     self.closed_paths.append("::".join(leaf.path))
                     self.closed_lines.append(
-                        " ".join(item.split()))   # RR33-23
+                        # RR33-23: the OBLIGATION line — a group
+                        # item is its rendered leaf, and the claim
+                        # filter compares obligation lines
+                        self.item_origins.get(
+                            item, " ".join(item.split())))
                     self._closed_leaves.append(leaf)
                     return (pos, pos, line_text)
             return None

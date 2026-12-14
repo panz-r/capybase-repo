@@ -234,7 +234,13 @@ def merge_keyed_collection(
                 span=SourceSpan(s0, e0),
                 replacement=replacement,
                 reason=f"insert: {item.strip()[:50]}"))
-            closed.append(item.strip())
+            # Close on the OBLIGATION line the item came from when the
+            # codec knows it (the import codec renders a brace group
+            # into its leaf lines, and the claim filter compares
+            # obligation lines — closing on the item left a group
+            # obligation unclaimed forever).
+            origins = getattr(codec, "item_origins", None) or {}
+            closed.append(origins.get(item, item.strip()))
             prior_edits.append((s0, e0, len(replacement) - (end - start)))
             # Update the running text for the next item.
             running_text = (running_text[:start] + replacement
