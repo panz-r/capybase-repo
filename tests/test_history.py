@@ -225,6 +225,36 @@ def test_replayed_commit_sequence_enumerates_commits(repo: Path):
     assert seq[0]["touched_files"] == ["a.txt"]
 
 
+def test_replayed_commit_sequence_skips_unused_patch_id_by_default(
+        repo: Path, monkeypatch):
+    """replayed_commit_sequence must not spawn per-commit diff-tree +
+    patch-id subprocesses by default when no history consumer reads
+    patch_id; explicit include_patch_id=True still computes them."""
+    g = _build_sequence_repo(repo)
+    from capybase.git_backend import GitBackend
+    gb = GitBackend(repo)
+    mb = gb.merge_base(g["feat_tip"], "main")
+    assert mb is not None
+
+    calls = []
+    real_pid = gb._patch_id
+
+    def _spy(oid: str) -> str:
+        calls.append(oid)
+        return real_pid(oid)
+
+    monkeypatch.setattr(gb, "_patch_id", _spy)
+    seq = gb.replayed_commit_sequence(mb, g["feat_tip"])
+    assert len(seq) == 2
+    assert calls == []
+    assert all(c["patch_id"] == "" for c in seq)
+
+    seq_with = gb.replayed_commit_sequence(
+        mb, g["feat_tip"], include_patch_id=True)
+    assert len(calls) == 2
+    assert all(bool(c["patch_id"]) for c in seq_with)
+
+
 def test_replayed_commit_sequence_empty_for_no_divergence(repo: Path):
     from capybase.git_backend import GitBackend
     (repo / "x.txt").write_text("x\n")

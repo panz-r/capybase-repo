@@ -1459,7 +1459,7 @@ class GitBackend:
         return sha.strip() if sha else None
 
     def replayed_commit_sequence(
-        self, base_oid: str, tip_oid: str
+        self, base_oid: str, tip_oid: str, *, include_patch_id: bool = False,
     ) -> list[dict[str, "Any"]]:
         """The replayed commit sequence ``base_oid..tip_oid`` (oldest-first).
 
@@ -1467,9 +1467,11 @@ class GitBackend:
         ``body_summary``, ``touched_files``, ``diffstat``, and ``patch_id`` —
         the raw material for a :class:`history.RebasePlan`. Uses
         ``git log --reverse`` (oldest-first replay order) +
-        ``--name-status`` + ``--format`` for metadata + ``git patch-id`` for the
-        stable content hash. Empty when the range is empty or git fails (never
-        raises — history is advisory). The ``index`` field is added by the caller.
+        ``--name-status`` + ``--format`` for metadata. ``patch_id`` is empty
+        unless ``include_patch_id=True`` (computing it spawns two git
+        subprocesses per commit and no current history consumer reads it).
+        Empty when the range is empty or git fails (never raises — history is
+        advisory). The ``index`` field is added by the caller.
         """
         try:
             # RR60-05's completion: the replayed-sequence log is a -z
@@ -1485,9 +1487,12 @@ class GitBackend:
             ).decode("utf-8", "surrogateescape")
         except Exception:  # noqa: BLE001 - history is advisory
             return []
-        return self._parse_replayed_sequence(out)
+        return self._parse_replayed_sequence(
+            out, include_patch_id=include_patch_id)
 
-    def _parse_replayed_sequence(self, raw: str) -> list[dict[str, "Any"]]:
+    def _parse_replayed_sequence(
+        self, raw: str, *, include_patch_id: bool = False,
+    ) -> list[dict[str, "Any"]]:
         """Parse ``git log --reverse -z --format=... --name-status`` output.
 
         With ``-z``, git replaces ALL field/record/newline separators with NUL.
@@ -1563,7 +1568,7 @@ class GitBackend:
                 "subject": _cap_text(subject.strip(), _MAX_SUBJECT_LEN),
                 "body_summary": _cap_text(" ".join(body.split()), _MAX_BODY_LEN),
                 "touched_files": touched, "diffstat": diffstat,
-                "patch_id": self._patch_id(oid),
+                "patch_id": (self._patch_id(oid) if include_patch_id else ""),
             })
         return commits
 
