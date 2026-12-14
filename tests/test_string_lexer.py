@@ -710,6 +710,37 @@ def test_plain_braced_string_and_cpp_raw_body_do_not_ride_verbatim():
     assert "{this}" in tri_f
 
 
+def test_single_quoted_fstring_interpolation_rides_verbatim():
+    """(fails pre-fix): Python f-strings accept all four quotes and the
+    single-quoted form is the common one. Its opener classified by the
+    quote alone — the ``char`` kind that exists for Rust's character
+    literal — and the interpolation entries had no arm for that kind,
+    so the state class's law (an f-string's ``{...}`` interpolation is
+    live code) held for ``f\"...\"`` and for the triple spellings but not
+    for ``f'...'``: the mask blanked the interpolation with its
+    delimiters and a use of the name read as string content."""
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    single = blank_strings_and_comments(
+        "msg = f'got {fetch_data(url)} rows'\n", lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{fetch_data(url)}" in single
+    assert single == "msg = f_____{fetch_data(url)}______\n"
+    # the double-quoted twin (kept riding all along)
+    double = blank_strings_and_comments(
+        'msg = f"got {fetch_data(url)} rows"\n', lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{fetch_data(url)}" in double
+    # a single-quoted PLAIN string still blanks whole (the flag gate)
+    plain = blank_strings_and_comments(
+        "msg = 'plain {here} string'\n", lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{" not in plain and "}" not in plain
+    # a Rust char literal is not an f-string and stays blanked
+    ch = blank_strings_and_comments("let c = '{';\n", lang="rust",
+                                    preserve_fstring_interpolation=True)
+    assert "{" not in ch and "}" not in ch
+
+
 def test_rr23_25_cpp_raw_and_spanning_backslash_newlines_mask_true():
     """RR23-25 (fails pre-fix): both backslash branches keyed raw-ness
     on hash_count alone — a C++ raw string R"(...)" carries hash_count

@@ -588,6 +588,24 @@ def _blank_strings_and_comments_scan(
                 out.append(ch)
                 i += 1
                 continue
+            # f-string interpolation entry inside a single-quote string: the
+            # opener files Python's ``f'...'`` under the ``char`` kind, so the
+            # entry rides that kind — the state class's ``in_fstring`` law
+            # (a real f-string's ``{`` starts code) must hold for it like it
+            # does for the ``"`` kind above.
+            if (
+                st.in_str == "char"
+                and preserve_fstring_interpolation
+                and st.in_fstring
+                and ch == "{"
+                and st.hash_count == 0
+                and st.in_fstring_interp is None
+            ):
+                st.in_fstring_interp = "char"
+                st.fstring_depth = 1
+                out.append(ch)
+                i += 1
+                continue
             # Ordinary content char inside any string — blank and advance.
             out.append(string_char if blank_strings else ch)
             i += 1
@@ -683,6 +701,12 @@ def _blank_strings_and_comments_scan(
                 i += 1
                 continue
             st.in_str = "char"
+            # Python's single-quoted f-string (``f'...'``, the common
+            # spelling) files under this kind too — the kind exists for
+            # Rust's char literal, but the opener must still mark the
+            # f-string prefix so the interpolation entry below can ride
+            # it like the ``"`` kind's.
+            st.in_fstring = _match_fstring_prefix(src, i)
             out.append(string_char if blank_strings else ch)
             i += 1
             continue
