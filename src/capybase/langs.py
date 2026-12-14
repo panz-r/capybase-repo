@@ -240,6 +240,11 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "deterministic_side_consistency_repair": SafetyClass.HEURISTIC,
     "deterministic_alternation_collapse": SafetyClass.HEURISTIC,
     "deterministic_side_consensus_repair": SafetyClass.HEURISTIC,
+    # A buffer repaired after its pairs were accepted — the verifier's
+    # own coherence repair (beside parameter_coherence and brace_repair)
+    # and the import dedup (beside block_dedup and include_local_dedup).
+    "deterministic_coherence_repair": SafetyClass.HEURISTIC,
+    "deterministic_import_dedup": SafetyClass.HEURISTIC,
     "micro_patch_repair": SafetyClass.HEURISTIC,
     "llm_whole_file_region": SafetyClass.HEURISTIC,
 }
