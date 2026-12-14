@@ -19664,9 +19664,6 @@ attach_brief_advisory(
             # model-call slot (same budget, no extra cost beyond it). Skipped for
             # non-preprocessor failures (those genuinely can't be whole-file-
             # repaired when the file is oversized — that's why we split it).
-            # Also skipped in deterministic_only mode (no model calls allowed).
-            if deterministic_only:
-                return None
             _is_pp = any(
                 "preprocessor" in (getattr(f, "message", "") or "").lower()
                 for f in failures
