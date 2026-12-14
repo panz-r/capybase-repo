@@ -189,28 +189,38 @@ _C_DEAD_BRANCH_SPLICED = _C_DEAD_BRANCH_ORIG.replace(
 
 
 # The project's build IS this file's compile: a real compiler reading the
-# file the gate wrote at its real path. (The gate refuses a C file for
-# which no compile command stands, so these tests name one.)
-_C_BUILD = "gcc -std=c11 -fsyntax-only src/f.c"
+# file the gate wrote at its real path, then a copy of what it read. (The
+# gate refuses a C file for which no compile command stands, so these
+# tests name one; the copy shows WHICH text the build judged.)
+_C_BUILD = "sh -c 'gcc -std=c11 -fsyntax-only src/f.c && cp src/f.c judged.txt'"
 
 
-def _verify_c_text(tmp_path, original, resolved, build: str = _C_BUILD):
-    eng = VerificationEngine.default(ValidationConfig(cc_build_command=build))
+def _verify_c_text(tmp_path, original, resolved, build: str = _C_BUILD,
+                   *, pre_check: bool = True):
+    eng = VerificationEngine.default(ValidationConfig(
+        cc_build_command=build, enable_syntax_preflight=pre_check))
     return eng.verify_file(
         "src/f.c", "c", original, [(_span(original), resolved)],
         repo_root=str(tmp_path),
     )
 
 
-def test_repair_damage_reverted_when_original_compiles(tmp_path):
-    """THE duckdb-0139 CLASS, end to end with the real counter and real
-    gcc: the splice's imbalance is heuristic-only (#if 0 hides the brace);
-    the repair's EOF append DAMAGES live code (a stray '}'); the revert
-    restores the compiling pre-repair splice."""
+def _need_gcc():
     import shutil
     if shutil.which("gcc") is None:
         import pytest
         pytest.skip("gcc not installed")
+
+
+def test_repair_damage_reverted_when_original_compiles(tmp_path):
+    """THE duckdb-0139 CLASS, end to end with the real counter and real
+    gcc: the splice's imbalance is heuristic-only (#if 0 hides the brace);
+    the repair's EOF append DAMAGES live code (a stray '}'); the revert
+    restores the compiling pre-repair splice — and the BUILD judges the
+    restored text: the copy it read is the pre-repair splice, and the
+    stamp names the build. (The revert used to adopt the text on the word
+    of a single-file compile and return before the build read a line.)"""
+    _need_gcc()
     res = _verify_c_text(tmp_path, _C_DEAD_BRANCH_ORIG, "    return n + 1;\n")
     assert res.features.get("coherence_repair_applied") or \
         res.features.get("coherence_repair_reverted"), res.features
@@ -219,6 +229,69 @@ def test_repair_damage_reverted_when_original_compiles(tmp_path):
     # the caller keeps ITS buffer — no repaired text rides out
     assert res.resolved_text is None
     assert res.features.get("syntax_passed") is True
+    assert res.features.get("syntax_tool") == "cc_build_command", res.features
+    assert (tmp_path / "judged.txt").read_text() == _C_DEAD_BRANCH_SPLICED
+    assert res.features.get("coherence_repair_applied") is None
+
+
+def test_reverted_text_is_judged_by_the_build_not_the_pre_check(tmp_path):
+    """The syntax pre-check fails on the repaired buffer and the pre-repair
+    buffer parses clean, so the repair is undone. That clean parse is no
+    verdict — the build is the oracle, and here it rejects the restored
+    text. The revert used to adopt the pre-repair buffer on the word of a
+    single-file compile and come back passed=True without the build ever
+    reading it."""
+    _need_gcc()
+    res = _verify_c_text(
+        tmp_path, _C_DEAD_BRANCH_ORIG, "    return n + 1;\n",
+        build="sh -c 'cp src/f.c judged.txt; false'")
+    assert res.features.get("coherence_repair_reverted") is True, res.features
+    assert not res.passed, "the build's rejection of the restored text stands"
+    assert res.features.get("syntax_passed") is False, res.features
+    assert res.features.get("syntax_tool") == "cc_build_command", res.features
+    assert (tmp_path / "judged.txt").read_text() == _C_DEAD_BRANCH_SPLICED
+    assert res.resolved_text is None
+
+
+def test_abstained_build_reverts_a_damaging_repair_to_no_verdict(
+        tmp_path, monkeypatch):
+    """The pre-check is off, the build machinery dies before reading a
+    source line, and the single-file parse fails on the repaired buffer
+    while the pre-repair buffer parses clean. The repair is undone — and
+    the clean parse is still no verdict: the build that would judge the
+    restored text never ran. The outcome is unknown, not a pass (the
+    revert used to come back passed=True on the parse's word)."""
+    _need_gcc()
+    from types import SimpleNamespace
+    import capybase.verification as V
+    machinery_death = (
+        "configure: error: cannot find ltmain.sh\n"
+        "make: *** [Makefile:4: src/f.c] Error 1\n")
+    monkeypatch.setattr(
+        V, "_run_shell_tree",
+        lambda cmd, **kw: SimpleNamespace(
+            returncode=1, stderr=machinery_death, stdout=""))
+
+    def _ccs(text, **kw):
+        # the pre-repair buffer parses clean; the repaired buffer carries
+        # the stray EOF brace; the conflicted original fails elsewhere
+        if text == _C_DEAD_BRANCH_SPLICED:
+            return True, "ok"
+        if text == _C_DEAD_BRANCH_ORIG:
+            return False, "src/f.c:2:1: error: stray '<' in program"
+        return False, (
+            "src/f.c:9:1: error: expected identifier or '(' before '}' token")
+
+    monkeypatch.setattr(V, "_compile_ccs", _ccs)
+    res = _verify_c_text(
+        tmp_path, _C_DEAD_BRANCH_ORIG, "    return n + 1;\n",
+        build="make -j4", pre_check=False)
+    assert res.features.get("build_infra_abstain") == "ltmain_missing"
+    assert res.features.get("coherence_repair_reverted") is True, res.features
+    assert res.passed, "no hard failure: the parse rejected only the undone repair"
+    assert "syntax_passed" not in res.features
+    assert res.features.get("syntax_outcome") == "unknown"
+    assert res.resolved_text is None
     assert res.features.get("coherence_repair_applied") is None
 
 

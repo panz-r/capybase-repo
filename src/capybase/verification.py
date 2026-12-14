@@ -11215,6 +11215,34 @@ class VerificationEngine:
                                 f"excused ({_fl[:50]})")
                     return (not ok_fb), True, msg_fb
 
+                def _undo_damaging_repair(evidence: str) -> None:
+                    """The repair-damage revert: put the pre-repair buffer
+                    back as ``whole`` and on disk at its real path.
+
+                    A coherence repair balances a buffer on its counters,
+                    and counters are blind to the preprocessor: a brace
+                    inside a dead branch legitimately "unbalances" them,
+                    and the repair then damages live code. When the
+                    single-file syntax check fails on the repaired buffer
+                    and parses the pre-repair one clean, the repair is
+                    undone here. The clean parse is the REASON to look,
+                    never the verdict: in the pre-check world the build
+                    below judges the restored text; in the abstain world
+                    nothing judges it and the outcome stays unknown.
+
+                    Clearing coherence_repair_applied leaves resolved_text
+                    None, so every write-what-was-validated caller keeps
+                    the pre-repair buffer it already holds; the post-syntax
+                    checks below inspect the restored buffer.
+                    """
+                    nonlocal whole
+                    whole = _pre_repair_whole
+                    target_path.write_bytes(
+                        whole.encode("utf-8", "surrogateescape"))
+                    features["coherence_repair_reverted"] = True
+                    features.pop("coherence_repair_applied", None)
+                    features["syntax_revert_evidence"] = evidence
+
                 # S30-240: the build-timeout system is REMOVED — no
                 # project-independent cap can know whether a tree
                 # needs 3s or 3000s, and a timed-out near-oracle
@@ -11254,6 +11282,25 @@ class VerificationEngine:
                         _pf_failed, _pf_ran, _pf_msg = (
                             _single_file_syntax_check("pre-check"))
                         _pf_ok = not _pf_failed
+                        if _pf_failed and features.get("coherence_repair_applied"):
+                            # The repair-damage revert, beside the only
+                            # check that can see the damage. The pre-repair
+                            # buffer gets the same check; when it parses
+                            # clean, the repair is undone and the BUILD
+                            # below judges the restored text. (The revert
+                            # used to live in the tail, re-checking the
+                            # pre-repair text with a single-file compile
+                            # and returning passed=True on its word — the
+                            # build never read the restored buffer.)
+                            _pre_failed, _pre_ran, _pre_msg = (
+                                _single_file_syntax_check(
+                                    "pre-check", _pre_repair_whole))
+                            if _pre_ran and not _pre_failed:
+                                _undo_damaging_repair(
+                                    "pre-repair text clean under the "
+                                    "single-file syntax check; the build "
+                                    "judges the restored text")
+                                _pf_failed, _pf_ok = False, True
                         if _pf_ran and not _pf_ok:
                             # The check compiled the buffer from a
                             # scratch copy, so gcc names the copy's
@@ -11443,6 +11490,27 @@ class VerificationEngine:
                                 _abs_failed, _abs_ran, _infra_fb = (
                                     _single_file_syntax_check(
                                         f"build machinery failure ({_sig})"))
+                                if (_abs_failed
+                                        and features.get(
+                                            "coherence_repair_applied")):
+                                    # The repair-damage revert, the
+                                    # pre-check world's twin. The repair
+                                    # is undone when the pre-repair buffer
+                                    # parses clean — and the clean parse
+                                    # is still no verdict: the build that
+                                    # would judge the restored text never
+                                    # read a source line.
+                                    _pre_failed, _pre_ran, _pre_msg = (
+                                        _single_file_syntax_check(
+                                            f"build machinery failure ({_sig})",
+                                            _pre_repair_whole))
+                                    if _pre_ran and not _pre_failed:
+                                        _undo_damaging_repair(
+                                            "pre-repair text clean under the "
+                                            "single-file syntax check; the "
+                                            "build abstained, so no verdict "
+                                            "stands behind it")
+                                        _abs_failed = False
                                 syntax_ok = not _abs_failed
                                 if not _abs_failed:
                                     # UNKNOWN is not pass: nothing decided
@@ -12023,17 +12091,17 @@ class VerificationEngine:
         # resolved_text=None, so every write-what-was-validated caller
         # keeps the pre-repair buffer it already holds. Neither text
         # compiling keeps today's behavior exactly (the R1 note below).
-        # The cargo arm is excluded in v1: its own repairs adopt only on
-        # a compiler-verified recheck (S30-115), and standalone-rustc
+        # This tail carries Python and the loose-rust arm only. The cargo
+        # arm is excluded: its own repairs adopt only on a
+        # compiler-verified recheck (S30-115), and standalone-rustc
         # evidence cannot adjudicate crate-path cargo failures.
-        # RR-F-02: the project-build arm is excluded by the same law —
-        # the build command is the AUTHORITATIVE oracle for header
-        # resolution and TU semantics (its own branch runs with no
-        # semantic filter, by design); standalone-gcc evidence with the
-        # out-of-context tolerance list (missing-include fatals among
-        # them) must not reverse a build failure into a pass. A C/C++
-        # file with no compile command at all is refused before this
-        # block and never reaches it.
+        # C/C++ has no arm here. Its single-file compile is a syntax
+        # check, not a tool that can vouch for a buffer, and a compile
+        # database entry or a build command is the file's oracle — this
+        # re-check may not second-guess either. The revert that does use
+        # the syntax check lives in the build branch
+        # (_undo_damaging_repair), where the build judges the restored
+        # text and an abstained build leaves no verdict behind.
         # RR-N-08: the revert runs BEFORE the post-syntax validators
         # (duplicate_definition, unreachable_code, lsp_diagnostics,
         # clippy, shadow tests) so they inspect the FINAL buffer —
@@ -12051,8 +12119,7 @@ class VerificationEngine:
                 # syntax_passed (the standalone-rust arm) — "the oracle
                 # never decided" is not a failure to adjudicate.
                 and features.get("syntax_passed") is False
-                and features.get("syntax_tool") not in (
-                    "cargo", "cc_build_command", "compile_commands")):
+                and features.get("syntax_tool") != "cargo"):
             _pre_ok = False
             try:
                 if language == "python":
@@ -12077,56 +12144,6 @@ class VerificationEngine:
                         _pre_ok = _pre_ok and "not checked" not in (
                             _pmsg or "")
                     _revert_tool = "rustc"
-                elif is_c_family(language):
-                    from capybase.adapters.lsp import _resolve as _resolve_cc
-                    _cpp_lang = _speaks_cpp(
-                        language, path, _pre_repair_whole)
-                    _cc = _resolve_cc(
-                        self.config.cxx_path if _cpp_lang
-                        else self.config.cc_path)
-                    if _cc is not None:
-                        _inc = []
-                        if repo_root:
-                            _inc.append(str(repo_root))
-                            _fd = (Path(repo_root) / path).parent
-                            if str(_fd) != str(repo_root):
-                                _inc.append(str(_fd))
-                        try:
-                            _pre_ok, _pmsg = _compile_ccs(
-                                _pre_repair_whole, cc_path=_cc,
-                                std=(self.config.cpp_std if _cpp_lang
-                                     else self.config.c_std),
-                                suffix=".cpp" if _cpp_lang else ".c",
-                                include_paths=_inc or None)
-                        except FileNotFoundError:
-                            _pre_ok, _pmsg = False, ""
-                        if not _pre_ok and _pmsg:
-                            # The same tolerances the standalone branch
-                            # applies (:8153-8199): the cheap re-check runs
-                            # out of translation-unit context, so missing-
-                            # header/semantic artifacts, -Werror promotions,
-                            # and pre-existing-first-error shapes are NOT
-                            # disqualifying — only a NEW parse-level defect
-                            # in the pre-repair text blocks the revert.
-                            if _CCS_SEMANTIC_RE.search(_pmsg):
-                                _pre_ok = True
-                            elif _is_cc_werror_warning(_pmsg):
-                                _pre_ok = True
-                            elif original:
-                                try:
-                                    _bok, _bmsg = _compile_ccs(
-                                        original, cc_path=_cc, std=(
-                                            self.config.cpp_std if _cpp_lang
-                                            else self.config.c_std),
-                                        suffix=(".cpp" if _cpp_lang else ".c"),
-                                        include_paths=_inc or None)
-                                    if (not _bok and _first_error_line(_bmsg)
-                                            == _first_error_line(_pmsg)
-                                            and _first_error_line(_pmsg)):
-                                        _pre_ok = True
-                                except Exception:  # noqa: BLE001
-                                    pass
-                    _revert_tool = "gcc"
             except Exception:  # noqa: BLE001 — the revert never blocks on infra
                 _pre_ok = False
             if _pre_ok:

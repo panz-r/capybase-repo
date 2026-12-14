@@ -300,10 +300,11 @@ def test_try_compile_commands_drops_relative_o_pairs(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# RR-N-02: a compile_commands VERDICT fences the standalone-gcc fallback —
-# the old bare `else` ran it after every cc verdict, erasing real cc
-# failures (the excuse list) and overwriting real cc passes (flag-less
-# spurious syntax failures).
+# A compile_commands VERDICT is the file's oracle. (History: the old bare
+# `else` ran a standalone compile after every cc verdict, erasing real cc
+# failures through the excuse list and overwriting real cc passes with
+# flag-less spurious syntax failures; that compile no longer exists — a
+# file with no compile command is refused.)
 # ---------------------------------------------------------------------------
 
 import shutil as _shutil
@@ -396,18 +397,20 @@ def test_rr_n02_first_error_line_not_stderr_line_zero(tmp_path, monkeypatch):
     assert not res[1].startswith("In member function")
 
 
-def test_rr_n02_s30_151a_guard_names_compile_commands():
-    """The wiring pin (house convention): the repair-damage revert's
-    exclusion tuple names compile_commands beside cargo and
-    cc_build_command — its evidence carries the exact project flags
-    and must not be reversed by standalone tolerances."""
+def test_the_tail_revert_carries_no_c_family_arm():
+    """The wiring pin (house convention): the tail's repair-damage revert
+    carries Python and the loose-rust arm only. A C/C++ buffer is judged
+    by its compile database entry or its build command, and no re-check
+    with a single-file compile may second-guess either; the revert that
+    does use the syntax check lives in the build branch, where the build
+    judges the restored text."""
     import inspect
     from capybase import verification as V
     src = inspect.getsource(V)
-    needle = 'features.get("syntax_tool") not in ('
-    i = src.index(needle)
-    window = src[i:i + 200]
-    assert '"compile_commands"' in window, window
+    i = src.index('features.get("syntax_tool") != "cargo"')
+    tail = src[i:src.index("# Semantic whole-file checks", i)]
+    assert "is_c_family" not in tail
+    assert "_undo_damaging_repair" in src
 
 
 def test_rr21_60_ambiguous_basenames_and_quoted_arguments(tmp_path,
