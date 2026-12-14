@@ -281,6 +281,28 @@ def test_a_dropped_line_that_carries_a_comment_is_still_restored() -> None:
     assert out is not None and "log_start();" in out, out
 
 
+def test_restore_common_lines_never_inserts_unreachable_dead_code() -> None:
+    """php-history-0036: _try_restore_common_lines inserted `return fast;`
+    directly after `return NULL;` inside the same block, injecting both
+    unreachable dead code and an undeclared variable from the other side's
+    algorithm. Neither inserting live code after an unconditional exit nor
+    inserting an unconditional exit before live code in the same block is
+    a valid restoration."""
+    base = "if (limit) {\n    return NULL;\n}\n"
+    current = "if (++depth > max_depth) {\n    return NULL;\n}\n"
+    replayed = "if (!fast) {\n    return NULL;\n    return fast;\n}\n"
+    candidate = "if (++depth > max_depth) {\n    return NULL;\n}\n"
+    out = _try_restore_common_lines(candidate, base, current, replayed, "c")
+    assert out is None or "return fast;" not in out, out
+
+    # Also refuse inserting an unconditional return ahead of live statements.
+    base2 = "void f(int x) {\n    work(x);\n}\n"
+    cur2 = "void f(int x) {\n    return;\n    work(x);\n}\n"
+    cand2 = "void f(int x) {\n    work(x);\n}\n"
+    out2 = _try_restore_common_lines(cand2, base2, cur2, base2, "c")
+    assert out2 is None or "return;" not in out2, out2
+
+
 # ---------------------------------------------------------------------------
 # IC7 — the duplicate-definition finder sees same-named trait/impl members
 # ---------------------------------------------------------------------------

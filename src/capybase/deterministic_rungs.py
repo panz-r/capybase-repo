@@ -1951,6 +1951,42 @@ def _try_restore_common_lines(
         (current_text or "").split("\n"),
         (replayed_text or "").split("\n"),
     ]
+    _jump_re = re.compile(r"^(?:return|break|continue|goto|throw|raise)\b")
+    _boundary_re = re.compile(r"^(?:\}|case\b|default\s*:|[A-Za-z_]\w*\s*:|#)")
+
+    def _creates_dead_code(cand_lines_now: list[str], pos: int,
+                           ins_line: str) -> bool:
+        s_ins = ins_line.strip()
+        if not s_ins or s_ins.startswith(("//", "/*", "*", "#")) or _boundary_re.match(s_ins):
+            return False
+        ins_indent = len(ins_line) - len(ins_line.lstrip())
+        # 1. Inserting live code immediately after an unconditional exit in
+        # the same block makes the inserted line unreachable (php-history-0036).
+        for prev in reversed(cand_lines_now[:pos]):
+            ps = prev.strip()
+            if not ps or ps.startswith(("//", "/*", "*", "#")):
+                continue
+            if (language == "python"
+                    and (len(prev) - len(prev.lstrip())) > ins_indent):
+                break
+            if _jump_re.match(ps):
+                return True
+            break
+        # 2. Inserting an unconditional exit ahead of live statements in the
+        # same block makes the following statements unreachable.
+        if _jump_re.match(s_ins):
+            for nxt in cand_lines_now[pos:]:
+                ns = nxt.strip()
+                if not ns or ns.startswith(("//", "/*", "*", "#")):
+                    continue
+                if _boundary_re.match(ns):
+                    break
+                if (language == "python"
+                        and (len(nxt) - len(nxt.lstrip())) < ins_indent):
+                    break
+                return True
+        return False
+
     # Try restoring each missing line
     result = candidate_text
     # RR57-62: the restored line wears the CANDIDATE's convention — a
@@ -1974,6 +2010,8 @@ def _try_restore_common_lines(
                 cand_now, line, ctx_lines, error_line=None
             )
             if best_pos is not None and 0 <= best_pos <= len(cand_now):
+                if _creates_dead_code(cand_now, best_pos, line):
+                    continue
                 _positioned = True
                 trial = list(cand_now)
                 trial.insert(best_pos, line)
