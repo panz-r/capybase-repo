@@ -38,3 +38,39 @@ def test_target_examples_ask_for_the_target_side_span():
     joined = "\n".join(hyps["examples"])
     assert "def parse_ids(items):" in joined
     assert "import os" not in joined
+
+
+def test_narrowed_rungs_strip_the_whole_freeform_paragraph():
+    """Red pre-fix: the header narrowing removed only the "use FREEFORM
+    only when" sentence and left "A FREEFORM rewrite is DECLINED when
+    it changes more than 40 lines — narrow it or use a typed kind" — a
+    narrowed rung's prompt still advertised a bounded FREEFORM rewrite
+    the rung's own kinds filter declines."""
+    from capybase.causal_validation import Diagnostic
+    from capybase.repair_graph import (
+        CandidateEdit,
+        build_repair_graph,
+        extract_repair_cluster,
+    )
+    from capybase.repair_task import build_repair_prompt
+
+    candidate = "def calc(v):\n    return v * 2\n"
+    target = "def calc(v):\n    return v * 3\n"
+    edit = CandidateEdit(
+        id="m.py:2-2", file="m.py", span=(2, 2),
+        before="    return v * 2", after="    return v * 3",
+        provenance="resolver")
+    diag = Diagnostic(tool="gcc", symbol="calc", path="m.py", line=2,
+                      message="calc returned the stale factor")
+    g = build_repair_graph(candidate_texts={"m.py": candidate},
+                           target_texts={"m.py": target},
+                           edits=[edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:m.py:calc",
+                                     candidate_texts={"m.py": candidate})
+    narrow = build_repair_prompt(cluster, diag,
+                                 allowed_kinds=("REPLACE_SYMBOL",))
+    assert "Use FREEFORM only when" not in narrow
+    assert "DECLINED when it changes more than" not in narrow
+    whole = build_repair_prompt(cluster, diag)
+    assert "Use FREEFORM only when" in whole
+    assert "DECLINED when it changes more than" in whole

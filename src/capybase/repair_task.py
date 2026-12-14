@@ -266,9 +266,14 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
         narrow = " | ".join(allowed_kinds)
         header = header.replace(full, narrow)
         if "FREEFORM" not in allowed_kinds:
+            # the WHOLE FREEFORM paragraph: leaving the budget sentence
+            # behind advertised a bounded FREEFORM rewrite the rung's
+            # own kinds filter declines
             header = re.sub(
                 r"Use FREEFORM only when no typed kind can express the "
-                r"repair\.\n?", "", header)
+                r"repair\.\nA FREEFORM rewrite is DECLINED when it "
+                r"changes more than \d+ lines — narrow it or use a "
+                r"typed kind\.\n?", "", header)
     parts = [header]
 
     parts.append("## The replay obligation this repair must preserve")
