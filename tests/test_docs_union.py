@@ -360,6 +360,40 @@ def test_new_rst_section_keeps_its_heading_and_underline():
     assert lines2[u2 + 1].strip() and set(lines2[u2 + 1]) <= {"-"}, out2
 
 
+def test_replayed_underline_survives_current_s_own_added_section():
+    """(fails pre-fix): current added a section underlined '-----' for
+    itself, so the replayed section's own '-----' normalized into what
+    the block filter dedups against and dropped on current's account —
+    the replayed heading shipped with no adornment while current's
+    underline stood over its own section in the same text. An
+    underline is a run of one punctuation character every section of
+    the same level shares and cannot stand for a section, so it is
+    never dropped on current's account; the heading dedups as before
+    (one section, not two)."""
+    from capybase.docs_union import propose_docs_union as P
+    # base is a title alone; each side adds a whole new section
+    base = "Changelog\n=========\n"
+    cur = "Changelog\n=========\n\n2.2.10\n-----\n- cur new entry\n"
+    rep = "Changelog\n=========\n\n2.3.0\n-----\n- rep new entry\n"
+    res = P("CHANGELOG.rst", base, cur, rep)
+    assert res.text is not None, res.reason
+    lines = res.text.splitlines()
+    u = lines.index("2.3.0")
+    assert lines[u + 1].strip() and set(lines[u + 1]) <= {"-"}, res.text
+    # the same shape over a base that carries older '-----' sections,
+    # both sides adding a section underlined '------'
+    base2 = "Changelog\n=========\n\n2.2.0\n-----\n- base entry\n"
+    cur2 = ("Changelog\n=========\n\n2.2.0\n-----\n- base entry\n\n"
+            "2.2.10\n------\n- cur new entry\n")
+    rep2 = ("Changelog\n=========\n\n2.2.0\n-----\n- base entry\n\n"
+            "2.3.0\n------\n- rep new entry\n")
+    res2 = P("CHANGELOG.rst", base2, cur2, rep2)
+    assert res2.text is not None, res2.reason
+    lines2 = res2.text.splitlines()
+    u2 = lines2.index("2.3.0")
+    assert lines2[u2 + 1].strip() and set(lines2[u2 + 1]) <= {"-"}, res2.text
+
+
 def test_rr24_26_entry_counts_count_entries():
     """RR24-26 (fails pre-fix): replayed_entries was len(block) —
     the spliced block's PHYSICAL line count, headings/underlines/

@@ -226,8 +226,11 @@ def propose_docs_union(
     # RR14-19: the block filter dedups against what CURRENT ADDED in
     # THIS conflict (the both-sides law) — never against the whole
     # historical file, where a release note reused years later was
-    # silently stripped from the new section. Entry lines only;
-    # structural lines ride regardless.
+    # silently stripped from the new section. A heading cur added too
+    # drops (one section, not two); an underline never does — it is a
+    # run of one punctuation character every section of the same level
+    # shares, cannot stand for a section, and dropping it on current's
+    # account shipped the replayed heading with no adornment.
     cur_add_norms = {_norm(l) for l in cur_adds}
     inserted = 0
     for run in widened:
@@ -248,10 +251,13 @@ def propose_docs_union(
             continue            # every entry already present
         # lines already present in the output ride OUT of the block
         # (both sides added the same section heading — one section,
-        # not two); blanks always ride; a block-leading blank drops
-        # when the output already ends in one (no doubled separators).
+        # not two); blanks always ride; an underline always rides (it
+        # dedups against nothing — see above); a block-leading blank
+        # drops when the output already ends in one (no doubled
+        # separators).
         block = [l for l in raw_block
-                 if not _norm(l) or _norm(l) not in cur_add_norms]
+                 if not _norm(l) or _RST_UNDERLINE.match(l)
+                 or _norm(l) not in cur_add_norms]
         # Anchor: nearest preceding UNAMBIGUOUS base line in rep.
         anchor = None
         for j in range(run[0] - 1, -1, -1):
