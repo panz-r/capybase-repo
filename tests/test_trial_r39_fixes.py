@@ -243,7 +243,7 @@ def test_downgrade_never_waives_the_sessions_own_prune_decline():
                 orch._dr_declined = {"app.py": declined}
             findings = orch._resurrection_scan(
                 start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
-                result_oid=ctx["result_oid"], backup_ref="capybase/backup/x")
+                result_oid=ctx["result_oid"])
             assert findings
             events = _emits(orch)
             result = orch._handle_resurrections(

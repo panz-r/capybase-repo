@@ -4758,7 +4758,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # against what the target branch deleted before declaring success.
             findings = self._resurrection_scan(
                 start_oid=start_oid, onto_oid=target, result_oid=head_after,
-                backup_ref=backup_ref,
             )
             if findings:
                 outcome = self._handle_resurrections(
@@ -7871,7 +7870,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         return out
 
     def _resurrection_scan(
-        self, *, start_oid: str, onto_oid: str, result_oid: str, backup_ref: str
+        self, *, start_oid: str, onto_oid: str, result_oid: str
     ) -> list:
         """Run the end-of-rebase resurrection scan; return findings (maybe empty).
 
@@ -8089,7 +8088,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         head_after = self.git.head_oid()
         findings = self._resurrection_scan(
             start_oid=start_oid, onto_oid=target, result_oid=head_after,
-            backup_ref=backup_ref,
         )
         if not findings:
             return None

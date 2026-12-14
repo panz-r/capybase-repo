@@ -89,7 +89,6 @@ def test_resurrection_scan_finds_the_resurrection(tmp_path):
             start_oid=ctx["start_oid"],
             onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"],
-            backup_ref="capybase/backup/x",
         )
         # The genuine-resurrection fixture (dead() deleted by BOTH sides,
         # re-added by the result) can yield multiple adjacent blocks on the
@@ -108,7 +107,7 @@ def test_stop_policy_escalates_and_writes_bundle(tmp_path):
         orch = _orch(repo, policy="stop")
         findings = orch._resurrection_scan(
             start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
-            result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
+            result_oid=ctx["result_oid"],
         )
         result = orch._handle_resurrections(
             findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
@@ -133,7 +132,7 @@ def test_warn_policy_does_not_escalate(tmp_path):
         orch = _orch(repo, policy="warn")
         findings = orch._resurrection_scan(
             start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
-            result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
+            result_oid=ctx["result_oid"],
         )
         result = orch._handle_resurrections(
             findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
@@ -155,7 +154,7 @@ def test_scan_disabled_when_feature_off(tmp_path):
         orch = Orchestrator(cfg, repo=str(repo), out=lambda *_a, **_k: None)
         findings = orch._resurrection_scan(
             start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
-            result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
+            result_oid=ctx["result_oid"],
         )
         assert findings == []
 
@@ -199,7 +198,7 @@ def test_lockfiles_are_exempt_from_resurrection_scanning(tmp_path):
             orch.paths = SessionPaths("t", repo_root=repo)
             findings = orch._resurrection_scan(
                 start_oid=start_oid, onto_oid=main_oid,
-                result_oid=result_oid, backup_ref="capybase/backup/x",
+                result_oid=result_oid,
             )
             assert bool(findings) is expect_findings, (
                 f"{fname}: expected findings={expect_findings}, got {findings}")
@@ -232,7 +231,7 @@ def test_resolved_file_provenance_downgrades_stop_to_warn(tmp_path):
         orch._resolved_validated_paths = {"app.py"}
         findings = orch._resurrection_scan(
             start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
-            result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
+            result_oid=ctx["result_oid"],
         )
         assert findings
         events = _emits(orch)
@@ -257,7 +256,7 @@ def test_untouched_file_keeps_hard_stop(tmp_path):
         # No _resolved_validated_paths: the session resolved nothing.
         findings = orch._resurrection_scan(
             start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
-            result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
+            result_oid=ctx["result_oid"],
         )
         result = orch._handle_resurrections(
             findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
@@ -278,7 +277,7 @@ def test_partial_resolution_keeps_hard_stop(tmp_path):
         orch._resolved_validated_paths = {"some/other/file.py"}
         findings = orch._resurrection_scan(
             start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
-            result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
+            result_oid=ctx["result_oid"],
         )
         result = orch._handle_resurrections(
             findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
@@ -341,7 +340,7 @@ def test_rr_f32_natural_carried_resurrection_stops(tmp_path):
         orch = _orch(repo, policy="stop")
         findings = orch._resurrection_scan(
             start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
-            result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
+            result_oid=ctx["result_oid"],
         )
         assert findings, "the natural shape must still be flagged"
         events = _emits(orch)
@@ -389,7 +388,7 @@ def test_rr_f32_replayed_authored_content_never_reaches_handler(tmp_path):
         orch = _orch(repo, policy="stop")
         findings = orch._resurrection_scan(
             start_oid=start_oid, onto_oid=main_oid,
-            result_oid=result_oid, backup_ref="capybase/backup/x",
+            result_oid=result_oid,
         )
         assert findings == [], (
             "replayed-AUTHORED content is convergent, not a resurrection "
