@@ -736,6 +736,12 @@ def _blank_strings_and_comments_scan(
         if ch == "`":
             # JS template literal.
             st.in_str = "`"
+            # The latch assigns at every opener: a plain opener's False
+            # clears a latch a preceding f-string left set. Nothing reads
+            # it for this kind (template literals have no interpolation
+            # entry here), but the field's law is that the latch describes
+            # the CURRENT string, not whichever opened last with a prefix.
+            st.in_fstring = False
             out.append(string_char if blank_strings else ch)
             i += 1
             continue
