@@ -4,7 +4,8 @@ The core architectural directive: zero user configuration, typed
 stages, mechanism-owned triggers, and a generic pipeline executor.
 
 Design principles:
-1. The pipeline OWNS stage sequencing and variable contracts
+1. The pipeline OWNS registration and per-stage dispatch; the caller
+   sequences the stages and builds each typed context
 2. Mechanisms REGISTER for a stage and bring their own trigger
 3. Mechanisms receive a typed stage context (never orchestrator internals)
 4. The pipeline is GENERIC (stages + contexts + invocation + journaling)
@@ -162,11 +163,14 @@ _RESERVED_KEYS = frozenset(
     {"stage", "mechanism", "status", "action"})
 
 class Pipeline:
-    """Generic stage-execution engine.
+    """Per-stage mechanism dispatcher.
 
-    Walks stages in order, builds typed contexts, calls registered
-    mechanisms. Journaling is built-in (every engagement and decline
-    is recorded). Adding a mechanism requires NO pipeline changes.
+    ``execute`` runs the mechanisms registered for the ONE stage handed
+    to it and returns the first engagement; stage sequencing and typed
+    context construction live with the caller (nothing reads the
+    ``Stage`` enum's order). Journaling is built-in (every engagement
+    and decline is recorded). Adding a mechanism requires NO pipeline
+    changes.
 
     Phased execution protocol (the orchestrator's pattern at
     POST_REPAIR_EXHAUSTION): ``execute`` returns on the FIRST
