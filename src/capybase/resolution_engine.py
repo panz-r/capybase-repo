@@ -4335,7 +4335,8 @@ def build_repair_prompt(
     unresolved_block = ""
     _others: list = []
     try:
-        from capybase.adapters.parsers import parse_marker_blocks
+        from capybase.adapters.parsers import (
+            _resolved_splice_lines, parse_marker_blocks)
         _judged = getattr(unit, "_composed_worktree_text", None)
         if _judged is None:
             _own = unit.marker_span
@@ -4344,6 +4345,24 @@ def build_repair_prompt(
                                               or _mb.span[0] > _own[1])):
                     continue  # this unit's own block — not another region
                 _others.append(_mb)
+            if _own is not None and _others:
+                # No judged text is set: the compiler ran on the candidate
+                # SPLICED over this unit's block, so a failure's line rides
+                # the spliced grid while these regions were parsed on the
+                # original one. Shift every block that begins after the
+                # unit's own block by the splice's delta — a candidate
+                # longer than its block pushed the region down, and an
+                # error the candidate caused must not read as damage
+                # inside a region it never touched.
+                _shift = len(_resolved_splice_lines(
+                    candidate.resolved_text or "",
+                    followed=_own[1] + 1 < len(
+                        (unit.original_worktree_text or "").split("\n")),
+                )) - (_own[1] - _own[0] + 1)
+                for _mb in _others:
+                    if _mb.span[0] > _own[1]:
+                        _mb.start += _shift
+                        _mb.end += _shift
         else:
             # this unit's resolution is spliced in: every block left in the
             # judged file belongs to another region

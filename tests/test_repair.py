@@ -683,12 +683,14 @@ def test_repair_prompt_carries_unresolved_conflict_regions():
     )]
     prompt = _brp(u, _ctx(), _candidate(), failures, attempt=0)
     assert "unresolved conflict regions in this file" in prompt
-    # the other block's span rides (g()'s block: 0-based 8..11 → 9-12)
-    assert "lines 9-12" in prompt
+    # the other block's span rides the SPLICED frame the failure line
+    # rides: g()'s block sits at 0-based 8..11 in the worktree, and the
+    # candidate (1 line over the 5-line block) shifts it to 4..7 → 5-8
+    assert "lines 5-8" in prompt
     # the surviving side's head rides
     assert "CURRENT side line 1: return helper(1)" in prompt
     # the error-line relationship is stated
-    assert "sit at/after line 9" in prompt
+    assert "sit at/after line 5" in prompt
     # the honest exit is named
     assert "suspected_validator_error" in prompt
     assert "do NOT invent edits at the error line" in prompt
@@ -830,8 +832,11 @@ def test_a_judged_file_with_no_block_left_carries_no_unresolved_section():
     assert "unresolved conflict regions" not in _middle_repair(unit)
     unit._composed_worktree_text = None
     fallback = _unresolved_section(_middle_repair(unit))
+    # the 1-weave candidate (1 line over the 5-line block) shifts every
+    # block BELOW the unit's own up by 4: 0-based 13..17 → 9..13. The
+    # block ABOVE the unit's own does not move.
     assert "lines 2-6: unresolved conflict block" in fallback
-    assert "lines 14-18: unresolved conflict block" in fallback
+    assert "lines 10-14: unresolved conflict block" in fallback
 
 
 def test_the_engine_s_repair_prompt_reads_the_judged_file_on_the_unit():
