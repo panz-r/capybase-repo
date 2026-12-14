@@ -1392,14 +1392,20 @@ def _try_insertion_within_deletion(
             n for n in deleted_names
             if any(n in ln for ln in deleted_only
                    if ln not in surviving)}
-        inserted_text = "\n".join(
-            ln for lines in ins_by_block.values() for ln in lines)
+        # The insertion is read BLANKED once and both legs ride the
+        # blanked text: strings and comments mint neither bindings nor
+        # references, the law the deleted side's two legs already honor.
+        # (The reference leg below read the RAW text, so a name
+        # mentioned only inside a string or a comment of the insertion
+        # declined a salvage that depends on nothing deleted — an
+        # over-decline, to the model.)
+        inserted_text = _bc_p4(_bts_p4("\n".join(
+            ln for lines in ins_by_block.values() for ln in lines)), lang)
         # RR57-57 corollary: names the INSERTION itself binds are
         # self-contained — its own def/class name and its own
         # parameters (`self` on every inserted method) are not
         # references to the deleted block's bindings.
-        inserted_own = _binding_names(
-            _bc_p4(_bts_p4(inserted_text), lang))
+        inserted_own = _binding_names(inserted_text)
         for name in actually_deleted_names - inserted_own:
             # RR4-21: WORD-BOUNDARY reference check — the raw substring
             # test declined on any textual containment (a deleted 'get'

@@ -116,3 +116,49 @@ def test_lint_frequency_detection_covers_the_eq_family():
         "(pre-fix: the application table had no row for it)")
     assert "not_eq" not in result, "the migration must land on the refactor"
     assert "!=" in result
+
+
+# ---------------------------------------------------------------------------
+# The deletion salvage's reference leg must read the blanked insertion
+# ---------------------------------------------------------------------------
+
+def test_salvage_reference_leg_reads_the_blanked_insertion():
+    """A pure C++ insertion whose only mention of a deleted binding is
+    inside a string literal must NOT decline the salvage. The family's
+    law is that strings and comments mint neither bindings nor
+    references — the insertion's own-binding leg reads the blanked
+    text, and the deleted side's two legs do too; the reference leg
+    read the inserted text raw, so a name that lived only in a string
+    of the insertion declined a salvage that depends on nothing
+    deleted (the over-decline goes to the model)."""
+    base = (
+        "void f() {\n"
+        "    dropped = compute();\n"
+        "    dropped += 1;\n"
+        "    dropped += 2;\n"
+        "    dropped += 3;\n"
+        "    dropped += 4;\n"
+        "}\n"
+    )
+    deleter = "void f() {\n}\n"
+    # the inserter side did NOT delete: its text keeps the block's lines
+    # and adds the printf line inside the block's span (a pure insert
+    # opcode, anchored in the deletion block)
+    inserter = (
+        "void f() {\n"
+        '    printf("dropped metrics retired\\n");\n'
+        "    dropped = compute();\n"
+        "    dropped += 1;\n"
+        "    dropped += 2;\n"
+        "    dropped += 3;\n"
+        "    dropped += 4;\n"
+        "}\n"
+    )
+    out = _try_insertion_within_deletion(
+        base, deleter, inserter, lang="cpp")
+    assert out is not None, (
+        "the mention lives only in the insertion's string literal — no "
+        "reference to deleted content (pre-fix: the reference leg read "
+        "the raw text and declined the salvage)")
+    assert "printf" in out, "the insertion must land at the deletion site"
+    assert "dropped = compute" not in out, "the deletion must be honored"
