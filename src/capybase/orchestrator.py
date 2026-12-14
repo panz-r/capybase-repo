@@ -32072,7 +32072,7 @@ attach_brief_advisory(prompt, _brief, _window)
         return out or None
 
     def _line_repair_gate(self, path: str, buffer: bytes) -> "bool | None":
-        """The unit loop's whole-file gate on a finished buffer (the body is
+        """``both_sides_line_check``'s gate on a repaired buffer (the body is
         whole_file_sides.line_repair_gate)."""
         from capybase.whole_file_sides import line_repair_gate
         return line_repair_gate(self, path, buffer)

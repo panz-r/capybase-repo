@@ -865,7 +865,7 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
 
 
 def line_repair_gate(orch, path: str, buffer: bytes) -> "bool | None":
-    """The unit loop's whole-file gate on a finished buffer: True or
+    """``both_sides_line_check``'s gate on a repaired buffer: True or
     False for its verdict, None when it cannot be run (no verifier, a
     failed call). Unknown is never a refusal. The gate puts the
     worktree file back after its build, so the tree is as it was.
