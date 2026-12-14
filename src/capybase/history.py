@@ -534,7 +534,8 @@ class HistoryQueryService:
         headers to extract parent-version line ranges, and checks overlap against
         ``key.start_line..key.end_line`` (0-based, inclusive — the capybase span
         convention). Git diff hunks are 1-based, so we convert:
-        ``hunk_lo = start - 1; hunk_hi = hunk_lo + max(count, 0)``.
+        ``hunk_lo = start - 1; hunk_hi = hunk_lo + max(count - 1, 0)``
+        (the inclusive end of a 0-based span of ``count`` lines).
 
         Returns:
         - ``True`` if any hunk overlaps the region span.
