@@ -703,6 +703,49 @@ def _toml_additive_items(line: str) -> frozenset[str]:
     return frozenset(items)
 
 
+def _additive_at_anchor(
+    changed: str, res_lines: list[str], res_indices: list[int],
+) -> bool:
+    """Is this changed line ADDITIVE against the candidate's lines at
+    its anchor — an import list, a ``#[derive(...)]`` attribute or a
+    TOML list assignment whose items share or extend a candidate
+    line's set (two lists growing one base list, the union the fixup
+    codecs synthesize) — rather than a DISJOINT replacement (a
+    genuine either/or choice)? One spelling serves both derivation
+    paths' exclusive arms, so the next refinement is written once.
+    Returns False for line kinds none of the three tests claim."""
+    added_items = _import_list_items(changed)
+    if _is_import_list_line(changed) and added_items:
+        for _i in res_indices:
+            cand_items = _import_list_items(res_lines[_i])
+            if cand_items and (
+                    added_items & cand_items
+                    or added_items >= cand_items
+                    or cand_items >= added_items):
+                return True  # shared/superset — additive
+        return False
+    missing_traits = _derive_trait_set(changed)
+    if _is_derive_attr(changed) and missing_traits:
+        for _i in res_indices:
+            cand_traits = _derive_trait_set(res_lines[_i])
+            if cand_traits and (
+                    missing_traits & cand_traits
+                    or missing_traits >= cand_traits
+                    or cand_traits >= missing_traits):
+                return True  # shared/superset — additive
+        return False
+    added_toml = _toml_additive_items(changed)
+    if added_toml:
+        for _i in res_indices:
+            cand_toml = _toml_additive_items(res_lines[_i])
+            if cand_toml and (
+                    added_toml & cand_toml
+                    or added_toml >= cand_toml
+                    or cand_toml >= added_toml):
+                return True  # shared/superset — additive
+    return False
+
+
 def derive_missing_obligations(
     base: str, current: str, replayed: str, resolved: str,
 ) -> list[BranchObligation]:
@@ -822,67 +865,16 @@ def derive_missing_obligations(
                     and _same_container_as_any(
                         changed, other_lines, res_lines, res_anchors[anchor])
                 )
-                # Import-list refinement: two ``path::{a, b}`` lines with the
-                # same path prefix but different brace items are ADDITIVE (one
-                # adds items to the list), NOT exclusive — even though they
-                # share the anchor. Shared items or a superset relation both
-                # read additive (two lists growing one base list); only
-                # DISJOINT item sets are a genuine replacement. This catches
-                # ``util::{MapErrLayer, Oneshot}`` vs ``util::{BoxCloneService,
-                # MapErrLayer, Oneshot}`` — the second ADDS BoxCloneService.
-                if exclusive and _is_import_list_line(changed):
-                    for res_line in res.splitlines():
-                        if _norm(res_line) != norm and _is_import_list_line(res_line):
-                            added_items = _import_list_items(changed)
-                            cand_items = _import_list_items(res_line)
-                            if added_items and cand_items and (
-                                    added_items & cand_items
-                                    or added_items >= cand_items
-                                    or cand_items >= added_items):
-                                exclusive = False  # shared/superset — additive
-                                break
-                # Derive-attribute refinement: two ``#[derive(...)]`` lines are
-                # usually ADDITIVE (one adds traits to the set), not exclusive.
-                # ``#[derive(Debug, Clone)]`` vs ``#[derive(Debug, Serialize)]``
-                # share Debug → the second ADDS Serialize. Only flag exclusive
-                # when the trait sets are completely DISJOINT (a genuine
-                # Debug-vs-Clone choice where picking one is a semantic decision).
-                # This mirrors the import-list superset check above.
-                if exclusive and _is_derive_attr(changed):
-                    missing_traits = _derive_trait_set(changed)
-                    if missing_traits:
-                        for res_line in res.splitlines():
-                            if (_norm(res_line) != norm
-                                    and _is_derive_attr(res_line)):
-                                cand_traits = _derive_trait_set(res_line)
-                                if cand_traits:
-                                    # Any shared trait → additive (union), not
-                                    # exclusive. The missing derive adds traits
-                                    # the candidate doesn't have yet.
-                                    if missing_traits & cand_traits:
-                                        exclusive = False
-                                        break
-                                    # No overlap but one is a superset of the
-                                    # other → also additive (replacement superset).
-                                    if (missing_traits >= cand_traits
-                                            or cand_traits >= missing_traits):
-                                        exclusive = False
-                                        break
-                # TOML array / inline-table list refinement: two same-key TOML
-                # list assignments sharing items (or superset) are ADDITIVE so
-                # manifest_union can merge them; disjoint replacements stay
-                # exclusive.
-                if exclusive:
-                    added_toml = _toml_additive_items(changed)
-                    if added_toml:
-                        for _i in res_anchors[anchor]:
-                            cand_toml = _toml_additive_items(res_lines[_i])
-                            if cand_toml and (
-                                    added_toml & cand_toml
-                                    or added_toml >= cand_toml
-                                    or cand_toml >= added_toml):
-                                exclusive = False
-                                break
+                # Additive refinement (import lists, derive traits, TOML
+                # lists — the same helper the genuine-merge path calls):
+                # shared or superset item sets read ADDITIVE so the fixup
+                # codecs can merge them; only DISJOINT sets are a genuine
+                # either/or replacement. This catches ``util::{MapErrLayer,
+                # Oneshot}`` vs ``util::{BoxCloneService, MapErrLayer,
+                # Oneshot}`` — the second ADDS BoxCloneService.
+                if exclusive and _additive_at_anchor(
+                        changed, res_lines, res_anchors[anchor]):
+                    exclusive = False
                 # Rename-type exclusive: different leading identifiers but the
                 # SAME trailing structure (e.g. ``Self { stream }`` vs
                 # ``Sse { stream }`` — a type rename). When the anchors differ
@@ -1099,52 +1091,17 @@ def _derive_missing_for_genuine_merge(
                         changed, res_lines[_i], base_lines)
                         for _i in res_anchors[anchor]):
                     continue  # value IS in a merged line — not dropped
-                # RR19-76: the single-branch path's two refinements,
-                # which this genuine-merge path lacked — additive
-                # import lists and derive traits sharing an anchor are
-                # NOT exclusive choices (the model kept one side's list
-                # and dropped the other's ITEMS): the dropped side
+                # RR19-76: the single-branch path's refinements, which
+                # this genuine-merge path lacked — additive import
+                # lists, derive traits and TOML lists sharing an anchor
+                # are NOT exclusive choices (the model kept one side's
+                # list and dropped the other's ITEMS): the dropped side
                 # falls through to MISSING, where the fixup codecs
-                # synthesize the union.
-                exclusive = True
-                if _is_import_list_line(changed):
-                    added_items = _import_list_items(changed)
-                    for _i in res_anchors[anchor]:
-                        cand_items = _import_list_items(res_lines[_i])
-                        if added_items and cand_items and (
-                                added_items & cand_items
-                                or added_items >= cand_items
-                                or cand_items >= added_items):
-                            # shared items or a superset: both lists grow
-                            # one base list (the union is the natural
-                            # merge — the report's {Foo,Bar} vs
-                            # {Foo,Baz} shape, where the superset-only
-                            # test would still read exclusive); only
-                            # DISJOINT items are a genuine replacement
-                            exclusive = False
-                            break
-                elif _is_derive_attr(changed):
-                    missing_traits = _derive_trait_set(changed)
-                    if missing_traits:
-                        for _i in res_anchors[anchor]:
-                            cand_traits = _derive_trait_set(res_lines[_i])
-                            if cand_traits and (
-                                    missing_traits & cand_traits
-                                    or missing_traits >= cand_traits
-                                    or cand_traits >= missing_traits):
-                                exclusive = False  # shared/superset — additive
-                                break
-                else:
-                    added_toml = _toml_additive_items(changed)
-                    if added_toml:
-                        for _i in res_anchors[anchor]:
-                            cand_toml = _toml_additive_items(res_lines[_i])
-                            if cand_toml and (
-                                    added_toml & cand_toml
-                                    or added_toml >= cand_toml
-                                    or cand_toml >= added_toml):
-                                exclusive = False  # shared/superset — additive
-                                break
+                # synthesize the union. The same helper as the
+                # single-branch path, so the next refinement is
+                # written once.
+                exclusive = not _additive_at_anchor(
+                    changed, res_lines, res_anchors[anchor])
                 if exclusive:
                     continue  # exclusive choice — not a dropped addition
             # MISSING — this side's addition was dropped from the merge.
