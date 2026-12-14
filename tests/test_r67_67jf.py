@@ -111,3 +111,24 @@ def test_the_harvest_anon_counter_is_one_per_scan(tmp_path):
     assert len(events) == 2, \
         "the second journal's unkeyable event must not read " \
         "as a copy of the first's"
+
+
+def test_the_cost_fold_reads_a_journal_file_root(tmp_path):
+    """A journal FILE is the scan roots' accepted shape — every
+    sibling scan carries the arm. The cost fold lacked it: the
+    file failed the directory prologue and globbing under a file
+    finds nothing, so a journal passed to the costs fold answered
+    a clean zero — no sessions, no wall, unreadable 0 — a check
+    that did not run recorded as a clean result."""
+    from capybase.cost_ledger import fold_costs
+
+    j = _journal(tmp_path / "sess", [
+        json.dumps({"seq": 1, "session_id": "sc",
+                    "event_type": "cost_recorded",
+                    "payload": {"mechanism": "synth_arm",
+                                "wall_ms": 12}}),
+    ])
+    out = fold_costs([j])
+    assert out["overall"]["sessions"] == 1
+    assert out["overall"]["wall_ms"] == 12
+    assert out["unreadable"] == 0
