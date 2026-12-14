@@ -81,6 +81,32 @@ def test_attribute_row_dies_at_a_consumed_hash_statement():
     assert "# stray residue" not in s.body, s.body
 
 
+def test_attribute_row_dies_at_a_consumed_hash_statement_in_rust():
+    """The rust spelling of the same three-line sequence: outside go there
+    is no statement-start floor, so a declaration whose preceding consumed
+    ``#`` line leaves no ``;``/``}``/``{`` separator must not fall back to a
+    byte-0 declaration start — the span opens at the declaration and the
+    residue line stays out of its body."""
+    src = (
+        "#[derive(Debug)]\n"
+        "# stray residue\n"
+        "struct S {\n"
+        "    x: i32,\n"
+        "}\n"
+    )
+    ir = ap.parse_family_a(src, language="rust")
+    flat = ap.all_units_flat(ir)
+    s = next((u for u in flat if u.name == "S"), None)
+    assert s is not None, "S must be detected"
+    assert s.span[0] == 2, (
+        f"S's span must start at its own row (2), not at the attribute and "
+        f"residue that preceded the consumed ``#`` statement line; got "
+        f"span={s.span}"
+    )
+    assert "# stray residue" not in s.body, s.body
+    assert "#[derive(Debug)]" not in s.body, s.body
+
+
 def test_single_line_attribute_does_not_consume_the_decl_after_it():
     """A one-line attribute whose line holds a declaration after the closing
     ``]`` must not swallow that declaration: only a comment may follow."""

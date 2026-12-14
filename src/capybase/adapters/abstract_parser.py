@@ -1807,6 +1807,16 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
     # that opens/closes a container body — NOT at internal braces inside a single
     # statement (so a braced initializer inside a container keeps its start).
     inner_stmt_start = 0
+    # Consumed-statement floor: the byte just past a statement the scanner
+    # consumed whole WITHOUT a ``;``/``}`` terminator (a stray ``#`` line, an
+    # #include/#define, a conflict marker). ``_find_decl_start`` walks back to
+    # the last ``;``/``}``/``{`` and answers byte 0 when none precedes the
+    # declaration, so such a consumed line would ride into the following
+    # declaration's span; this floor is the tighter answer for that shape.
+    # Set only where the pending attribute row is cleared without a ``;``: an
+    # attribute kept for attachment must stay in the body (the law the blanket
+    # statement floor broke), and here the consumed line is never an attribute.
+    consumed_stmt_floor = 0
     # Pending attribute/macro line (#[...] / @decorator) preceding a decl.
     pending_attr_row: int | None = None
 
@@ -2047,6 +2057,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                     line_start = nl + 1
                 stmt_start_byte = i
                 inner_stmt_start = i
+                consumed_stmt_floor = i
                 continue
 
         # --- track braces / parens ---
@@ -2076,6 +2087,16 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 # statement floor broke.)
                 if language == "go":
                     decl_start = max(decl_start, stmt_start_byte)
+                elif pending_attr_row is None:
+                    # Every other language: with no attribute pending there is
+                    # nothing the span must keep above a consumed statement, so
+                    # the consumed-statement floor applies — a ``#`` line or
+                    # marker consumed with no ``;``/``}`` before the decl must
+                    # not leave the span opening at byte 0. With an attribute
+                    # pending the floor stays off: the statement start already
+                    # moved past the attribute line, and flooring here would
+                    # strip the attribute the body keeps.
+                    decl_start = max(decl_start, consumed_stmt_floor)
                 attr_row = pending_attr_row
                 pending_attr_row = None
                 # Detect a macro_rules! body: mark it so its template contents are
@@ -2416,6 +2437,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 i, row, line_start = _emit_module_stmt_line(src, i, units, row, n)
                 buf = ""
                 stmt_start_byte = i
+                consumed_stmt_floor = i
                 pending_attr_row = None
                 continue
             else:
@@ -2424,6 +2446,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 i, row, line_start, _ = _consume_line_as_statement(src, i, n, row, line_start)
                 buf = ""
                 stmt_start_byte = i
+                consumed_stmt_floor = i
                 pending_attr_row = None
                 continue
 
