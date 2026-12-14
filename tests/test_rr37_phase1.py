@@ -811,11 +811,15 @@ def test_rr37_02_sbcr_refined_returns_the_clean_skeleton():
 def test_rr37_02_every_git_invocation_in_adapters_is_plumbing_env():
     """RF-732's gate: RR22-33's law at every seat, including
     is_available's `git --version` (red pre-fix: the skeleton twin and
-    the availability probe were bare)."""
+    the availability probe were bare). The census reads both spellings:
+    a bare subprocess.run, and the house runner a seat hands its
+    environment to."""
     import re
     adapters = Path(__file__).resolve().parents[1] / "src" / "capybase" \
         / "adapters"
-    pattern = re.compile(r"subprocess\.run\(\s*\[\s*['\"]git['\"]")
+    pattern = re.compile(
+        r"subprocess\.run\(\s*\[\s*['\"]git['\"]"
+        r"|\brun_git(?:_bytes)?\(")
     checked = 0
     for f in sorted(adapters.glob("*.py")):
         src = f.read_text(encoding="utf-8")

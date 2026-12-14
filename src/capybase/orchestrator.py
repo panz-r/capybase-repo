@@ -6072,7 +6072,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         capture's own door). Returns (GitBackend, path) or
         (None, None)."""
         import shutil
-        import subprocess
         import tempfile
 
         objects, _index = self._semantic_git_dirs()
@@ -6084,10 +6083,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 prefix="sa-capture-", dir=str(self.git.repo))
             scratch = Path(base) / "odb"
             scratch.mkdir(parents=True)
-            subprocess.run(["git", "init", "-q", str(scratch)],
-                           capture_output=True, timeout=30,
-                           stdin=subprocess.DEVNULL,
-                           env=session_git_env())
+            run_git_bytes(self.git.repo, "init", "-q", str(scratch),
+                          timeout=30)
             info_dir = scratch / ".git" / "objects" / "info"
             info_dir.mkdir(parents=True, exist_ok=True)
             (info_dir / "alternates").write_text(
@@ -6122,27 +6119,24 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         _objects, index = self._semantic_git_dirs()
         if index is None:
             return None
-        import subprocess
 
         env = session_git_env()
         env["GIT_INDEX_FILE"] = str(index)
-        proc = subprocess.run(
-            ["git", "-C", str(scratch_git.repo), "write-tree"],
-            capture_output=True, text=True, timeout=30, env=env,
-            stdin=subprocess.DEVNULL)
+        proc = run_git_bytes(scratch_git.repo, "write-tree",
+                             env=env, timeout=30)
         if proc.returncode != 0:
             # the stderr rides (the _semantic_scratch_error
             # precedent): a decline that cannot say WHY is a
             # corpus row that cannot be diagnosed
-            self._semantic_stagetree_error = \
-                proc.stderr.strip()[:200]
+            self._semantic_stagetree_error = proc.stderr.decode(
+                "utf-8", errors="replace").strip()[:200]
             return None
-        if not proc.stdout.strip():
+        if not proc.stdout.decode("utf-8", errors="replace").strip():
             self._semantic_stagetree_error = \
                 "write-tree returned no tree"
             return None
         self._semantic_stagetree_error = ""
-        return proc.stdout.strip()
+        return proc.stdout.decode("utf-8", errors="replace").strip()
 
     def _semantic_capture_r(self, result) -> None:
         """THE R CAPTURE POINT (the audit's subtle part): R —
@@ -6222,7 +6216,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         original decline stands) or any plumbing leg fails
         (fail-open, never a gate)."""
         import shutil as _sh
-        import subprocess
         import tempfile
 
         _objects, index = self._semantic_git_dirs()
@@ -6231,11 +6224,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         env = session_git_env()
         env["GIT_INDEX_FILE"] = str(index)
         try:
-            ls = subprocess.run(
-                ["git", "-C", str(scratch_git.repo),
-                 "ls-files", "-u", "-z"],
-                capture_output=True, stdin=subprocess.DEVNULL,
-                timeout=30, env=env)
+            ls = run_git_bytes(scratch_git.repo, "ls-files", "-u", "-z",
+                               env=env, timeout=30)
         except Exception:  # noqa: BLE001 — fail-open
             return None
         if ls.returncode != 0:
@@ -6262,52 +6252,45 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 f = repo / path
                 if f.is_file():
                     try:
-                        ho = subprocess.run(
-                            ["git", "-C", str(scratch_git.repo),
-                             "hash-object", "-w", "--", str(f)],
-                            capture_output=True, text=True, timeout=30,
-                            stdin=subprocess.DEVNULL,
-                            env=session_git_env())
+                        ho = run_git_bytes(scratch_git.repo,
+                                           "hash-object", "-w", "--",
+                                           str(f), timeout=30)
                     except Exception:  # noqa: BLE001 — fail-open
                         return None
-                    if ho.returncode != 0 or not ho.stdout.strip():
+                    blob_sha = ho.stdout.decode(
+                        "utf-8", errors="replace").strip()
+                    if ho.returncode != 0 or not blob_sha:
                         return None
                     argv = ["update-index", "--force-remove",
                             "--", path]
-                    ui = subprocess.run(
-                        ["git", "-C", str(scratch_git.repo)] + argv,
-                        capture_output=True, text=True, timeout=30,
-                        stdin=subprocess.DEVNULL, env=env2)
+                    ui = run_git_bytes(scratch_git.repo, *argv,
+                                       env=env2, timeout=30)
                     if ui.returncode != 0:
                         return None
                     argv = ["update-index", "--add", "--cacheinfo",
-                            f"{mode},{ho.stdout.strip()},{path}"]
+                            f"{mode},{blob_sha},{path}"]
                 else:
                     argv = ["update-index", "--force-remove",
                             "--", path]
-                ui = subprocess.run(
-                    ["git", "-C", str(scratch_git.repo)] + argv,
-                    capture_output=True, text=True, timeout=30,
-                    stdin=subprocess.DEVNULL, env=env2)
+                ui = run_git_bytes(scratch_git.repo, *argv,
+                                   env=env2, timeout=30)
                 if ui.returncode != 0:
                     return None
             try:
-                wt = subprocess.run(
-                    ["git", "-C", str(scratch_git.repo),
-                     "write-tree"],
-                    capture_output=True, text=True, timeout=30,
-                    stdin=subprocess.DEVNULL, env=env2)
+                wt = run_git_bytes(scratch_git.repo, "write-tree",
+                                   env=env2, timeout=30)
             except Exception:  # noqa: BLE001 — fail-open
                 return None
             if wt.returncode != 0 or not wt.stdout.strip():
                 return None
+            wt_tree = wt.stdout.decode("utf-8", errors="replace").strip()
             self.journal.emit(
                 "semantic_assurance_r_worktree",
                 {"step": self.step,
-                 "tree": wt.stdout.strip()[:12],
+                 "tree": wt_tree[:12],
                  "unmerged_resolved": len(unmerged)},
                 step_index=self.step)
-            return wt.stdout.strip()
+            return wt_tree
         finally:
             try:
                 os.unlink(tmp.name)
@@ -26111,10 +26094,8 @@ attach_brief_advisory(prompt, _brief, _window)
         def _dirty() -> set:
             try:
                 from capybase.git_backend import parse_porcelain_z
-                out = _sp.run(
-                    ["git", "-C", str(repo), "status", "--porcelain", "-z"],
-                    capture_output=True, stdin=_sp.DEVNULL, timeout=30,
-                    env=session_git_env())
+                out = run_git_bytes(repo, "status", "--porcelain", "-z",
+                                    timeout=30)
                 if out.returncode != 0:
                     return set()
                 return {p for _xy, p in parse_porcelain_z(out.stdout or b"")}
@@ -31804,25 +31785,23 @@ attach_brief_advisory(prompt, _brief, _window)
         a lying incremental object file). Never a gate input."""
         try:
             import hashlib as _hl
-            import subprocess as _sp
             # HEAD rides the fingerprint: the rebase COMMITS resolved
             # content as it continues, so `git diff` (uncommitted-only)
             # collapses every committed state to sha1("") — duckdb-0114's
             # first live read (da39a3ee... on both a failing gate and the
             # passing runner build) could not separate them.
-            _hd = _sp.run(
-                ["git", "-C", str(self.git.repo), "rev-parse", "HEAD"],
-                capture_output=True, text=True, timeout=15,
-                stdin=_sp.DEVNULL, env=session_git_env())
-            _ws = _sp.run(
-                ["git", "-C", str(self.git.repo), "diff", "--no-color"],
-                capture_output=True, text=True, timeout=15,
-                stdin=_sp.DEVNULL, env=session_git_env())
+            _hd = run_git_bytes(self.git.repo, "rev-parse", "HEAD",
+                                timeout=15)
+            _ws = run_git_bytes(self.git.repo, "diff", "--no-color",
+                                timeout=15)
             if _ws.returncode == 0:
+                # the sha hashes the child's BYTES: a decode-encode
+                # round-trip is identity on well-formed UTF-8, and a
+                # diff with hostile bytes fingerprints instead of
+                # dying into the advisory None (text=True strict decode)
                 _matter = (_hd.stdout.strip() if _hd.returncode == 0
-                           else "") + "\0" + _ws.stdout
-                return _hl.sha1(_matter.encode(
-                    "utf-8", "replace")).hexdigest()[:16]
+                           else b"") + b"\0" + _ws.stdout
+                return _hl.sha1(_matter).hexdigest()[:16]
         except Exception:  # noqa: BLE001 — fingerprint is advisory
             pass
         return None

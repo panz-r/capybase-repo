@@ -28,6 +28,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from capybase.git_backend import run_git_bytes
 from capybase.lookahead import plumbing_env
 
 # The four xdiff backends git accepts for ``diff.algorithm``. Histogram is the
@@ -122,15 +123,15 @@ def _run_merge_file(
                     "-L", labels[0], "-L", labels[1], "-L", labels[2],
                     str(ours_p), str(base_p), str(theirs_p),
                 ])
-            proc = subprocess.run(
-                ["git", *args],
-                capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout,
-                # RR22-33: the house law — every git invocation in this
-                # codebase runs under plumbing_env() (GIT_DIR and friends
-                # scrubbed). CALIBRATED: merge-file is repo-independent —
-                # this is env hygiene, not a reachable-crash fix.
-                env=plumbing_env(),
-            )
+            # RR22-33: the house law — every git invocation in this
+            # codebase runs under plumbing_env() (GIT_DIR and friends
+            # scrubbed). CALIBRATED: merge-file is repo-independent —
+            # this is env hygiene, not a reachable-crash fix. The house
+            # runner carries stdin, that env applied last, and a wall
+            # that kills the whole process group; a timeout reads
+            # returncode -1, which the error arm below answers with None.
+            proc = run_git_bytes(
+                tdp, *args, env=plumbing_env(), timeout=timeout)
             stdout_text = proc.stdout.decode("utf-8", "surrogateescape")
             # git merge-file exit codes: 0 = clean merge, 1-127 = number
             # of conflicts found, negative = signal death, 255 = error.
@@ -409,10 +410,11 @@ def _parse_diff3(
 def is_available() -> bool:
     """True if the ``git`` binary is runnable (``merge-file`` ships with it)."""
     try:
-        proc = subprocess.run(
-            ["git", "--version"], capture_output=True, text=True,
-            stdin=subprocess.DEVNULL, timeout=5, env=plumbing_env(),
-        )
+        # The house runner (a timeout reads returncode -1); the module's
+        # own directory is only the command's working directory.
+        proc = run_git_bytes(
+            Path(__file__).resolve().parent, "--version",
+            env=plumbing_env(), timeout=5)
         return proc.returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except OSError:
         return False

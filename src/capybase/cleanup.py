@@ -50,12 +50,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from capybase.git_backend import GitBackend, session_git_env
+from capybase.git_backend import GitBackend, run_git_bytes
 from capybase.runlock import live_lock
 
 #: The on-disk state root (gitignored: audit bundles, sessions, journals).
@@ -102,11 +101,9 @@ def _git_common_dir(repo: Path) -> Path | None:
     to the process cwd and the admin scan saw nothing.
     """
     try:
-        r = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
-            capture_output=True, timeout=30,
-            stdin=subprocess.DEVNULL, env=session_git_env())
-    except (OSError, subprocess.TimeoutExpired):
+        r = run_git_bytes(repo, "rev-parse", "--git-common-dir",
+                          timeout=30)
+    except OSError:
         return None
     # RR44-10 (RF-881's round-trip form): path-valued git output is
     # decoded with os.fsdecode-on-bytes, NEVER errors="replace" — the
@@ -376,10 +373,8 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     # hand-rolled .git-file parse is the path the house already rejected.
     state_dir: Path | None = None
     for name in ("rebase-merge", "rebase-apply"):
-        r = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "--git-path", name],
-            capture_output=True, timeout=30, stdin=subprocess.DEVNULL,
-            env=session_git_env())
+        r = run_git_bytes(repo, "rev-parse", "--git-path", name,
+                          timeout=30)
         # RR45-10 (RF-881's round-trip form — the family's THIRD seat;
         # RR44-10 fixed the two with teeth): path-valued output is
         # fsdecoded on BYTES, never replace-mangled — the mangled rel
@@ -406,10 +401,7 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     if state_mtime > journal_mtime + 30:
         return ""
     cmd = ABORT_COMMANDS["rebase"]
-    r = subprocess.run(
-        ["git", "-C", str(repo), *cmd],
-        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
-        errors="replace", env=session_git_env())  # RR43-36 (RF-881)
+    r = run_git_bytes(repo, *cmd, timeout=120)
     if r.returncode != 0 or git.operation_in_progress():
         return ""
     return session_id
@@ -465,17 +457,15 @@ def clean_capybase_state(
         since the last call is checked too."""
         roots: list[Path] = [repo]
         try:
-            wt_list = subprocess.run(
-                ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
-                capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
-                env=session_git_env())
+            wt_list = run_git_bytes(
+                repo, "worktree", "list", "--porcelain", timeout=30)
             if wt_list.returncode == 0:
                 for line in os.fsdecode(wt_list.stdout).splitlines():
                     if line.startswith("worktree "):
                         wt_p = Path(line[len("worktree "):].strip()).resolve()
                         if wt_p not in roots:
                             roots.append(wt_p)
-        except (OSError, subprocess.TimeoutExpired):
+        except OSError:
             pass
         for check_root in roots:
             live = live_lock(check_root)
@@ -504,11 +494,7 @@ def clean_capybase_state(
         if op and abort_in_progress and not dry_run:
             cmd = ABORT_COMMANDS.get(op)
             if cmd:
-                r = subprocess.run(
-                    ["git", "-C", str(repo), *cmd],
-                    capture_output=True, text=True, timeout=120,
-                    errors="replace",  # RR43-36 (RF-881)
-                    stdin=subprocess.DEVNULL, env=session_git_env())
+                r = run_git_bytes(repo, *cmd, timeout=120)
                 if r.returncode == 0 and not git.operation_in_progress():
                     report.aborted_session = (
                         report.aborted_session or f"--abort-in-progress ({op})")

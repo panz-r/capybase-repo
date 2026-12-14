@@ -29,13 +29,12 @@ import hashlib
 import json
 import logging
 import shutil
-import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from capybase.config import Config
-from capybase.git_backend import GitBackend, GitError, session_git_env
+from capybase.git_backend import GitBackend, GitError, run_git_bytes
 from capybase.orchestrator import Orchestrator
 from capybase.preflight import run_rebase_preflight
 from capybase.session import new_session_id
@@ -301,12 +300,11 @@ def _create_session_odb(
         scratch = (Path(git.repo) / ".rebase-agent" / "sessions"
                    / session_id / "repo")
         scratch.parent.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["git", "init", "-q", "-b", "main", str(scratch)],
-                           capture_output=True, text=True, timeout=60,
-                           stdin=subprocess.DEVNULL,
-                           env=session_git_env())
+        r = run_git_bytes(git.repo, "init", "-q", "-b", "main",
+                          str(scratch), timeout=60)
         if r.returncode != 0:
-            raise GitError(f"scratch repo init failed: {r.stderr.strip()}")
+            _err = r.stderr.decode("utf-8", errors="replace").strip()
+            raise GitError(f"scratch repo init failed: {_err}")
         r = git._run(["rev-parse", "--git-path", "objects"],
                      what="main odb path")
         main_odb = (Path(git.repo) / r.stdout.strip()).resolve()

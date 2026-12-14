@@ -64,7 +64,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from capybase.git_backend import session_git_env
+from capybase.git_backend import run_git_bytes, session_git_env
 from capybase.lookahead import plumbing_env
 
 #: the AGENTS.md headroom: never extract or fetch below this much free
@@ -125,10 +125,7 @@ def _local(repo, *args, timeout=LOCAL_WALL_S):
     # literal pathspecs: a submodule path holding `*` or `[` is a name
     # (the glob reading would also match siblings — false refusals)
     env = {**plumbing_env(), "GIT_LITERAL_PATHSPECS": "1"}
-    return subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True,
-        env=env, stdin=subprocess.DEVNULL, timeout=timeout,
-        check=False)
+    return run_git_bytes(repo, *args, env=env, timeout=timeout)
 
 
 def _killpg(proc) -> None:
