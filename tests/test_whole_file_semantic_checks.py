@@ -176,6 +176,66 @@ def test_pristine_side_unreachable_suppressed_against_the_marker_file():
         "a merge-introduced stacked return stopped flagging")
 
 
+def test_pristine_side_lsp_diagnostics_suppressed_against_the_marker_file(
+        monkeypatch):
+    """The LSP-diagnostics check gets the same pristine-side exemption its
+    two twin whole-file checks carry: a whole the caller names as a pristine
+    side is its own baseline, whatever `original` holds. Its baseline is the
+    same blanked original — which keeps the FIRST side's lines live and
+    comments the SECOND side's out — so a probed second side's own finding
+    (a name its parent never declared) is absent from that baseline and
+    reads as merge-introduced, severity error: the veto shape both twins
+    closed. A merged whole is still measured against the blanked base."""
+    import capybase.adapters.lsp as lsp_mod
+
+    def _stub_runner(language, config=None):
+        class _StubRunner:
+            def check(self, source, *, path, repo_root):
+                diags = [
+                    lsp_mod.Diagnostic(
+                        severity="error", line=i,
+                        message="Undefined name 'undefined_own'")
+                    for i, line in enumerate(source.splitlines())
+                    if "undefined_own" in line
+                    and not line.lstrip().startswith("#")
+                ]
+                return lsp_mod.Diagnostics(checked=True, tool="stub",
+                                           diagnostics=diags)
+        return _StubRunner()
+
+    monkeypatch.setattr(lsp_mod, "runner_for", _stub_runner)
+    side = "def second():\n    return undefined_own\n"
+    marked = (
+        "def first():\n"
+        "    return 1\n"
+        "<<<<<<< CURRENT\n"
+        "=======\n"
+        "def second():\n"
+        "    return undefined_own\n"
+        ">>>>>>> REPLAYED\n"
+    )
+    _lsp = lambda res: [f for f in res.hard_failures
+                        if f.validator == "lsp_diagnostics"]
+    engine = VerificationEngine.default(
+        ValidationConfig(enable_lsp_diagnostics=True))
+    # the side named among the pristine side texts (the whole-side probes)
+    res = engine.verify_file("m.py", "python", marked, [],
+                             whole_text=side, pristine_side_texts=[side])
+    assert not _lsp(res), [str(f.message) for f in _lsp(res)]
+    # the side named by its own keyword (the F1 gates)
+    res = engine.verify_file("m.py", "python", marked, [],
+                             whole_text=side, whole_is_pristine_side=True)
+    assert not _lsp(res), [str(f.message) for f in _lsp(res)]
+    # both spellings together (the tier-2 ballot's shape)
+    res = engine.verify_file(
+        "m.py", "python", marked, [], whole_text=side,
+        pristine_side_texts=[side], whole_is_pristine_side=True)
+    assert not _lsp(res), [str(f.message) for f in _lsp(res)]
+    # control: a MERGED whole is still measured against the blanked base
+    res = engine.verify_file("m.py", "python", marked, [], whole_text=side)
+    assert _lsp(res), "a side's own diagnostic stopped flagging"
+
+
 def test_the_pristine_side_seats_name_the_side_they_verify():
     """Every seat that verifies a PRISTINE side as the whole text against
     the marker-bearing original names that side for the duplicate check —

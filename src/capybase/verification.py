@@ -12177,7 +12177,8 @@ class VerificationEngine:
 
         # LSP / type-checker diagnostics (Phase B): reject NEW errors.
         self._run_lsp_diagnostics(
-            path, language, original, whole, repo_root, hard, features
+            path, language, original, whole, repo_root, hard, features,
+            whole_is_pristine=_whole_is_pristine
         )
 
         # Clippy lint check (Phase B, opt-in): flag NEW clippy findings the
@@ -12963,6 +12964,8 @@ class VerificationEngine:
         repo_root: str,
         hard: list[VerificationFailure],
         features: dict[str, float | int | str | bool],
+        *,
+        whole_is_pristine: bool = False,
     ) -> None:
         """Run an LSP and reject NEW errors introduced by the resolution.
 
@@ -12972,6 +12975,13 @@ class VerificationEngine:
         failures: pre-existing issues in the repo are the developer's problem,
         not the merge's. All LSP work is skipped when disabled or the tool is
         absent (``checked=False``).
+
+        A whole that is one of the file's pristine sides
+        (``whole_is_pristine``) is its own baseline whatever ``original``
+        holds: nothing in it is merge-introduced — the twin whole-file
+        checks' law. The blanked original keeps the FIRST side's lines live
+        and comments the SECOND side's out, so a probed second side's own
+        findings are absent from that baseline and read as merge-introduced.
 
         For Rust, ``cargo check`` already runs as the DEFAULT syntax check in
         ``_run_cargo_syntax_check`` (crate-aware, no flag needed), so this LSP
@@ -13013,6 +13023,15 @@ class VerificationEngine:
             # every candidate error as "new" and rejects even the oracle.
             features["lsp_checked"] = False
             features["lsp_error_count"] = 0
+            features["lsp_new_error_count"] = 0
+            return
+        if whole_is_pristine:
+            # its own baseline: nothing in a pristine side is merge-introduced
+            # (the twin whole-file checks' law) — the blanked original keeps
+            # the FIRST side's lines live and comments the SECOND side's out,
+            # so the side's own findings read as new against it.
+            features["lsp_checked"] = True
+            features["lsp_error_count"] = after.error_count
             features["lsp_new_error_count"] = 0
             return
         features["lsp_checked"] = True
