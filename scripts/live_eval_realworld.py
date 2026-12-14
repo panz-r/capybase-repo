@@ -1028,10 +1028,10 @@ class CaseResult:
     reason: str = ""
     verdict: str = ""  # PASS | WORKING | NEAR_MATCH | ORACLE_DIVERGENT | ESCALATE | ESCALATE_TOOLCHAIN | GATE_UNAVAILABLE | CASE_TIMEOUT
     # R-e: the era's configure RE-EXEC loop was killed at the prepare
-    # soft wall (CAPYBASE_PREPARE_SOFT_WALL) — the session ran on the
-    # syntax-only gate. The census class marker (environmental, distinct
-    # from resolver failures); stamped post-execution by the
-    # _execute_case wrapper (_stamp_prepare_loop).
+    # soft wall (CAPYBASE_PREPARE_SOFT_WALL) — the case then names no
+    # compile command and the run entry refuses it. The census class
+    # marker (environmental, distinct from resolver failures); stamped
+    # post-execution by the _execute_case wrapper (_stamp_prepare_loop).
     prepare_loop: bool = False
     # CASE_TIMEOUT (S30-241): the single user-set case budget expired —
     # distinct from GATE_UNAVAILABLE (a gate could not decide) and from
@@ -1546,7 +1546,9 @@ def _classify_terminal_reason(
         completed its session (scoring builds blew the wall; S28-137)
       REPAIR_FAILURE      — whole-file repair couldn't resolve a unit
       TOOLCHAIN_ERA       — preflight: sides+oracle all fail the gate identically
-      SETUP_FAILED        — infrastructure/setup failure (not a resolver outcome)
+      SETUP_FAILED        — infrastructure/setup failure (not a resolver
+        outcome); also a run refused because no compile command stood for a
+        C/C++ file — the case's tree could not be prepared
       OTHER               — uncategorized
     """
     r = (reason or "").lower()
@@ -1578,7 +1580,7 @@ def _classify_terminal_reason(
     # clickhouse-0003 sat in the ESCALATE column for weeks on a
     # git-lock write failure; classified distinctly so summaries stop
     # counting infra as capability.
-    if r.startswith(_SETUP_FAILED_REASON_PREFIXES):
+    if r.startswith(_SETUP_FAILED_REASON_PREFIXES) or "no compile command" in r:
         return "SETUP_FAILED"
     if "too large" in r or "oversized" in r:
         return "OVERSIZED"
@@ -2422,15 +2424,17 @@ def _post_conflict_tail(case: Case, repo: Path,
                 if _loop_killed:
                     print(
                         f"\n      [prepare SOFT WALL { _PREPARE_SOFT_WALL}s"
-                        f" — the configure re-exec loop class; the session"
-                        f" proceeds on the syntax-only gate]", end="")
+                        f" — the configure re-exec loop class; the case"
+                        f" names no compile command and the run refuses it]",
+                        end="")
         # If prepare failed (missing autotools macros, no compiler, etc.),
         # don't saddle the build gate with a command that can't work — it
-        # would reject every resolution, even perfect ones. Fall back to
-        # ``true`` so the per-unit gcc -fsyntax-only gate (CcsSyntaxValidator)
-        # is the only compile check. This is honest: we can't whole-tree-build
-        # a tree whose build system we can't complete, but the per-unit syntax
-        # gate still catches structural defects.
+        # would reject every resolution, even perfect ones. Record ``true`` so
+        # _config_for sets no build command. No compile command then stands
+        # for the case's C/C++ files (unless a compile database does), and the
+        # run entry refuses the case before its first model call: a tree this
+        # environment could not prepare is not a verdict on any merge. The
+        # case classifies SETUP_FAILED, never a resolver outcome.
         # Also verify the build directory exists when using cmake — a missing
         # build/ dir causes a 900s timeout (cmake --build on a non-existent
         # directory hangs or fails repeatedly inside the orchestrator loop).
@@ -2441,8 +2445,8 @@ def _post_conflict_tail(case: Case, repo: Path,
         # command with no Makefile in the tree fails instantly with
         # "No targets specified and no makefile found" — previously a
         # poisoned hard failure in every Phase 2 verify. If prepare
-        # didn't actually leave a Makefile, degrade to "true" and let the
-        # per-unit gcc -fsyntax-only gate carry compile checking.
+        # didn't actually leave a Makefile, degrade to "true": no compile
+        # command stands, and the run entry refuses the case up front.
         if prepare_ok and build_cmd.strip().startswith("make"):
             if not (repo / "Makefile").exists():
                 prepare_ok = False
@@ -3187,7 +3191,8 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         # prepare actually ran in _materialize_conflict (stored in
         # _DETECTED_BUILD_CMD). This handles C repos that changed build systems
         # across their history (cmake → autotools fallback). Falls back to the
-        # per-dataset default from C_BUILD_COMMANDS, then "true".
+        # per-dataset default from C_BUILD_COMMANDS, then "true" — which names
+        # no compile command: the run entry refuses such a case up front.
         cfg.tests.pre_continue = clamp_build_jobs(
             _DETECTED_BUILD_CMD.get(case.id)
             or C_BUILD_COMMANDS.get(case.dataset, "")
@@ -7395,6 +7400,10 @@ def _print_census(results_path: str) -> None:
         cat = _classify_ccs_parse_error(reason)
         if cat:
             return cat
+        # The run refused before its first model call: no compile command
+        # stood for a C/C++ file. The case's tree could not be prepared here.
+        if "no compile command" in reason:
+            return "no_compile_command"
         # Infrastructure / build-system categories
         if "build is not a directory" in reason or "cmake" in reason.lower():
             return "build_system_config"
