@@ -13840,10 +13840,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # The pairs and the validation in hand may still be the
                 # discarded round's, and every door below would read one
                 # text and be handed another's diagnostics — the final
-                # repair composed from the discarded pairs, and the surgical
-                # ask for a miscounted call declined without asking on a
-                # diagnostic of a buffer nobody held (php-history-0028). What
-                # leaves the loop is one round.
+                # repair composed from the discarded pairs
+                # (php-history-0028). What leaves the loop is one round.
                 _carry_state = _better_wf.state_to_carry(
                     buffer, accepted, file_validation)
                 if _carry_state is not None:
