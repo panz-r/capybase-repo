@@ -12,6 +12,8 @@ not CURRENT vs REPLAYED between two compiling candidates).
 """
 from __future__ import annotations
 
+from capybase.adjudication_prompts import _fence_safe
+
 import json
 import math
 import re
@@ -102,17 +104,17 @@ version be taken WHOLESALE, or must both sides' changes be woven together?
 
 WHAT CURRENT CHANGED (vs the common ancestor):
 ```
-{cur_changes}
+{_fence_safe(cur_changes)}
 ```
 
 WHAT REPLAYED CHANGED (vs the common ancestor):
 ```
-{rep_changes}
+{_fence_safe(rep_changes)}
 ```
 
 DIFF BETWEEN CURRENT AND REPLAYED (the actual conflict):
 ```
-{diff_text}
+{_fence_safe(diff_text)}
 ```
 
 Respond with JSON only: {{"decision": "current" | "replayed" | "weave",

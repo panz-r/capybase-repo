@@ -116,3 +116,97 @@ def test_commit_intent_block_redacts_a_delimiter_line_in_the_cargo():
     # redacts to the belt's placeholder
     assert out.count(UNTRUSTED_END) == 1, out
     assert "(line redacted: embeds a control marker)" in out
+
+
+def _cunit(cur, replayed="int g(void);\n", lang="c", path="m.c",
+           meta=None):
+    u = ConflictUnit(
+        session_id="s", step_index=1, path=path, language=lang,
+        unit_id=f"{path}:1:0", marker_span=(2, 4),
+        base=ConflictSide(label="BASE", text="x\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=replayed),
+        original_worktree_text="```x\na\n<<<<<<<\nm\n>>>>>>>\n```y\nz\n")
+    if meta:
+        u.structural_metadata = meta
+    return u
+
+
+def test_weave_prompt_arms_are_fence_safe():
+    # The weave ask embeds the sides, the surrounding context, the
+    # region base and the compiler error RAW inside ``` arms: cargo
+    # carrying its own markdown fence closes the arm at that point and
+    # the region contract after it reads as fenced content — the reply
+    # then misses regions or echoes arms. The fence law rewrites
+    # interior ``` to acute-accent triples, so the prompt's structural
+    # fence count must not move when the cargo carries fences.
+    from capybase.side_take_reopen import weave_prompt
+    bad = _cunit("int f(void);\n```\nstray\n")
+    ok = _cunit("int f(void);\n[3]\nstray\n")
+    original_bad = "```x\na\n<<<<<<<\nm\n>>>>>>>\n```y\nz\n"
+    original_ok = original_bad.replace("```", "[3]")
+    p_bad = weave_prompt(
+        "m.c", "c", [(bad, "current")], ["int f(void);\n```\n"], [],
+        original=original_bad, flip_error="err\n```")
+    p_ok = weave_prompt(
+        "m.c", "c", [(ok, "current")], ["int f(void);\n[3]\n"], [],
+        original=original_ok, flip_error="err\n[3]")
+    assert p_bad.count("```") == p_ok.count("```"), (
+        p_bad.count("```"), p_ok.count("```"))
+    assert "\u00b4\u00b4\u00b4" in p_bad
+
+
+def test_f1_tier2_prompt_arms_are_fence_safe():
+    # The second-tier adjudication prompt embeds what each side changed
+    # and the diff RAW inside ``` arms; a changed region carrying a
+    # markdown fence closes the arm early and the JSON answer contract
+    # below reads as fenced content.
+    from capybase.f1_adjudication import f1_tier2_prompt
+    base = "x = 1\ny = 2\n"
+    p_bad = f1_tier2_prompt(
+        "m.py", base, "x = 2\n```\nflag\n", "x = 2\n```\nother\n")
+    p_ok = f1_tier2_prompt(
+        "m.py", base,
+        "x = 2\n[3]\nflag\n".replace("[3]", "\u00b4\u00b4\u00b4"),
+        "x = 2\n[3]\nother\n".replace("[3]", "\u00b4\u00b4\u00b4"))
+    # the benign counterpart carries the SANITIZED form, so the counts
+    # match only when the real prompt sanitizes too
+    assert p_bad.count("```") == p_ok.count("```"), (
+        p_bad.count("```"), p_ok.count("```"))
+    assert "\u00b4\u00b4\u00b4" in p_bad
+
+
+def test_comment_reconcile_prompt_resolved_file_is_fence_safe():
+    # The resolved file rides wrap_untrusted (redacts wrap controls)
+    # but nothing rewrites its markdown fences: a resolved file with a
+    # fence inside closes the ```lang arm at that point and the
+    # disposition rules after it read as fenced content.
+    from capybase.comment_reconciler import build_comment_reconcile_prompt
+    p_bad = build_comment_reconcile_prompt(
+        [], "a = 1\n```\nb = 2\n", "", "", "", "py")
+    p_ok = build_comment_reconcile_prompt(
+        [], "a = 1\n\u00b4\u00b4\u00b4\nb = 2\n", "", "", "", "py")
+    assert p_bad.count("```") == p_ok.count("```"), (
+        p_bad.count("```"), p_ok.count("```"))
+    assert "\u00b4\u00b4\u00b4" in p_bad
+
+
+def test_block_capture_prompt_keeper_window_is_fence_safe():
+    # The keeper window sits inside its untrusted-source belt, whose
+    # per-line redaction is by construction blind to backticks: a
+    # keeper block carrying a fence closes the window's arm early and
+    # the three-option decision contract after it reads as fenced
+    # content.
+    from types import SimpleNamespace as NS
+    from capybase.resolution_engine import build_block_capture_prompt
+    meta = {"merge_direction": {"summary": "modify/delete conflict",
+                                "deleting_side": "replayed"}}
+    p_bad = build_block_capture_prompt(
+        _cunit("def keep():\n    ```\n    x\n", replayed="", lang="python",
+               path="m.py", meta=meta), NS())
+    p_ok = build_block_capture_prompt(
+        _cunit("def keep():\n    \u00b4\u00b4\u00b4\n    x\n", replayed="",
+               lang="python", path="m.py", meta=meta), NS())
+    assert p_bad.count("```") == p_ok.count("```"), (
+        p_bad.count("```"), p_ok.count("```"))
+    assert "\u00b4\u00b4\u00b4" in p_bad

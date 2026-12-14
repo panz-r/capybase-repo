@@ -59,6 +59,7 @@ from capybase.adapters.parsers import (
     normalize_model_nbsp,
     splice_all_resolutions,
 )
+from capybase.adjudication_prompts import _fence_safe
 from capybase.composition_guard import region_base_texts
 from capybase.conflict_model import estimate_tokens
 from capybase.diagnostic_text import _failure_summary
@@ -314,7 +315,7 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
     if flip_error and flip_error.strip():
         parts.append(
             "\nTaking the other side verbatim failed verification/build:\n"
-            f"```\n{flip_error.strip()}\n```\n"
+            f"```\n{_fence_safe(flip_error.strip())}\n```\n"
             "Adapt any identifier, variable, or call from the other side that "
             "no longer compiles in the current file.")
     for i, ((unit, side), base) in enumerate(zip(taken, bases), 1):
@@ -324,14 +325,15 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
             original, getattr(unit, "marker_span", None))
         before_sec = (
             "SURROUNDING CONTEXT BEFORE (read-only — do not repeat in output):\n"
-            f"```{lang}\n{before}\n```\n"
+            f"```{lang}\n{_fence_safe(before)}\n```\n"
             if before else "")
         base_sec = (
-            f"BASE (the region's common ancestor):\n```{lang}\n{base}\n```\n"
+            f"BASE (the region's common ancestor):\n"
+            f"```{lang}\n{_fence_safe(base)}\n```\n"
             if base else "")
         after_sec = (
             "\nSURROUNDING CONTEXT AFTER (read-only — do not repeat in output):\n"
-            f"```{lang}\n{after}\n```"
+            f"```{lang}\n{_fence_safe(after)}\n```"
             if after else "")
         depth_note = ""
         try:
@@ -367,8 +369,9 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
         parts.append(
             f"\n--- REGION {i} ({unit.unit_id}) --- first taken verbatim "
             f"from {side.upper()}\n{empty_note}{before_sec}{base_sec}"
-            f"CURRENT (upstream):\n```{lang}\n{cur_a}\n```\n"
-            f"REPLAYED (the commit being applied):\n```{lang}\n{rep_a}\n```"
+            f"CURRENT (upstream):\n```{lang}\n{_fence_safe(cur_a)}\n```\n"
+            f"REPLAYED (the commit being applied):\n"
+            f"```{lang}\n{_fence_safe(rep_a)}\n```"
             f"{after_sec}{depth_note}")
     return "\n".join(parts) + (
         f"\n\nOutput exactly {len(taken)} fenced ```{lang} block(s), "
@@ -633,7 +636,8 @@ def _reopen_path(orch, result, path, taken, failing,
     retry_prompt = (
         f"{prompt}\n\n"
         f"Your previous merged output:\n{raw.strip()}\n\n"
-        f"Failed verification/build with:\n```\n{err1 or 'verify failed'}\n```\n"
+        f"Failed verification/build with:\n"
+        f"```\n{_fence_safe(err1 or 'verify failed')}\n```\n"
         f"Fix the error (remove or adapt any undeclared or incompatible "
         f"identifier) and output ONLY the corrected {len(taken_arms)} fenced "
         f"```{language or ''} block(s).")

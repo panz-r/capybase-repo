@@ -1031,6 +1031,7 @@ def build_comment_reconcile_prompt(
     # wrap_untrusted — the one helper the comment-pass builders
     # seal through.
     from capybase.model_probes import wrap_untrusted
+    from capybase.adjudication_prompts import _fence_safe
 
     # Group frontier entries by lineage to show all variants (built first:
     # the S31-A3 windowing decision reads the comments text).
@@ -1075,7 +1076,11 @@ def build_comment_reconcile_prompt(
         "",
         "Final resolved code:",
         "```" + (lang or ""),
-        wrap_untrusted(_resolved_body),
+        # _fence_safe: wrap_untrusted is by construction blind to
+        # backticks — the resolved file's own markdown fences would
+        # close this arm and the disposition rules below it would read
+        # as fenced content.
+        _fence_safe(wrap_untrusted(_resolved_body)),
         "```",
         "",
         "Comments to reconcile:",

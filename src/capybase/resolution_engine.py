@@ -2852,6 +2852,10 @@ def build_block_capture_prompt(unit: ConflictUnit, context: ContextBundle) -> st
     # decision contract around them is tool text).
     from capybase.model_probes import (
         UNTRUSTED_BEGIN, UNTRUSTED_END, embeds_wrap_control)
+    # _fence_safe: the belt's redaction is blind to backticks, and the
+    # keeper window rides inside a ``` arm — the block's own fences
+    # would close the arm over the decision contract below it.
+    from capybase.adjudication_prompts import _fence_safe
 
     def _belt(text: str) -> str:
         return "\n".join(
@@ -2948,7 +2952,7 @@ to merge line-by-line — choose one of the three options below.
 non-blank lines; capybase has the full text):
 {UNTRUSTED_BEGIN}
 ```
-{_belt(keeper_window)}
+{_fence_safe(_belt(keeper_window))}
 ```
 {UNTRUSTED_END}
 
