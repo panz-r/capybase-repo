@@ -4348,9 +4348,16 @@ def _try_text_additive_union(unit, current: str, replayed: str) -> str | None:
     # side texts (tests, whole-file units).
     _wf = (getattr(unit, "structural_metadata", None) or {}).get(
         "whole_file_sides") or {}
-    wf_base = (_wf.get("base") or (unit.base.text if unit.base is not None else "") or "").splitlines()
-    wf_cur = (_wf.get("current") or (unit.current.text if unit.current is not None else "") or "").splitlines()
-    wf_rep = (_wf.get("replayed") or (unit.replayed.text if unit.replayed is not None else "") or "").splitlines()
+    # split("\n"), not splitlines(): the retraction counters below key
+    # these grids while the walk keys "\n" cells, so a base line holding
+    # a form feed, a vertical tab or a stray \r must be ONE cell here or
+    # its key is absent from both counts and the walk resurrects
+    # current's deletion as replayed's addition. The trailing empty cell
+    # is inert: the counters filter blank cells and the diff counts a
+    # shared trailing cell as equal.
+    wf_base = (_wf.get("base") or (unit.base.text if unit.base is not None else "") or "").split("\n")
+    wf_cur = (_wf.get("current") or (unit.current.text if unit.current is not None else "") or "").split("\n")
+    wf_rep = (_wf.get("replayed") or (unit.replayed.text if unit.replayed is not None else "") or "").split("\n")
     if not wf_cur or not wf_rep:
         return None
     ca, cd = _side_add_del_counts(wf_base, wf_cur)
