@@ -11594,13 +11594,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                 or "timed out after" in (build_output or "")
                 or _imbs_p2(build_output)):
             return
-        try:
-            self._failed_tree_buffers[path] = buffer
-        except AttributeError:
-            # the __init__ declaration covers real sessions; this
-            # fallback serves bare __new__ constructions (the
-            # repair-loop tests) that never ran __init__
-            self._failed_tree_buffers = {path: buffer}
+        self._failed_tree_buffers[path] = buffer
         # TRIAL-R102-b (php-0224): record whether the failure
         # POSITIVELY names this file. The record above is written
         # before any attribution, and the flip read it as "these bytes
