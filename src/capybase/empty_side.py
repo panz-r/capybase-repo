@@ -208,6 +208,12 @@ class EmptySideMixin:
             _u = self._dr_union(unit, best_blk_base, other_block,
                                 best_blk_other)
             if _u is False:
+                # the union declined to the model: record the decline
+                # like the arm's two sibling exits above (a bare return
+                # read the unit as an empty_side never engaged)
+                self._record_decline(
+                    unit, mechanism="empty_side",
+                    reason="deletion_respecting_union declined")
                 return None
             if _u:
                 winner, why = _u, "deletion honored; the keeper's additions kept"
