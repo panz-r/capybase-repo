@@ -144,12 +144,8 @@ def _deepest_last_stmt(node: ast.stmt) -> ast.stmt:
 #: value resolution (a one-sided merge would drop the differing guard logic).
 _GUARDED_BODY_TYPES = (
     ast.If, ast.For, ast.While, ast.With, ast.AsyncFor, ast.AsyncWith,
+    ast.Try, ast.ExceptHandler,
 )
-# Python <3.11 compat: Try also has a guarded body (the try block).
-try:
-    _GUARDED_BODY_TYPES = (*_GUARDED_BODY_TYPES, ast.Try, ast.ExceptHandler)
-except AttributeError:  # pragma: no cover
-    pass
 
 
 def _descent_guards(node: ast.stmt) -> list[ast.AST]:
