@@ -145,11 +145,15 @@ def _framed(*fields) -> str:
     the ACTUAL guarantee is collision-freedom against the ':' the
     ad-hoc forms used and any field that does not itself contain
     chr(31) — a field carrying the separator still shifts a boundary
-    (framed("a\\x1fb", "c") == framed("a", "b\\x1fc")); every current
-    caller's fields are structurally separator-free (enums, oids,
-    numbers). The embedding-PROOF form is length-prefixing
-    (sibling_benchmark/escalation_snapshot) — adopt it here only if
-    a field ever gains free-text content."""
+    (framed("a\\x1fb", "c") == framed("a", "b\\x1fc")); every caller's
+    fields are structurally separator-free (enums, oids, numbers) save
+    the counterexample preimage's witness (series_counterexample) — a
+    truncated escalation reason, free text, so the boundary shift above
+    is live there: two preimages differing across a chr(31) boundary
+    finalize to one id and the store keeps the first. The
+    embedding-PROOF form is length-prefixing
+    (sibling_benchmark/escalation_snapshot) — the form to reach for if
+    that free-text witness ever makes the collision worth closing."""
     return chr(31).join(str(f) for f in fields)
 
 
