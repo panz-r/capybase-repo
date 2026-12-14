@@ -1,61 +1,19 @@
-"""Missing-build-system classification + repair side fallback.
+"""The repair side fallback, and the build exit code.
 
-protobuf-0043's oscillation (PASS 1.0000 ↔ ESCALATE 0.9424): Phase 2's
-build invocation ran where no Makefile exists (a rebase worktree carries
-tracked sources, not generated build artifacts) — ``make: *** No targets
-specified and no makefile found``. Treated as a hard failure it poisoned
-every whole-file candidate AND the repair feedback; the model sensibly
-declined the meaningless feedback three times and the rebase escalated.
+One half pins ``_empty_repair_side_fallback``: when a repair re-resolution
+dies on empty model output, the file's majority side is taken instead of
+escalating the whole rebase.
 
-Two deterministic fixes, pinned here:
-- ``_is_missing_build_system``: the build check is UNAVAILABLE, not failed.
-- ``_empty_repair_side_fallback``: when a repair re-resolution dies (empty
-  model output), fall back to the file's majority side instead of
-  escalating the whole rebase.
+The other half used to pin the opposite of today's law. A build that
+failed because the build system was not there was classified as an
+unavailable check and the file passed; that classification is gone — a
+build command is judged by its exit code (tests/test_build_exit_code.py).
 """
 
 from __future__ import annotations
 
 from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
 from capybase.orchestrator import _empty_repair_side_fallback
-from capybase.verification import _is_missing_build_system
-
-
-def test_missing_build_system_detected():
-    assert _is_missing_build_system(
-        "make: *** No targets specified and no makefile found.  Stop.")
-    assert _is_missing_build_system("some prefix; no Makefile found. Stop.")
-    assert _is_missing_build_system("CMake Error: can't find cmake cache")
-
-
-def test_unconfigured_cmake_build_dir_detected_s28_152():
-    """The libuv class: the build DIR exists but was never configured —
-    ``Error: not a CMake build directory (missing CMakeCache.txt)``. The
-    gate is inapplicable, never a merge verdict."""
-    assert _is_missing_build_system(
-        "Error: not a CMake build directory (missing CMakeCache.txt)")
-    assert _is_missing_build_system(
-        "cmake: the build directory is missing CMakeCache.txt")
-    # classify: an unconfigured-dir line is environmental, never
-    # merge-relevant (it used to fall through as unparseable).
-    from capybase.orchestrator import _classify_build_error_lines
-    line = "Error: not a CMake build directory (missing CMakeCache.txt)"
-    merge, env = _classify_build_error_lines([line], "src/duv.c")
-    assert merge == [] and env == 1
-
-
-def test_real_build_failures_not_classified_as_missing():
-    # A build that RAN and reported compile errors is a real signal.
-    assert not _is_missing_build_system(
-        "foo.cc:12:5: error: expected ';' after expression")
-    assert not _is_missing_build_system(
-        "make: *** [Makefile:512: foo.o] Error 1")
-    assert not _is_missing_build_system("")
-    # A stale-cache MISmatch (a configured dir from another source tree)
-    # is a distinct, real CMake Error — not the absent-dir class.
-    assert not _is_missing_build_system(
-        "CMake Error: The current CMakeCache.txt is different than the "
-        "directory where CMake was run.")
 
 
 # ---------------------------------------------------------------------------

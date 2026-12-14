@@ -11612,15 +11612,10 @@ attach_brief_advisory(prompt, _brief, _budget)
     def _record_failed_tree_build(self, path, buffer, build_ok,
                                   build_output) -> None:
         """R75-IC1: remember the exact bytes that failed a REAL tree
-        build this session (a timeout or a missing build system is not
-        a compile verdict on the bytes) — the churn-fallback evidence
-        flip consults this record."""
-        from capybase.verification import (
-            _is_missing_build_system as _imbs_p2,
-        )
+        build this session (a timeout is not a build's verdict on the
+        bytes) — the churn-fallback evidence flip consults this record."""
         if (build_ok or not buffer or not (build_output or "")
-                or "timed out after" in (build_output or "")
-                or _imbs_p2(build_output)):
+                or "timed out after" in (build_output or "")):
             return
         self._failed_tree_buffers[path] = buffer
         # TRIAL-R102-b (php-0224): record whether the failure
@@ -13037,9 +13032,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                             if _build_cmd:
                                 self._write_worktree_only(path, buffer, accepted=accepted)
                                 import time as _p2bt_time
-                                from capybase.verification import (
-                                    _is_missing_build_system as _imbs_p2,
-                                )
 
                                 # S28-168 single-flight: the Phase-2 build
                                 # raced verify_file's own build of the same
@@ -13080,21 +13072,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         {"command": _build_cmd, "site": "phase2"},
                                         step_index=self.step, path=path)
                                 _p2bt_dur = _p2bt_time.monotonic() - _p2bt_t0
-                                # S28-152: the gate was INAPPLICABLE (no
-                                # configured build dir / no makefile) — a
-                                # distinct class from pass or fail; the
-                                # syntax-only checks remain the authority.
-                                if _build_ok and _build_output and _imbs_p2(
-                                        _build_output):
-                                    self.journal.emit(
-                                        "build_probe_inapplicable",
-                                        {"command": _build_cmd,
-                                         "reason": "build system not "
-                                                   "configured in this tree",
-                                         "output_tail": (
-                                             _build_output or "")[-200:]},
-                                        step_index=self.step, path=path,
-                                    )
                                 # Sprint-19 P3: journal the Phase-2 build as a
                                 # probe and let a timeout degrade the session
                                 # (the ~120-300s gaps were previously silent).
@@ -27334,10 +27311,8 @@ attach_brief_advisory(prompt, _brief, _window)
         (``cc_build_target_template`` via ``_resolve_per_file_build``),
         run against a candidate whole-file text: write worktree-only,
         build, restore the probe state. None when no targeted gate exists
-        (no template, non-C) or the probe errors — the caller then keeps
-        its verify-only behavior. A gate-inapplicable result (no rule /
-        no build system — ``_run_raw_test``'s N/A) reads True: the build
-        cannot discriminate there and must not veto the floor.
+        (no template, a header, non-C) or the probe errors — the caller
+        then keeps its verify-only behavior.
         """
         try:
             cmd = self._resolve_per_file_build(path)
@@ -28886,22 +28861,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 if trigger in ("phase1_fast_path", "midband_subsumption"):
                     _fb_cmd = self._resolve_per_file_build(path)
                     if _fb_cmd:
-                        from capybase.verification import (
-                            _is_missing_build_system as _imbs_p1,
-                        )
                         self._write_worktree_only(path, text, accepted=None)
                         _fb_ok, _fb_out = self._run_raw_test(_fb_cmd)
-                        # S28-152: an inapplicable gate (no configured build
-                        # dir) neither declines the swap nor counts as a pass
-                        # signal — proceed, journaled for the census.
-                        if _fb_ok and _fb_out and _imbs_p1(_fb_out):
-                            self.journal.emit(
-                                "build_probe_inapplicable",
-                                {"command": _fb_cmd,
-                                 "site": "phase1_fast_path_fail_fast",
-                                 "output_tail": (_fb_out or "")[-200:]},
-                                step_index=self.step, path=path,
-                            )
                         if not _fb_ok:
                             _fb_errors = [
                                 ln for ln in (_fb_out or "").splitlines()
@@ -29839,11 +29800,17 @@ attach_brief_advisory(prompt, _brief, _window)
         Uses ``cc_build_target_template`` (e.g. ``make {stem}.o``) when
         configured — this compiles only the conflict file's TU, avoiding
         false failures from sibling-file errors that a full ``make -j4``
-        would surface. Returns "" when no per-file target is available.
+        would surface. Returns "" when no per-file target is available:
+        none configured, or the file is a header — a header is not
+        compiled to an object, so the target does not reach it (the
+        whole-file gate's own rule).
         """
         from pathlib import PurePosixPath as _P
         template = self.config.validation.cc_build_target_template or ""
         if not template:
+            return ""
+        from capybase.verification import _C_HEADER_SUFFIXES
+        if path.endswith(_C_HEADER_SUFFIXES):
             return ""
         stem = _P(path).stem
         return template.format(stem=stem)
@@ -29855,16 +29822,12 @@ attach_brief_advisory(prompt, _brief, _window)
         journal events, no verdict parsing. Returns the combined
         stdout+stderr so the caller can feed the error to fault attribution.
 
-        A "No rule to make target" failure is treated as PASS — the per-file
-        build target doesn't exist in the Makefile (e.g. sqlite's explicit
-        .lo rules vs redis's %.o pattern rule), so the check is N/A. A
-        missing build system ("no makefile found") is likewise N/A — a
-        rebase worktree doesn't carry generated build artifacts.
+        A per-file target that has no rule in the tree is a narrowing that
+        does not reach the file: the configured build command runs in its
+        place. Every other outcome is this command's exit code.
         """
-        from capybase.verification import (
-            _is_missing_build_system,
-            _run_shell_tree,
-        )
+        from capybase.preflight import configured_build_command
+        from capybase.verification import _run_shell_tree
         try:
             # R53-IC1 (duckdb-0102): the 120s cap was an S30-240 straggler
             # — "no project-independent cap can know whether a tree needs
@@ -29874,15 +29837,22 @@ attach_brief_advisory(prompt, _brief, _window)
             # case-level budget is the backstop.
             proc = _run_shell_tree(cmd, cwd=str(self.git.repo), timeout=None)
             output = (proc.stderr or "") + (proc.stdout or "")
-            if proc.returncode != 0 and (
-                "No rule to make target" in output
-                or _is_missing_build_system(output)
-            ):
-                # target/build system unavailable → N/A. The output rides
-                # along (S28-152) so callers can journal WHY the gate was
-                # inapplicable — the census needs the count.
+            if proc.returncode == 0:
                 return True, output
-            return proc.returncode == 0, output
+            # A failure that names no rule for the target is the one
+            # failure that is not this command's verdict: the narrowing
+            # does not reach the file, and the configured build command
+            # decides instead (the whole-file gate's own rule). Anything
+            # else stands as it is — a build that fails because the build
+            # system is not there included.
+            full = configured_build_command(self.config)
+            if (full and full != cmd
+                    and "No rule to make target" in output):
+                proc = _run_shell_tree(
+                    full, cwd=str(self.git.repo), timeout=None)
+                output = (proc.stderr or "") + (proc.stdout or "")
+                return proc.returncode == 0, output
+            return False, output
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)
 

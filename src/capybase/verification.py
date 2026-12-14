@@ -9246,29 +9246,6 @@ def _parse_cc_error_line(msg: str) -> int | None:
     return None
 
 
-def _is_missing_build_system(output: str) -> bool:
-    """True when a build failed because the build system isn't THERE.
-
-    ``make: *** No targets specified and no makefile found. Stop.`` (and
-    friends) mean the invocation couldn't even start — no Makefile in this
-    context (a rebase worktree carries tracked sources, not generated
-    build artifacts). ``Error: not a CMake build directory (missing
-    CMakeCache.txt)`` (S28-152, the libuv-0089/0056 class) is the same
-    shape one level deeper: the build DIR exists but was never configured
-    — the gate is inapplicable, not failed. Distinct from a build that
-    ran and reported compile errors: this is "check unavailable", never a
-    merge verdict.
-    """
-    low = (output or "").lower()
-    return (
-        "no makefile found" in low
-        or "no targets specified and no makefile" in low
-        or "can't find cmake cache" in low
-        or "not a cmake build directory" in low
-        or "missing cmakecache.txt" in low
-    )
-
-
 #: Autotools machinery files — the build-system's own inputs. A conflict
 #: IN one of these can itself break the machinery (a malformed
 #: configure.ac kills autoreconf whatever the environment), so an infra
@@ -9378,7 +9355,6 @@ def _is_build_driver_noise_line(line: str) -> bool:
         or "Waiting for unfinished jobs" in s
         or "fatal error: killed" in low
         or "killed signal terminated program" in low
-        or _is_missing_build_system(s)
     )
 
 
@@ -11086,6 +11062,13 @@ class VerificationEngine:
             # No semantic filter on the verdicts: the whole file has full
             # translation-unit context, so an undeclared identifier IS a real
             # defect (mirrors how the cargo path doesn't suppress E0432).
+            #
+            # A failing build is the file's failure whatever it failed on.
+            # A tree whose build system is not there is a misconfigured
+            # project — the build's own words go back as the verdict, and
+            # nothing reads the output to excuse the failure. Whether the
+            # build command reaches this file at all is the project's
+            # responsibility; the gate can only report what it exits with.
             build_cmd = self.config.cc_build_command or ""
             # Build-target narrowing: if a target template is configured,
             # compile ONLY the conflict file's translation unit instead of
@@ -11621,29 +11604,6 @@ class VerificationEngine:
                                 else:
                                     syntax_ok = True  # compile passed; link is infra
                                     msg = "build: linker error (not a model defect; compile succeeded)"
-                            elif _is_missing_build_system(
-                                    (proc.stderr or "") + (proc.stdout or "")):
-                                # The build system isn't materialized or
-                                # not configured in this context (no
-                                # Makefile — a rebase worktree carries
-                                # tracked sources but not generated build
-                                # artifacts; or the build dir was never
-                                # cmake-configured — S28-152, the libuv
-                                # class). The build check is
-                                # UNAVAILABLE, not failed: treating it as a
-                                # failure poisons every downstream candidate
-                                # and feeds garbage feedback to the repair
-                                # loop (protobuf-0043: the LLM declined the
-                                # meaningless "make: No targets specified"
-                                # feedback three times and the rebase
-                                # escalated). Fall back to the syntax/dup
-                                # checks that DID run.
-                                syntax_ok = True
-                                features["build_unavailable"] = True
-                                msg = (
-                                    "build: build system not materialized "
-                                    "or not configured — check skipped"
-                                )
                             else:
                                 # Error localization (research §9): classify each
                                 # gcc error line by WHERE it occurs. A whole-tree

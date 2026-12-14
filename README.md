@@ -464,7 +464,11 @@ stands for one of them; `capybase rebase` names the files and the remedy. When
 the build machinery itself dies (missing autotools macros, a broken toolchain),
 no verdict is reached: a single-file parse still runs as a syntax check — it
 reports a parse failure, and nothing more — and the candidate is held for
-review rather than passed or failed on the infrastructure.
+review rather than passed or failed on the infrastructure. Nothing else
+excuses a failing build: its exit code is the verdict, and a tree the build
+command cannot build — one whose build system is not there, or is not
+configured — resolves nothing. Whether the command reaches the resolved
+file is the project's own responsibility.
 
 ### Reasoning models
 
