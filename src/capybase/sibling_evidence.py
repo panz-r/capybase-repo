@@ -45,10 +45,12 @@ LADDER_REUSE_ONLY = 1       # 1 -> ordinary reuse, never synthesis
 
 #: THE MINING SIZE BOUND (lines): difflib is quadratic-ish — a
 #: giant file (>48K lines in the corpus) grinds for minutes; the
-#: SAME class of bound as the harness's size guard, honestly
-#: counted by every caller (oversized paths are REPORTED, never
-#: silently dropped). One constant since S30-96: the benchmark
-#: harvest and the runtime trajectory mining share it.
+#: SAME class of bound as the harness's size guard. Per seat: the
+#: runtime caller names an oversized path (PathMining P_OVERSIZED),
+#: the site miner reports it ambiguous, and the two family miners
+#: decline with an empty list — a list return has no report
+#: channel. One constant since S30-96: the benchmark harvest and
+#: the runtime trajectory mining share it.
 MAX_LINES = 20_000
 
 
@@ -108,7 +110,8 @@ def mine_repeated_sites(path: str, before_text: str,
     # callers honor MAX_LINES, but a direct harness call on a giant
     # file hit the quadratic SequenceMatcher unguarded (minutes of
     # CPU). Oversized is REPORTED (ambiguous), never silently dropped
-    # — the module's own convention.
+    # — that is THIS miner's channel; the two family miners decline
+    # with an empty list, theirs.
     if max(len(before_lines), len(after_lines)) > MAX_LINES:
         report.ambiguous = True
         report.note = f"file exceeds size bound ({MAX_LINES} lines)"
