@@ -725,10 +725,9 @@ def _side_intent_block(unit: ConflictUnit) -> str:
     summary = md.get("summary")
     if summary:
         parts.append(f"Conflict shape (what each side did vs BASE):\n{summary}")
-    # Obligation contract: derive per-side load-bearing edits. Use the
-    # _prompt_sides result (which localizes the base) so the obligation diff
-    # is meaningful for multi-hunk files. Wrapped so a failure degrades to
-    # "no block" (the prompt must never crash on obligations).
+    # Obligation contract: derive per-side load-bearing edits. Wrapped so
+    # a failure degrades to "no block" (the prompt must never crash on
+    # obligations).
     try:
         from capybase.obligations import extract_obligations, render_obligation_block
 
