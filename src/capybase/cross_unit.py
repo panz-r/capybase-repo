@@ -403,8 +403,11 @@ def _failure_site_lines(f):
         for ne in nes:
             if not isinstance(ne, str):
                 continue
-            m = (re.search(r"line\s+(\d+)", ne)
-                 or re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne))
+            # The compiler's own :N:M: coordinate outranks a prose
+            # "line N" mention (a note, a quote, a hint) — the same
+            # order the shared parse applies to the message arm.
+            m = (re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne)
+                 or re.search(r"line\s+(\d+)", ne))
             if m:
                 try:
                     sites.append((int(m.group(1)), ne))
