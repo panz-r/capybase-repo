@@ -7935,6 +7935,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         cfg = self.config.validation
         n_paths = len(findings)
         n_lines = sum(f.resurrected_line_count for f in findings)
+        # The stop arm answers two shapes: a rebase left stopped at a
+        # conflict, and a rebase git already finalized (the clean-rebase
+        # fast path and run()'s completion scan both land here with the
+        # rebase no longer in progress and the branch standing at the
+        # rebased tip). `git rebase --continue` refuses the completed
+        # shape ("No rebase in progress") — only the reset to the backup
+        # ref undoes it, so both operator texts branch on the live state.
+        _rebase_completed = not self.git.rebase_in_progress()
         self.journal.emit(
             "resurrections_detected",
             {
@@ -7952,7 +7960,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             ),
             step_index=self.step,
             resurrections=findings,
-            resume_hint=f"git rebase --continue  # after reviewing {backup_ref}",
+            resume_hint=(
+                f"git reset --hard {backup_ref}  # undo the completed rebase"
+                if _rebase_completed
+                else f"git rebase --continue  # after reviewing {backup_ref}"),
         )
         # Session-provenance downgrades. RR-F-32 REMOVED the old third
         # arm (full-replayed-blob coverage read ~1.0 for EVERY genuine
@@ -8026,9 +8037,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 ) + "\n" + self._bundle_note(_rb_bundle)
                 + (f"  backup branch {backup_ref} points at the pre-rebase "
                    f"HEAD {start_oid[:8]}\n" if not self.candidate_mode else "")
-                + "  the rebase is left stopped. Resolve the "
-                "resurrections (or set [validation] resurrection_policy = "
-                "\"warn\" to proceed), then `git rebase --continue`."
+                + (f"  the rebase already completed and the result stands; "
+                   f"`git reset --hard {backup_ref}` undoes it."
+                   if _rebase_completed else
+                   "  the rebase is left stopped. Resolve the "
+                   "resurrections (or set [validation] resurrection_policy = "
+                   "\"warn\" to proceed), then `git rebase --continue`.")
             )
             return StepResult(
                 step_index=self.step,

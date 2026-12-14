@@ -474,3 +474,57 @@ def test_clean_rebase_escalation_respects_abort_flag(
     types = [e["event_type"] for e in _journal_events(orch)]
     assert "escalated" in types
     assert "rebase_aborted" not in types
+
+
+def test_clean_rebase_stop_texts_name_the_reset(py_repo_clean_rebase,
+                                                monkeypatch):
+    """The resurrection stop arm answers a state git has already finalized:
+    the clean-rebase fast path and run()'s completion scan both call it with
+    .git/rebase-merge gone (the rebase completed, the branch stands at the
+    rebased tip). Telling the operator `git rebase --continue` there gets
+    git's "No rebase in progress" refusal, and no text named the reset that
+    undoes the shipped result. With the completed rebase left standing
+    (abort_on_escalation=False), both texts the operator reads — the review
+    bundle's resume hint and the stop message — must name
+    `git reset --hard` against the backup ref and must not send the user to
+    `git rebase --continue`."""
+    from capybase.merge_intent import ResurrectedBlock
+    from capybase.resurrection import ResurrectionFinding
+    repo = py_repo_clean_rebase
+    start_head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    engine = ResolutionEngine(
+        _config(repo).model, client=CyclingClient([_payload("x\n")]))
+    outs: list[str] = []
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        out=lambda *a, **k: outs.append("".join(str(x) for x in a)),
+    )
+    # A clean rebase whose resurrection scan flags deleted content coming
+    # back. The finding is synthetic data — the scan itself is not under
+    # test here; the stop policy is the config default.
+    finding = ResurrectionFinding(
+        path="c.txt", deleting_commit="cleanup",
+        blocks=[ResurrectedBlock(text="c\n", base_span=(0, 1), coverage=1.0,
+                                 result_line_count=1, block_line_count=1)])
+    monkeypatch.setattr(orch, "_resurrection_scan", lambda **kw: [finding])
+    result = orch.rebase("main", abort_on_escalation=False)
+    # The completed shape: git finalized the rebase and the state stands.
+    assert result.escalated
+    assert git(repo, "rev-parse", "HEAD").stdout.strip() != start_head
+    assert not _rebase_in_progress(repo)
+    started = next(e for e in _journal_events(orch)
+                   if e["event_type"] == "rebase_started")
+    backup_ref = started["payload"]["backup_ref"]
+    # The review bundle's resume hint names the reset, not --continue.
+    bundle = orch.paths.final / "review-bundle.md"
+    assert bundle.exists()
+    resume = next(ln for ln in bundle.read_text(encoding="utf-8").splitlines()
+                  if ln.startswith("- **to resume:**"))
+    assert "reset --hard" in resume
+    assert backup_ref in resume
+    assert "rebase --continue" not in resume
+    # The operator text names the reset too; the stopped-state sentence,
+    # written for a rebase still in progress, is gone.
+    joined = "\n".join(outs)
+    assert "reset --hard" in joined
+    assert "rebase is left stopped" not in joined
