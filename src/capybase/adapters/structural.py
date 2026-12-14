@@ -606,8 +606,9 @@ def match_entities(
     treating a renamed entity as dropped (old name gone) + unattributed (new name
     novel). A rename requires the source's old name to be GONE from targets (a
     copy is NOT a rename), a body-fingerprint match (exact, or Jaccard ≥ 0.80 for
-    a rename-with-edit), AND name-similarity ≥ 0.6 or a substantial body — so two
-    distinct entities sharing a trivial body don't false-pair.
+    a rename-with-edit), AND a substantial body — so two distinct entities
+    sharing a trivial body don't false-pair; the pairing runs on body content
+    alone (no name check separates a pair).
 
     Semantic embedding tier : when an embedder is available
     (the module-level singleton set by :func:`set_entity_embedder`, or an explicit
