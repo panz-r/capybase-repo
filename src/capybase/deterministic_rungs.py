@@ -3213,9 +3213,11 @@ def _try_decldef_mismatch_repair(
     ALONE is wrong — the dropped-parameter guard declines into the
     weaver's territory instead of shipping a candidate the gate would
     refuse. V2 (TRIAL-R60): the header search covers the INCLUDE TREE
-    (same-dir, src/include/<sub>, src/include/duckdb/<sub> — 0120's
-    header lived in the include tree and the same-dir-only search
-    silently declined), every internal decline NAMES itself through
+    (the shapes: same-dir, then the src/include/<sub> mirror of the
+    conflict file's subtree; the recorded exception: the literal
+    src/include/duckdb/<sub> — 0120's header lived in the include
+    tree and the same-dir-only search silently declined), every
+    internal decline NAMES itself through
     the ``decline`` out-param (the empty-reason bug: the rung fired
     and declined invisibly), and a header that declares NO such
     method drives the REMOVAL arm (the refactor removed it; the def
@@ -3293,13 +3295,23 @@ def _try_decldef_mismatch_repair(
     _params_for_match = buffer[ps[0] + 1:ps[1] - 1]
     # IC-DECLDEF-V2: the include-tree candidates (0120's header lived
     # at src/include/duckdb/parser/peg/ while the .cpp sits in
-    # src/parser/peg/ — the same-dir-only search silently missed it)
+    # src/parser/peg/ — the same-dir-only search silently missed it).
+    # The first two pairs are SHAPES, derived from the tree in hand
+    # (the conflict file's own dir, then the src/include/ mirror of
+    # its subtree); the duckdb pair is the RECORDED CASE's layout kept
+    # as an exception — nothing derives the extra segment from the
+    # repository being rebased, and it can only fire on a tree that
+    # has that directory. It stands for the general shape of a root
+    # outside src/include/ (`<top>/include/<sub>/` per top-level
+    # directory), which needs a listing the rung's read_file hook does
+    # not offer; generalize when a second repository wants such a root.
     _sub = (base_dir[len("src/"):] if base_dir.startswith("src/")
             else base_dir)
     _cands = [f"{base_dir}/{stem}.hpp", f"{base_dir}/{stem}.h"]
     if _sub:
         _cands += [f"src/include/{_sub}/{stem}.hpp",
                    f"src/include/{_sub}/{stem}.h",
+                   # recorded-case layout, not a shape (see above)
                    f"src/include/duckdb/{_sub}/{stem}.hpp",
                    f"src/include/duckdb/{_sub}/{stem}.h"]
     if read_file is not None:
