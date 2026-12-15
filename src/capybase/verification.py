@@ -1514,8 +1514,13 @@ def _referenced_symbols(text: str, language: str) -> list[str]:
 
 
 _ENGINE_FAILURE_WORDS = {
-    "truncated": "no usable answer — the response was cut off at the "
-                 "length limit (finish_reason=length)",
+    # the three reasons a reply is cut (the adapter's
+    # TRUNCATED_FINISH): the words named one of them, and a reply
+    # stopped by the server's own cap or a content filter read as a
+    # length limit
+    "truncated": "no usable answer — the response was stopped before it "
+                 "was complete (finish_reason: length, max_tokens or "
+                 "content_filter)",
     "empty": "no usable answer — the response was empty",
     "parse_failed": "no usable answer — the response did not parse",
     # a transport/endpoint failure never reached the model (the engine

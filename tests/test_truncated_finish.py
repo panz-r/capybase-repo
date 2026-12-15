@@ -60,6 +60,20 @@ def test_a_cut_under_either_other_spelling_is_a_cut_where_it_is_decided():
         assert _recovery_strategy_for(1, cut) == "reduced_context", finish
 
 
+def test_the_words_name_every_cut_reason():
+    """The recovery bullet described a cut reply as cut at the length
+    limit. That is one of the three reasons a cut arrives under: a
+    reply stopped by the server's own cap or by a content filter was
+    told to the model as something else."""
+    from capybase.adapters.llm_openai import TRUNCATED_FINISH
+    from capybase.verification import _ENGINE_FAILURE_WORDS
+
+    words = _ENGINE_FAILURE_WORDS["truncated"]
+    for finish in TRUNCATED_FINISH:
+        assert finish in words, finish
+    assert "length limit" not in words
+
+
 def _names_length(node: ast.expr) -> bool:
     """Whether an operand of a comparison is the bare length reason — on
     its own, or in a literal tuple, list or set."""
