@@ -8,6 +8,7 @@ against genuine unmerged index state — not mocks.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -60,6 +61,41 @@ def byte_transparent_mkdtemp(prefix: str) -> Path:
         pytest.skip("no temporary root holds an undecodable file name; a test "
                     "of hostile names cannot make its scratch here")
     return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+
+
+#: Directories this process made through ``tempfile.mkdtemp`` since this
+#: module loaded. Pytest removes its own root at the next run; a directory a
+#: test module makes at import, or a test makes and never names again, stayed
+#: for good — the suite left them by the hundred under its scratch root, and
+#: under a hand run's default root they land on the RAM disk.
+SCRATCH_MADE: list[str] = []
+_plain_mkdtemp = tempfile.mkdtemp
+
+
+def _mkdtemp_remembered(*args, **kwargs) -> str:
+    made = _plain_mkdtemp(*args, **kwargs)
+    SCRATCH_MADE.append(made)
+    return made
+
+
+tempfile.mkdtemp = _mkdtemp_remembered
+
+
+def release_scratch(made: str) -> bool:
+    """Remove one remembered directory; whether it is gone. A path that was
+    never remembered is not the session's to remove and answers False."""
+    try:
+        SCRATCH_MADE.remove(made)
+    except ValueError:
+        return False
+    shutil.rmtree(made, ignore_errors=True)
+    return not os.path.lexists(made)
+
+
+def pytest_sessionfinish(session, exitstatus) -> None:
+    """The session's scratch goes with the session."""
+    for made in list(SCRATCH_MADE):
+        release_scratch(made)
 
 
 def gather_units_via_policy(orch, step_index: int, session_id: str) -> dict:
