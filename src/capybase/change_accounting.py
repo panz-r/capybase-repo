@@ -822,7 +822,9 @@ def derive_missing_obligations(
             continue
         # Dedupe: a line can appear in multiple diff hunks (e.g. the same field
         # in a struct definition + its constructor). Only the first occurrence
-        # is an obligation; duplicates add noise without new signal.
+        # is an obligation; duplicates add noise without new signal. The cost
+        # is the deletion union's frequency match (RR22-32 there): a removed
+        # line arrives once, so it never sees a repeated one.
         norm = _norm(changed)
         if norm in seen_norm:
             continue

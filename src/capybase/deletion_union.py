@@ -131,6 +131,14 @@ def propose_deletion_application(
         # repeated dividers) deletes ALL of them 1:1; the ambiguity
         # law is about SITE SELECTION, and there is no site to choose
         # when every occurrence is targeted.
+        # No producer carries that multiplicity: each one dedupes its
+        # obligations by normalized text before they reach this union
+        # (the obligation extractor's seen_norm is the rule), so a
+        # repeated line arrives once, delete_counts is always 1 here,
+        # and a line that occurs more than once in the candidate is
+        # AMBIGUOUS. The match holds the law for a producer that emits
+        # one obligation per removed occurrence; until one does, no
+        # obligation reaches it.
         delete_counts: dict[str, int] = {}
         for dl in to_delete:
             _n = _normalize(dl)
