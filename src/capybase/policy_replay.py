@@ -223,12 +223,24 @@ def _scan_events(roots) -> "tuple[list, int]":
                     # cannot be lawfully deduped: name it, skip it
                     unreadable += 1
                     continue
+                if not sid:
+                    # an envelope without a session id (a hand-written
+                    # harness journal — the product's own emit stamps
+                    # it) is identified by its journal's RESOLVED
+                    # directory, as the cost fold keys it: one journal
+                    # is one session. Keyed on the empty id every such
+                    # journal was the same session — the later ones'
+                    # events deduped away against the first's sequence
+                    # numbers, and the fold counted the many as one.
+                    sid = str(session_dir)
+                    raw = {**raw, "session_id": sid}
                 key = (sid, seq)
                 if key not in seen_keys:
                     seen_keys.add(key)
                     # the RAW dict (envelope fields included — the fold
                     # reads path/step_index): the canonical reader's
-                    # own projection, nothing rebuilt
+                    # own projection, nothing rebuilt beyond the
+                    # identity an id-less envelope takes just above
                     events.append(raw)
     return events, unreadable
 

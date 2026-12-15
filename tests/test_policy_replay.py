@@ -487,6 +487,20 @@ def test_seqless_events_named_not_collapsed(tmp_path):
     assert rep["unreadable"] == 2  # named, both
 
 
+def test_id_less_journals_are_one_session_each(tmp_path):
+    """A journal with no session id is one session by its directory,
+    as the cost fold counts it. Keyed on the empty id, the second of
+    two such journals was the first: its events deduped away against
+    the first's sequence numbers and the replay counted one session."""
+    event = _v1_row("st-a", "list_union", ["docs_union", "list_union"],
+                    "list_union", True)
+    for name in ("session_01", "session_02"):
+        _session(tmp_path / name / "journal.jsonl", "", [event])
+    rep = replay_policy([tmp_path], snapshot=_base_snap())
+    assert rep["sessions"] == 2
+    assert rep["v1"]["selection_points"] == 2
+
+
 def test_cli_error_convention(tmp_path, capsys):
     # THE REVIEW'S P6: a missing --snapshot file (and a
     # non-finite weight) escape as raw tracebacks — now the
