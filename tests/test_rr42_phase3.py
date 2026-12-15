@@ -232,14 +232,18 @@ def test_rr42_38_the_recovery_bullet_names_the_real_failure():
     # an EMPTY draw is a transport/endpoint failure, not a truncation —
     # "you were truncated" invites a shorter answer instead of a retry
     b = _bullet(NS(failure_kind="empty"))
-    assert "length limit" not in b, b
+    assert "stopped before it was complete" not in b, b
+    assert "finish_reason" not in b, b
     assert "empty" in b or "no usable" in b or "transport" in b, b
     # parse_failed never claims a self-report the engine never stamps
     b2 = _bullet(NS(failure_kind="parse_failed"))
     assert "self-reported" not in b2, b2
-    # controls: the honest kinds keep their phrasings
-    assert "length limit" in _bullet(NS(failure_kind="truncated"))
-    assert "length limit" in _bullet(NS(finish_reason="length"))
+    # controls: the honest kinds keep their phrasings — a cut reply is
+    # named as stopped before it was complete, with its finish reason
+    for prev in (NS(failure_kind="truncated"), NS(finish_reason="length")):
+        cut = _bullet(prev)
+        assert "stopped before it was complete" in cut, cut
+        assert "finish_reason" in cut and "length" in cut, cut
     # MOVED-LAW CARRY (the RR42 review): a kind-less candidate used to
     # read "self-reported it could not merge" — only a refusal is a
     # self-report; kind-less reads neutral, a refusal keeps the claim
