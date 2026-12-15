@@ -80,13 +80,20 @@ def test_no_module_names_the_language():
     assert not offenders, offenders
 
 
-def test_the_live_harness_has_no_php_gate():
+_SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+
+def _script(name: str):
     spec = importlib.util.spec_from_file_location(
-        "live_eval_realworld_no_php",
-        Path(__file__).resolve().parents[1] / "scripts" / "live_eval_realworld.py")
+        "no_php_" + name.replace(".", "_"), _SCRIPTS / name)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    return module
+
+
+def test_the_live_harness_has_no_php_gate():
+    module = _script("live_eval_realworld.py")
     assert not hasattr(module, "_php_lint")
     case = SimpleNamespace(id="x", path="a.php", language="php")
     assert module._text_gate(Path("."), case, "<?php\n", None) == (None, "no_compile_step")
@@ -96,13 +103,35 @@ def test_the_miners_language_gate_has_no_php():
     """Both miners take ``--language`` as a closed list of choices. The
     language left the list with its mapping: naming it is the parser's
     own error, as naming any language the maps do not carry."""
-    scripts = Path(__file__).resolve().parents[1] / "scripts"
     for name in ("mine_rebase_scenarios.py", "fetch_mergeconflict_datasets.py"):
-        spec = importlib.util.spec_from_file_location(
-            f"no_php_{name}", scripts / name)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
         with pytest.raises(SystemExit) as caught:
-            module.main(["--language", "php", "--list"])
+            _script(name).main(["--language", "php", "--list"])
         assert caught.value.code == 2, name
+
+
+def test_no_dataset_holds_php_conflicts():
+    """Two datasets of PHP files — an HTTP client library and a web
+    framework — were registered while the language was handled. Neither
+    was meant, and both left the corpus. A `.php` conflict is no case: no
+    registry names a dataset for it, no suite is registered for one, and
+    the fetch script does not admit the suffix."""
+    import corpus._realworld_build as build
+    from corpus.rebase_scenario_loader import _GIT_HISTORY_CLONE_SUBDIR
+    datasets = _script("fetch_mergeconflict_datasets.py")
+    for name in ("guzzle-history", "laravel-history"):
+        assert name not in datasets.DATASETS
+        assert name not in _GIT_HISTORY_CLONE_SUBDIR
+        assert build.family_registration(name) is None
+    assert ".php" not in datasets._SOURCE_EXTS
+    assert ".php" not in datasets._EXT_LANG
+
+
+def test_no_case_of_the_two_datasets_is_left_on_disk():
+    """Their files are not tracked, so the removal shows on disk only: the
+    corpus directory holds none of their cases or scenarios."""
+    root = Path(__file__).resolve().parents[1] / "extracted-testdata"
+    if not root.is_dir():  # the corpus is not tracked; a machine without it holds none
+        return
+    left = sorted(p.name for p in root.glob("*/*.json")
+                  if p.name.startswith(("guzzle-history-", "laravel-history-")))
+    assert not left, left

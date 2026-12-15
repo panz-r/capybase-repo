@@ -58,11 +58,9 @@ _GIT_HISTORY_CLONE_SUBDIR = {
     # mints their scenarios and every _scenario_clone KeyErrors 5x per
     # scenario). The subdirs are the fetch script's own extract_subdir
     # values (single-sourced there).
-    "guzzle-history": "guzzle",
     "nlohmann-json-history": "nlohmann-json",
     "clickhouse-history": "clickhouse",
     "fmt-history": "fmtlib-fmt",
-    "laravel-history": "framework",
 }
 
 

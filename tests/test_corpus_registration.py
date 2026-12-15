@@ -42,8 +42,6 @@ import corpus._realworld_build as _B
 #: commits carry a lock file; one case of each merge was given a suite on
 #: its own tree, 2026-11-26: two pass, 2 of the 74 cases. The other 72 are
 #: in corpus/UNBUILDABLE.md.
-#: guzzle-history: PHPUnit with the repository's two test servers, on
-#: guzzle-history-0007: 2,743 tests, 11 skipped, none failed, 2026-11-25.
 #: clap-history: cargo test over the workspace, on clap-history-0003,
 #: 2026-11-25. One case of each of the family's 9 merge commits was given
 #: it, 2026-11-26: three pass, 6 of the 19 cases. The other 13 are in
@@ -58,11 +56,6 @@ import corpus._realworld_build as _B
 #: libgit2-history: the repository's three local test runs, on the own tree
 #: of four of its thirty-one cases (-0003, -0004, -0005 and -0007),
 #: 2026-11-26. The other twenty-seven are in corpus/UNBUILDABLE.md.
-#: laravel-history: PHPUnit's whole suite under the system PHP 8.5, minus
-#: one test class that needs the redis extension. One case of each of the
-#: family's 97 merge commits was given it on the case's own tree,
-#: 2026-11-26: three pass, 25 of the 246 cases. The other 221 are in
-#: corpus/UNBUILDABLE.md.
 #: libuv-history: the tree's own suite inside a terminal (the autotools
 #: trees' `make check`, the hand-written Makefile's `make test`). One case of
 #: each of the family's 47 merge commits was given it on the case's own tree
@@ -96,8 +89,8 @@ import corpus._realworld_build as _B
 #: its own tree.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
-    "flask-history", "guzzle-history", "clap-history", "axum-history",
-    "sqlite-history", "libgit2-history", "laravel-history", "libuv-history",
+    "flask-history", "clap-history", "axum-history",
+    "sqlite-history", "libgit2-history", "libuv-history",
     "tokio-history", "sea-orm-history", "serde-history",
     "nlohmann-json-history", "redis-history"})
 
@@ -485,111 +478,6 @@ def test_flask_suite_installs_from_the_lock_file_and_runs_there():
     cmd = _B.family_registration("flask-history")["test"]
     assert cmd.startswith("uv sync --frozen ")
     assert "uv run --no-sync pytest" in cmd
-
-
-def test_phpunit_suite_is_read_from_its_summary():
-    """PHPUnit's summary, in both forms of a green run. The second is the
-    one printed on a pristine tree of guzzle-history-0007."""
-    clean = "OK (12 tests, 34 assertions)"
-    skipped = ("OK, but incomplete, skipped, or risky tests!\n"
-               "Tests: 2743, Assertions: 8105, Skipped: 11.")
-    assert _B.suite_verdict("guzzle-history", 0, clean) is True
-    assert _B.suite_verdict("guzzle-history", 0, skipped) is True
-    # a failure, an error or a run that selected no test is not a pass,
-    # and neither is a summary that never printed
-    for out in ("FAILURES!\nTests: 2743, Assertions: 8105, Failures: 1.",
-                "ERRORS!\nTests: 2743, Assertions: 100, Errors: 50.",
-                "OK (0 tests, 0 assertions)",
-                skipped.replace("Tests: 2743,", "Tests: 0,"),
-                "No tests executed!", ""):
-        assert _B.suite_verdict("guzzle-history", 0, out) is None, out
-    assert _B.suite_verdict("guzzle-history", 1, skipped) is False
-
-
-def test_laravel_suite_is_read_from_its_summary():
-    """PHPUnit 13's summary on a laravel tree. The third form is the one
-    printed on the own tree of laravel-history-0001: three warnings that
-    PHP 8.5 raises on the framework's own source, and no failure. Guzzle's
-    line is not widened to read it: that family's suite reads as before."""
-    clean = "OK (12 tests, 34 assertions)"
-    skipped = ("OK, but incomplete, skipped, or risky tests!\n"
-               "Tests: 2743, Assertions: 8105, Skipped: 11.")
-    warned = ("OK, but there were issues!\n"
-              "Tests: 16830, Assertions: 57459, Warnings: 3, Skipped: 873.")
-    for green in (clean, skipped, warned):
-        assert _B.suite_verdict("laravel-history", 0, green) is True
-    # a failure, an error or a run that selected no test is not a pass,
-    # and neither is a summary that never printed
-    for out in ("FAILURES!\nTests: 16830, Assertions: 57459, Failures: 1.",
-                "ERRORS!\nTests: 16830, Assertions: 57459, Errors: 2, "
-                "Warnings: 3, Skipped: 873.",
-                "OK (0 tests, 0 assertions)",
-                skipped.replace("Tests: 2743,", "Tests: 0,"),
-                warned.replace("Tests: 16830,", "Tests: 0,"),
-                "No tests executed!", ""):
-        assert _B.suite_verdict("laravel-history", 0, out) is None, out
-    assert _B.suite_verdict("laravel-history", 1, warned) is False
-    # guzzle's read is what it was: a summary with warnings is no verdict
-    assert _B.suite_verdict("guzzle-history", 0, warned) is None
-
-
-def test_laravel_suite_runs_under_the_system_php():
-    """The suite needs the intl, gd, gmp and pdo_mysql extensions. The PHP
-    on the PATH is a static build with none of intl, so both steps of the
-    command name the system's PHP, and composer is handed to it: the
-    extensions a resolution is checked against are the ones the suite runs
-    with. The root package's version comes from the framework's constant,
-    as the major alone, which is the one form the test harness takes it
-    in."""
-    cmd = _B.family_registration("laravel-history")["test"]
-    assert 'C=$(php8.5 "$(command -v composer)" update ' in cmd
-    assert cmd.count("php8.5") == 2 and " php " not in cmd
-    assert ".x-dev" in cmd and "Application.php" in cmd
-
-
-def test_laravel_suite_leaves_out_the_test_that_needs_the_redis_extension():
-    """Before the repository gave RedisEventsTest a guard, it doubles PHP's
-    Redis class, which is there only with the redis extension. The filter
-    is a regular expression that PHPUnit uses as it stands, on every
-    version a tree resolves: every test whose name does not hold the class.
-    Loading the extension instead would send ten other test files at a
-    Redis server that is not on this machine."""
-    cmd = _B.family_registration("laravel-history")["test"]
-    assert cmd.endswith(
-        "php8.5 vendor/bin/phpunit --filter '/^(?!.*RedisEventsTest)/'")
-    kept = "Illuminate\\Tests\\Redis\\RedisConnectionTest::testConnect"
-    left_out = "Illuminate\\Tests\\Redis\\RedisEventsTest::testCommandExecuted"
-    pattern = re.search(r"--filter '/(.*)/'$", cmd).group(1)
-    assert re.search(pattern, kept) and not re.search(pattern, left_out)
-
-
-def test_guzzle_suite_starts_and_stops_its_own_test_servers():
-    """Without the two servers the repository's Makefile starts, 50 tests
-    of the suite error. The command starts both, waits until each is
-    listening, and stops both however phpunit ends."""
-    cmd = _B.family_registration("guzzle-history")["test"]
-    assert "node vendor/guzzlehttp/test-server/src/server.js" in cmd
-    assert "./vendor/bin/http_test_server" in cmd
-    listening = cmd.index(":8126 ")
-    assert cmd.index(":10000 ") > listening
-    # both are checked alive after the wait and before phpunit
-    assert listening < cmd.index("kill -0 $N") < cmd.index("vendor/bin/phpunit")
-    assert cmd.endswith("wait $N $P 2>/dev/null; exit $rc")
-    assert "-j" not in cmd
-
-
-def test_guzzle_suite_signals_the_web_server_launcher_s_children_first():
-    """The launcher script runs the server process as its own child. The
-    first form of the command signalled the launcher alone: it exited, the
-    server stayed on its port, and a check on this machine left one running
-    for ten minutes until it was found by its port."""
-    cmd = _B.family_registration("guzzle-history")["test"]
-    tail = cmd[cmd.index("vendor/bin/phpunit"):]
-    assert tail.startswith("vendor/bin/phpunit; rc=$?; pkill -TERM -P $P")
-    assert tail.index("pkill -TERM -P $P") < tail.index("kill $N $P")
-    # and the run that stops before phpunit cleans up the same way
-    early = cmd[cmd.index("kill -0 $N"):cmd.index("vendor/bin/phpunit")]
-    assert early.index("pkill -TERM -P $P") < early.index("kill $N $P")
 
 
 def test_cargo_suite_is_read_from_a_test_binary_s_summary():

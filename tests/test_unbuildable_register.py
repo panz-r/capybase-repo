@@ -22,13 +22,6 @@ LIBGIT2_LIVE = frozenset({
     "libgit2-history-0003", "libgit2-history-0004",
     "libgit2-history-0005", "libgit2-history-0007"})
 
-#: laravel-history: 246 cases from 97 merge commits; every case of one merge
-#: shares one tree, and one case of each merge was given the registered suite.
-#: Three merges pass, and these are their 25 cases.
-LARAVEL_LIVE = frozenset(
-    [f"laravel-history-{n:04d}" for n in range(1, 7)]
-    + [f"laravel-history-{n:04d}" for n in range(24, 43)])
-
 #: flask-history: 74 cases from 51 merge commits, one case of each merge given
 #: its suite. The registered suite needs the lock file that only the three
 #: newest merges have; two merges pass, and these are their two cases.
@@ -76,19 +69,6 @@ SQLITE_LIVE = frozenset(
                  (90, 93), (97, 102), (105, 107), (111, 111), (125, 125),
                  (128, 128), (131, 131))
     for n in range(a, b + 1))
-
-#: guzzle-history: 418 cases from 120 merge commits, 2012 to 2026. One case
-#: of each merge was given the registered suite. 78 merges pass, and these
-#: are their 298 cases.
-GUZZLE_LIVE = frozenset(
-    f"guzzle-history-{n:04d}"
-    for a, b in ((1, 28), (34, 112), (116, 150), (152, 180), (182, 231),
-                 (233, 241), (245, 302), (317, 321), (324, 324), (333, 336))
-    for n in range(a, b + 1))
-#: guzzle-history's numbering has gaps: 418 cases, numbered up to 0422.
-GUZZLE_IDS = frozenset(f"guzzle-history-{n:04d}" for n in range(1, 423)) - frozenset({
-    "guzzle-history-0232", "guzzle-history-0381", "guzzle-history-0391",
-    "guzzle-history-0418"})
 
 #: libuv-history: 84 cases from 47 merge commits, 2011-12 to 2015-01. One case
 #: of each merge was given the registered suite inside a terminal; 28 merges
@@ -198,9 +178,7 @@ def test_register_ids_parse_from_the_fenced_block():
     assert ids == (DUCKDB_IDS - DUCKDB_LIVE) | {
         f"zenodo-hdiff-{n:04d}" for n in range(1, 101)} | (
         {f"libgit2-history-{n:04d}" for n in range(1, 32)}
-        - LIBGIT2_LIVE) | (
-        {f"laravel-history-{n:04d}" for n in range(1, 247)}
-        - LARAVEL_LIVE) | (FLASK_IDS - FLASK_LIVE) | (
+        - LIBGIT2_LIVE) | (FLASK_IDS - FLASK_LIVE) | (
         {f"jsonc-history-{n:04d}" for n in range(1, 18)}
         - JSONC_LIVE) | (
         {f"fmt-history-{n:04d}" for n in range(1, 7)}
@@ -208,13 +186,13 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"clap-history-{n:04d}" for n in range(1, 20)}
         - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE) | (
         {f"sqlite-history-{n:04d}" for n in range(1, 134)}
-        - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE) | (
+        - SQLITE_LIVE) | (LIBUV_IDS - LIBUV_LIVE) | (
         TOKIO_IDS - TOKIO_LIVE) | (SEA_ORM_IDS - SEA_ORM_LIVE) | (
         SERDE_IDS - SERDE_LIVE) | (NLOHMANN_IDS - NLOHMANN_LIVE) | (
         PHP_IDS - PHP_LIVE) | (REDIS_IDS - REDIS_LIVE)
     assert DUCKDB_JUDGED <= ids
-    assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
-                | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE
+    assert not (LIBGIT2_LIVE | FLASK_LIVE | JSONC_LIVE
+                | SMALL_LIVE | SQLITE_LIVE | LIBUV_LIVE
                 | TOKIO_LIVE | SEA_ORM_LIVE | SERDE_LIVE | NLOHMANN_LIVE
                 | PHP_LIVE | REDIS_LIVE | DUCKDB_LIVE) & ids
 

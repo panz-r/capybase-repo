@@ -323,88 +323,6 @@ def _php_suite_command() -> str:
 #: Empty/absent = no test command (the probe stays None; the
 #: preservation-based WORKING rule still applies). Bounded by the probe's
 #: timeout; suites that cannot run in the sandbox fail honestly to None.
-def _guzzle_suite_command() -> str:
-    """Guzzle's PHPUnit suite, with the two servers its Makefile starts.
-
-    One class of the suite talks to a mock server and to a small web
-    server; the Makefile's ``test`` target starts both before phpunit. Run
-    without them the suite reported 50 errors, all in that class. The
-    command starts both, waits until each is listening (30 seconds at
-    most), and stops both however phpunit ends.
-
-    The web server's launcher is a script that starts the server process
-    as its own child, so the launcher's children are signalled before the
-    launcher itself: signalled first, the launcher exited and left the
-    server running on its port, and the next case's server could not take
-    it. A launcher that is gone, or a mock server that is gone, before the
-    two are listening means the ports were taken: the run stops there.
-
-    The tree carries no lock file, so composer resolves the dependencies
-    from the registry when the command runs. The root package's version
-    is not in the tree the harness materializes: composer reads it from
-    the branch or tag at HEAD, and the constant in
-    ``src/ClientInterface.php`` is where the repository keeps it. The
-    trees of 2012 to 2019 are older than that constant, and composer
-    resolves nothing for them on this machine with any version named;
-    they are in corpus/UNBUILDABLE.md, as are the trees of May 2026
-    that today's psr7 refuses.
-    """
-    major = ("$(grep -o -E 'MAJOR_VERSION = [0-9]+' src/ClientInterface.php"
-             " | grep -o -E '[0-9]+').x-dev")
-    return (
-        f"export COMPOSER_ROOT_VERSION={major}; "
-        'O=$(composer update --no-progress --no-interaction 2>&1) '
-        "|| { printf '%s\\n' \"$O\" | tail -n 30; exit 1; }; "
-        "node vendor/guzzlehttp/test-server/src/server.js >/dev/null 2>&1 & "
-        "N=$!; "
-        "./vendor/bin/http_test_server >/dev/null 2>&1 & P=$!; "
-        "for i in $(seq 1 60); do "
-        "ss -Hltn | grep -q ':8126 ' && ss -Hltn | grep -q ':10000 ' "
-        "&& break; sleep 0.5; done; "
-        "kill -0 $N 2>/dev/null && kill -0 $P 2>/dev/null "
-        "|| { echo 'guzzle: a test server exited: port in use?' >&2; "
-        "pkill -TERM -P $P 2>/dev/null; kill $N $P 2>/dev/null; exit 1; }; "
-        "vendor/bin/phpunit; rc=$?; "
-        "pkill -TERM -P $P 2>/dev/null; kill $N $P 2>/dev/null; "
-        "wait $N $P 2>/dev/null; exit $rc")
-
-
-def _laravel_suite_command() -> str:
-    """Laravel's PHPUnit suite, run by the system's PHP 8.5.
-
-    The tree carries no lock file, so composer resolves the dependencies
-    from the registry when the command runs. The root package's version is
-    not in the tree the harness materializes; the constant in
-    ``src/Illuminate/Foundation/Application.php`` is where the repository
-    keeps it. The test harness the suite runs on (orchestra/testbench)
-    takes that version only as ``<major>.x-dev``: given the manifest's own
-    alias, ``13.0.x-dev``, it refuses the root package.
-
-    Both commands run as ``php8.5``, the system's PHP. It is the one on
-    this machine with the intl, gd, gmp and pdo_mysql extensions that the
-    manifest and the suite need; ``php`` on the PATH is a static build with
-    none of intl. Composer is read from the PATH and given to that PHP: the
-    static build's extensions are not the ones the suite runs with.
-
-    One test class is left out: ``Illuminate\\Tests\\Redis\\RedisEventsTest``.
-    In trees from before the repository gave it a guard (``b9bb152c76``) it
-    doubles PHP's ``Redis`` class, which exists only when the redis
-    extension is loaded. Loading that extension for its sake is no answer:
-    ten other test files would then run against a Redis server that this
-    machine does not have. The filter changes nothing on a tree where the
-    class skips itself.
-    """
-    major = ("$(grep -o -E \"VERSION = '[0-9]+\" "
-             "src/Illuminate/Foundation/Application.php"
-             " | grep -o -E '[0-9]+').x-dev")
-    return (
-        f"export COMPOSER_ROOT_VERSION={major}; "
-        'C=$(php8.5 "$(command -v composer)" update '
-        '--no-progress --no-interaction 2>&1) '
-        "|| { printf '%s\\n' \"$C\" | tail -n 30; exit 1; }; "
-        "php8.5 vendor/bin/phpunit --filter '/^(?!.*RedisEventsTest)/'")
-
-
 def _sqlite_suite_command() -> str:
     """sqlite's own quick test target where the tree has one, and its own
     ``make test`` where it does not, with the conventional limit on open
@@ -693,7 +611,6 @@ C_TEST_COMMANDS: dict[str, str] = {
     "flask-history": (
         "uv sync --frozen >/dev/null 2>&1 "
         "&& uv run --no-sync pytest -q -p no:cacheprovider"),
-    "guzzle-history": _guzzle_suite_command(),
     # The Rust crates' own suites: cargo test over the whole workspace,
     # default features, one build job (the machine is loaded). VERIFIED on
     # pristine trees (2026-11-25): clap-history-0003 in 231s and
@@ -747,7 +664,6 @@ C_TEST_COMMANDS: dict[str, str] = {
         "cmake --build build --target unittest -j4 >/dev/null 2>&1 "
         "&& build/test/unittest"),
     "php-history": _php_suite_command(),
-    "laravel-history": _laravel_suite_command(),
 }
 
 #: The proof of a green suite (2026-11-25). A registered test command earns a
@@ -788,25 +704,6 @@ C_TEST_OK: dict[str, str] = {
         r"(?m)^\d+ passed\b"
         r"(?:, \d+ (?:skipped|xfailed|xpassed|deselected|warnings?))*"
         r" in [\d.]+s$"),
-    # PHPUnit's summary, in both of its forms for a green run. A run with a
-    # failure or an error prints "FAILURES!" or "ERRORS!" there instead.
-    # guzzle-history-0007: "OK, but incomplete, skipped, or risky tests!
-    # Tests: 2743, Assertions: 8105, Skipped: 11."
-    "guzzle-history": (
-        r"(?m)^OK(?: \((?!0\b)\d+ tests?, \d+ assertions?\)"
-        r"|, but incomplete, skipped, or risky tests!\n"
-        r"Tests: (?!0\b)\d+, Assertions: \d+"
-        r"(?:, (?:Incomplete|Skipped|Risky): \d+)*\.)"),
-    # PHPUnit 13's summary, as a laravel tree prints it for a green run:
-    # "OK, but there were issues!" then "Tests: 16854, Assertions: 57635,
-    # Warnings: 3, Skipped: 883." The warnings are PHP 8.5's, raised on the
-    # framework's own source; PHPUnit exits 0 on them, so the repository's
-    # own suite passes with them. A failure or an error prints "FAILURES!"
-    # or "ERRORS!" in place of OK.
-    "laravel-history": (
-        r"(?m)^OK(?: \((?!0\b)\d+ tests?, \d+ assertions?\)"
-        r"|, but (?:incomplete, skipped, or risky tests|there were issues)!\n"
-        r"Tests: (?!0\b)\d+, Assertions: \d+(?:, [A-Z][a-z]+: \d+)*\.)"),
     # the runner's last line on a green run (redis-history-0002: "\o/ All
     # tests passed without errors!"), or the count the script of the 2010
     # trees prints (redis-history-0055: "175 tests, 175 passed, 0 failed").
@@ -847,7 +744,6 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "fmt-history": 1800,
     "nlohmann-json-history": 1800,
     "flask-history": 1800,
-    "guzzle-history": 1800,
     "clap-history": 1800,
     "axum-history": 1800,
     "tokio-history": 1800,
@@ -855,7 +751,6 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "serde-history": 1800,
     "sqlite-history": 1800,
     "libgit2-history": 1800,
-    "laravel-history": 1800,
     # libuv-history-0001's suite, the longest of the family, took 99s.
     "libuv-history": 600,
     # redis-history-0002's suite took 976s at one client.

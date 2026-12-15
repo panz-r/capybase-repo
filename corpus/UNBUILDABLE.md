@@ -212,116 +212,6 @@ On 2026-11-26 the family's other 99 case files and the clone of the Zenodo
 dataset left the local corpus under the same rule; their ids stay in the
 list as refusals.
 
-## laravel-history: the 221 of its 246 that do not pass
-
-(2026-11-26.) Every case of one merge commit shares one tree: the harness
-builds it from the merge commit, and a case differs only in which of the
-merge's conflicted files it holds. So one case of each of the family's 97
-merge commits was given the registered suite, and what happened to it holds
-for every case of that merge. Three merges pass, 25 cases:
-`laravel-history-0001` through `-0006`, `-0024` through `-0032`, and `-0033`
-through `-0042`. The other 94 do not.
-
-For 21 of those 94 the tree the harness builds is not the merge commit's
-own: it keeps files that the merge removed. On each of those 21 the suite
-was run on the merge commit's own tree as well, and failed there too, so
-none of them is a case the materialization loses. Every cause below was read
-from the suite's own output on the tree.
-
-### The merge commit's own tree is red (class A) — 28 cases
-
-No resolution of one conflicted file makes these pass: what fails is in the
-merge commit itself, and the repository repaired it in a later commit.
-
-- `laravel-history-0007` through `-0023` (merge `62677baa74`, 2026-11-17):
-  three `TrustProxiesTest` tests and two `RoutingUrlGeneratorTest` tests
-  expect what the merge's own middleware and URL generator do not do. Both
-  tests were fixed the same day (`33970768a2`, `d04c5abf07`): `-0007` (17) —
-  17 cases.
-- `laravel-history-0070` through `-0075` (merge `279c5e709c`, 2026-06-08):
-  the merge left `src/Illuminate/Queue/Worker.php` with a property that has
-  no name, and PHP stops on the file before a test runs. The next commit on
-  the file restored it (`4f91e08bd4`): `-0070` (6) — 6 cases.
-- `laravel-history-0175` through `-0177` (merge `8bd7a9b02b`, 2024-08-06):
-  `ValidatedInput::exists()` is declared twice in one file, once from each
-  side. The next commit on the file left one (`3be925ccd3`): `-0175` (3) — 3
-  cases.
-- `laravel-history-0237` and `-0238` (merge `ab1536aa23`, 2022-10-28):
-  `RoutingRouteTest::testRouteFlushController()` is declared twice: `-0237`
-  (2) — 2 cases.
-
-### Today's packages, on a tree written for those of its own time (class D) — 161 cases
-
-The repository commits no lock file: composer resolves each tree against the
-registry on the day of the run, and what these trees get is newer than what
-they were written against.
-
-The test harness is `orchestra/testbench-core`. Today's release of it calls
-into the framework what these trees do not have (90 cases):
-  - `FormRequest::flushState()`: `-0081`, `-0082`, `-0083`, `-0084`, `-0085`
-    (3), `-0119` — 8 cases.
-  - `JsonResource::flushState()`: `-0107`, `-0112` (5), `-0120` (5) — 11
-    cases.
-  - `Factory::flushState()`: `-0158` (13), `-0173`, `-0174`, `-0178` (2),
-    `-0180` (2), `-0182`, `-0183`, `-0184` (4), `-0188`, `-0189`, `-0190`
-    (2), `-0192`, `-0193` — 31 cases.
-  - `Markdown::flushState()`: `-0126` (4) — 4 cases.
-  - `ServiceProvider::defaultProviders()`: `-0226`, `-0228` (3) — 4 cases.
-  - the class `Illuminate\Support\EncodedHtmlString`: `-0125`, `-0143`,
-    `-0144`, `-0145` (4), `-0149`, `-0150` (2), `-0152`, `-0153`, `-0154`
-    (4), `-0171` — 17 cases.
-  - the class `Illuminate\Foundation\Configuration\ApplicationBuilder`:
-    `-0205` (2), `-0208`, `-0209`, `-0213`, `-0214`, `-0215` (2), `-0217`,
-    `-0218` (2), `-0221`, `-0224` (2), `-0227` — 15 cases.
-
-- Today's Symfony console has another signature for `interact()`. The tree's
-  `Illuminate\Console\Command` is declared against the old one, and PHP
-  stops when the class is loaded, before a test runs: `-0088` (3), `-0091`
-  (2), `-0093` (9), `-0102` (3), `-0105`, `-0106`, `-0108` (3), `-0111`,
-  `-0117`, `-0118` — 25 cases.
-- The `laravel/serializable-closure` these trees get today will not
-  serialize a closure without a secret key, and these trees never set one;
-  the concurrency tests fail: `-0048` (2), `-0050` (6), `-0056` (4), `-0060`
-  (10), `-0076` (3), `-0079` (2) — 27 cases.
-- Today's test harness gives the application the URL `localhost:8000`, and
-  the `about` command's test of these trees expects `localhost`. The
-  repository later made the test set the URL itself (`f147e7ebe6`): `-0043`
-  (2), `-0045`, `-0046` (2) — 5 cases.
-- Today's PHPUnit no longer makes its `Constraint` readonly. These trees'
-  `HasInDatabase` is a readonly class that extends it, and PHP stops when
-  the class is loaded: `-0194` (2), `-0196`, `-0197` — 4 cases.
-- `laravel-history-0130` through `-0132` (merge `dcca93aa89`, 2025-03-24, a
-  release branch of Laravel 10): five tests fail on today's packages, three
-  of them `HttpRequestTest` cases on a content type that carries
-  `charset=utf-8`: `-0130` (3) — 3 cases.
-- `laravel-history-0210` through `-0212`: composer cannot install the tree.
-  No release of `symfony/psr-http-message-bridge` 2.x fits PHP 8.5 together
-  with the Symfony versions it requires: `-0210` (3) — 3 cases.
-- `laravel-history-0172`: composer cannot install the tree. It names
-  `laravel/prompts` on the branch `dev-l12`, which the registry no longer
-  has: `-0172` — 1 case.
-- `laravel-history-0200` through `-0202` (merge `b40fdcdd40`, 2023-12-13).
-  On the tree the harness builds, PHP stops before a test runs on
-  `RedisQueueIntegrationTestJob`, which is declared in two files: the tree
-  keeps `tests/Queue/RedisQueueIntegrationTest.php`, which the merge
-  removed, beside the file that replaced it. On the merge commit's own tree
-  the suite runs and fails on today's packages, as the trees around it do:
-  `-0200` (3) — 3 cases.
-
-### PHP 8.5 on code written for older PHP (class D) — 32 cases
-
-PHP 8.4 deprecated a parameter that is nullable only by default, and a
-`str_getcsv()` call that leaves `$escape` out. The tests of these trees turn
-the deprecation into an error.
-
-- `Validator::safe()` declares such a parameter: `-0231`, `-0232`, `-0233`,
-  `-0234` (2), `-0236`, `-0239` (2), `-0241`, `-0242`, `-0243`, `-0244` (2),
-  `-0246` — 14 cases.
-- `FormatsMessages::replaceIndexOrPositionPlaceholder()` declares one:
-  `-0133` (10) — 10 cases.
-- the validator calls `str_getcsv()` without `$escape`: `-0198` (2), `-0203`
-  (2), `-0207`, `-0220`, `-0222`, `-0223` — 8 cases.
-
 ## flask-history: the 72 of its 74 that do not pass
 
 (2026-11-26.) Every case of one merge commit shares one tree, so one case of
@@ -708,190 +598,6 @@ tests, and the two of the fourth group whose `Makefile.in` lags behind
 its `main.mk`, would be measured again under a build through `main.mk`.
 The 2026 tree would run again with Tcl's development files installed
 (`tcl8.6-dev` on this machine).
-
-## guzzle-history: the 120 of its 418 that do not pass
-
-(2026-11-26.) Every case of one merge commit shares one tree: the
-harness builds it from the merge commit, and a case differs only in
-which of the merge's conflicted files it holds. So one case of each of
-the family's 120 merge commits was given the registered suite, and what
-happened to it holds for every case of that merge. 78 merges pass, 298
-cases. The other 42 do not, in four groups.
-
-The tree a trial builds for a case is the state a rebase stops in: the
-first parent's tree with the other side's changes to every file but the
-conflict's. A case is dead when nothing written in the one conflicted
-file can make that state compile or pass. Where the two trees differ,
-the merge commit's own tree was given the suite as well, to tell the
-first group from the others.
-
-### Class B, the merge commit's tree passes and the harness's does not (30 cases)
-
-- `guzzle-history-0029` through `-0033` (merge `0d96a2cd5d`,
-  2026-07-12): the harness's tree differs in two test files; its
-  `tests/Handler/CurlVersionTest.php` declares
-  `testSupportsShareConnectionCachesUsesMinimumVersion()` twice, and PHP
-  stops before a test runs — 5 cases.
-
-- `guzzle-history-0113` through `-0115` (merge `bf7f4160e6`,
-  2026-07-06): `src/Handler/CurlVersion.php` differs; the harness's file
-  declares `supportsSocksProxyCredentialAwareConnectionReuse()` twice —
-  3 cases.
-
-- `guzzle-history-0151` (merge `eb5105f909`, 2026-07-03):
-  `src/Handler/EasyHandle.php` differs; the harness's file declares its
-  `$trailers` property twice — 1 case.
-
-- `guzzle-history-0181` (merge `3916bfca47`, 2026-06-23):
-  `src/Handler/Proxy.php` differs; two `ProxyTest` tests call
-  `CurlVersion::supportsTls12()`, which the harness's tree does not have
-  — 1 case.
-
-- `guzzle-history-0242` through `-0244` (merge `1338b4d888`,
-  2026-06-08): `src/Handler/CurlFactory.php` differs; the harness's file
-  declares `requiresFreshConnectionForAuthenticatedProxy()` twice — 3
-  cases.
-
-- `guzzle-history-0303` through `-0316` (merge `1655ff48d2`,
-  2026-05-27): the harness's tree keeps `src/Handler/CurlShare.php` and
-  carries another `src/TransportSharing.php`; its bootstrap stops on
-  `GuzzleHttp\TransportSharing::PERSISTENT_REQUIRE`, which is undefined
-  — 14 cases.
-
-- `guzzle-history-0322` and `-0323` (merge `71b937ad36`, 2026-05-27):
-  `src/ClientInterface.php` and `src/ClientTrait.php` differ;
-  `ClientTest::testRejectsInvalidRequestOptionTypes`, with data set
-  `version`, expects an exception the harness's client does not throw —
-  2 cases.
-
-- `guzzle-history-0327` (merge `a45842a479`, 2026-05-27):
-  `src/Exception/NetworkException.php` and `NetworkTimeoutException.php`
-  differ; two tests get a TypeError, an int passed to
-  `NetworkException::__construct()` where a request is due — 1 case.
-
-### The merge commit's own tree is red (class A) — 7 cases
-
-- `guzzle-history-0325` and `-0326` (merge `95e4d1c89a`, 2026-05-27):
-  `NetworkExceptionTest::testHasRequest` instantiates the abstract class
-  `GuzzleHttp\Exception\NetworkException` — 2 cases.
-
-- `guzzle-history-0328` (merge `e954263d6e`, 2026-05-26) and `-0329`
-  through `-0332` (merge `a968ac15f9`, 2026-05-26):
-  `GuzzleHttp\Test\UtilsTest::testNormalizeProtocolsRejectsUppercaseProtocols`
-  expects `GuzzleHttp\Exception\InvalidArgumentException::class` from a
-  file that imports nothing of that name, so PHP reads the name under
-  the test's own namespace, where no such class is — 5 cases.
-
-The repository commits no lock file: composer resolves each tree against
-the registry on the day of the run. These trees take `guzzlehttp/psr7`,
-`guzzlehttp/promises` and `guzzlehttp/test-server` at a dev branch or at
-the latest release of a line, and what they get now is later than what
-they were written against. Three things in today's packages break them,
-named below as:
-  - the two obfuscation tests:
-    `RequestExceptionTest::testObfuscateUrlWithUsername` and
-    `testObfuscateUrlWithUsernameAndPassword` expect the user name kept
-    in the message, and `RequestException::create()` hands the URI to
-    psr7's `Utils::redactUserInfo()`, which redacts the user now;
-  - the three protocol version tests: `testRejectsEmptyProtocolVersion`
-    in the stream handler and curl factory tests and
-    `testRejectsEmptyRequestProtocolVersion` in the client test build a
-    request with an empty protocol version, and today's psr7 refuses it
-    in its constructor before the tree's own check runs;
-  - `PoolTest::testValidatesIterable`: today's promises take no string
-    in `Create::iterFor()`.
-
-### Today's dev packages, on the trees of May 2026 (class D) — 43 cases
-
-- `guzzle-history-0337` (merge `14e1cfcd50`, 2026-05-24), `-0338`
-  through `-0348` (merge `51331e3163`, 2026-05-23), `-0349` (merge
-  `fca979dd0a`), `-0350` (merge `4d7d5845ee`) and `-0351` with `-0352`
-  (merge `d188031805`, the last three of 2026-05-22): the two
-  obfuscation tests. On `-0337` and `-0338` the merge commits' own trees
-  fail them too — 16 cases.
-
-- `guzzle-history-0353` and `-0354` (merge `907315ab3b`, 2026-05-21),
-  `-0355` through `-0361` (merge `d9376957e8`, 2026-05-21) and `-0362`
-  through `-0368` (merge `873c410467`, 2026-05-20): the two obfuscation
-  tests and the three protocol version tests. `-0353` also fails
-  `CurlMultiHandlerTest::testUsesTimeoutEnvironmentVariables`, 1 for 3;
-  `-0362` also fails `PoolTest::testValidatesIterable`. — 16 cases.
-
-- `guzzle-history-0369` and `-0370` (merge `62f7a557b0`, 2026-05-20):
-  the two obfuscation tests, `PoolTest::testValidatesIterable`, and the
-  three tests `testEmptyProtocolVersionDefaultsToHttp11`, which build a
-  request with an empty protocol version and find psr7's refusal instead
-  of the tree's default — 2 cases.
-
-- `guzzle-history-0371` (merge `d62c9d6951`), `-0374` (merge
-  `fff8d149c7`) and `-0375` (merge `a4366ec6d5`, all 2026-05-20): the
-  two obfuscation tests and `PoolTest::testValidatesIterable`. — 3
-  cases.
-
-- `guzzle-history-0372` and `-0373` (merge `1b7b0e4f4e`) and `-0376`
-  with `-0377` (merge `a4490589c8`, both 2026-05-20): eighteen tests
-  error on `Invalid host: "127.0.0.1:8126"`, which the psr7 they resolve
-  now throws for the test server's client — 4 cases.
-
-- `guzzle-history-0378` (merge `c09cc4cd62`, 2026-05-19): 92 errors and
-  8 failures. The errors are psr7's `Header value must be a string or
-  array of strings but int provided` (51) and its
-  `Utils::modifyRequest() change `set_headers.Content-Length` must be
-  string|non-empty-array` (40), and one TypeError from promises'
-  `Create::iterFor()`. Six `StreamHandlerTest` tests expect the tree's
-  own exceptions and get psr7's first; the two obfuscation tests fail —
-  1 case.
-
-- `guzzle-history-0379` (merge `12ceb1e099`, 2026-05-19): composer
-  resolves nothing. The `guzzlehttp/test-server ^0.3.2` the tree asks
-  for now requires `guzzlehttp/guzzle ^7.10`, and the root package is
-  8.x-dev — 1 case.
-
-The suite's command names the root package's major version after a
-constant in `src/ClientInterface.php`. Thirteen of these trees are older
-than that constant, and on them the command stopped at composer's
-`Invalid version string ".x-dev"`. Each was then run with the version
-named after what the tree calls itself; what composer said is recorded
-below.
-
-### Today's PHP and composer, on the trees of 2012 to 2020 (class D) — 40 cases
-
-- `guzzle-history-0380` through `-0384` (merge `7953b1d64a`,
-  2020-05-23), `-0385` and `-0386` (merge `70bdcbd55f`, 2019-12-21) and
-  `-0387` (merge `ed78a6e779`, 2019-12-18): composer resolves nothing.
-  The tree asks for `php ^7.2.5` and this machine runs 8.5.8; every
-  `guzzlehttp/psr7` 1.x is under a security advisory composer honours;
-  and the `php-http/client-integration-tests dev-phpunit8` branch is
-  gone — 7 cases.
-
-- `guzzle-history-0388` (merge `a5a84c36d4`, 2019-12-18), `-0389` (merge
-  `362dd6864c`, 2015-09-06), `-0390` with its two siblings (merge
-  `1740bf408b`, 2015-05-19), `-0394` through `-0410` (merge
-  `fa8f06609a`, 2014-10-12), `-0411` (merge `8fccc89eee`, 2014-10-05),
-  `-0412` (merge `2c7cc07ba8`, 2014-07-15) and `-0413` (merge
-  `9ecc4d7f93`, 2014-03-07): with the version named, composer still
-  resolves nothing: every phpunit 4.x and every psr7 1.x is under a
-  security advisory composer honours — 25 cases.
-
-- `guzzle-history-0414` (merge `fdd9e4c8f3`, 2013-07-14): with the
-  version named, composer refuses phpunit 3.7.*, the only version the
-  tree takes — 1 case.
-
-- `guzzle-history-0415` (merge `b2dbb49040`, 2013-01-11), `-0416` (merge
-  `3f52be9e38`, 2012-11-17) and `-0417` (merge `b54c9d818c`,
-  2012-11-08): with the version named, composer refuses the tree's
-  repository: it is an `http://` address at
-  `packages.zendframework.com`, which it will not connect to — 3 cases.
-
-- `guzzle-history-0419` through `-0422` (merge `f2adeb0207`,
-  2012-01-14): composer rejects the tree's `composer.json`: its
-  `repositories` entries carry no `type` and no `url` — 4 cases.
-
-One merge passes with a test that is not steady: on
-`guzzle-history-0012` (merge `6003e9105d`, 2026-07-16)
-`StreamHandlerTest::testTimeoutRejectsResponseWhenHeadersExceedDeadline`
-expected a `ResponseTimeoutException` and got none once in the sweep,
-and the suite passed in the three runs after it.
 
 ## libuv-history: the 35 of its 84 that do not pass
 
@@ -1531,6 +1237,12 @@ registry and the clone registry, and its data leaves with it: there is no
 id left to list below. What was measured on each is kept here, as the
 reasons above are.
 
+A family can also leave for a reason that is not the machine's: on
+2026-12-15 the two families whose conflicts are PHP files left, a
+language capybase does not handle, on the user's word that their
+registration was never meant. Merges of theirs had passed; each family
+left all the same, and nothing of either is listed below.
+
 ### requests-history (2026-11-27)
 
 38 cases from 28 merge commits, 2011-02 to 2023-08. One case of each merge
@@ -1606,6 +1318,315 @@ passes.
   framework put in place by hand: the library itself stops in
   `compiler/cpp/cpp_parse_function_generator.cc` under today's compiler.
   The other twelve were not measured past the framework.
+
+### guzzle-history (2026-12-15)
+
+418 cases from 120 merge commits, 2012 to 2026. With its suite registered,
+78 merges passed on their own trees — 298 cases — and the 120 below did
+not. The family left the corpus on 2026-12-15, with laravel-history: its
+conflicts are PHP files, a language capybase does not handle, and the
+user called the two registrations unintentional. No case of it is in the
+corpus, the passing ones included. What was measured is kept as it was
+made.
+
+(2026-11-26.) Every case of one merge commit shares one tree: the
+harness builds it from the merge commit, and a case differs only in
+which of the merge's conflicted files it holds. So one case of each of
+the family's 120 merge commits was given the registered suite, and what
+happened to it holds for every case of that merge. 78 merges pass, 298
+cases. The other 42 do not, in four groups.
+
+The tree a trial builds for a case is the state a rebase stops in: the
+first parent's tree with the other side's changes to every file but the
+conflict's. A case is dead when nothing written in the one conflicted
+file can make that state compile or pass. Where the two trees differ,
+the merge commit's own tree was given the suite as well, to tell the
+first group from the others.
+
+#### Class B, the merge commit's tree passes and the harness's does not (30 cases)
+
+- `guzzle-history-0029` through `-0033` (merge `0d96a2cd5d`,
+  2026-07-12): the harness's tree differs in two test files; its
+  `tests/Handler/CurlVersionTest.php` declares
+  `testSupportsShareConnectionCachesUsesMinimumVersion()` twice, and PHP
+  stops before a test runs — 5 cases.
+
+- `guzzle-history-0113` through `-0115` (merge `bf7f4160e6`,
+  2026-07-06): `src/Handler/CurlVersion.php` differs; the harness's file
+  declares `supportsSocksProxyCredentialAwareConnectionReuse()` twice —
+  3 cases.
+
+- `guzzle-history-0151` (merge `eb5105f909`, 2026-07-03):
+  `src/Handler/EasyHandle.php` differs; the harness's file declares its
+  `$trailers` property twice — 1 case.
+
+- `guzzle-history-0181` (merge `3916bfca47`, 2026-06-23):
+  `src/Handler/Proxy.php` differs; two `ProxyTest` tests call
+  `CurlVersion::supportsTls12()`, which the harness's tree does not have
+  — 1 case.
+
+- `guzzle-history-0242` through `-0244` (merge `1338b4d888`,
+  2026-06-08): `src/Handler/CurlFactory.php` differs; the harness's file
+  declares `requiresFreshConnectionForAuthenticatedProxy()` twice — 3
+  cases.
+
+- `guzzle-history-0303` through `-0316` (merge `1655ff48d2`,
+  2026-05-27): the harness's tree keeps `src/Handler/CurlShare.php` and
+  carries another `src/TransportSharing.php`; its bootstrap stops on
+  `GuzzleHttp\TransportSharing::PERSISTENT_REQUIRE`, which is undefined
+  — 14 cases.
+
+- `guzzle-history-0322` and `-0323` (merge `71b937ad36`, 2026-05-27):
+  `src/ClientInterface.php` and `src/ClientTrait.php` differ;
+  `ClientTest::testRejectsInvalidRequestOptionTypes`, with data set
+  `version`, expects an exception the harness's client does not throw —
+  2 cases.
+
+- `guzzle-history-0327` (merge `a45842a479`, 2026-05-27):
+  `src/Exception/NetworkException.php` and `NetworkTimeoutException.php`
+  differ; two tests get a TypeError, an int passed to
+  `NetworkException::__construct()` where a request is due — 1 case.
+
+#### The merge commit's own tree is red (class A) — 7 cases
+
+- `guzzle-history-0325` and `-0326` (merge `95e4d1c89a`, 2026-05-27):
+  `NetworkExceptionTest::testHasRequest` instantiates the abstract class
+  `GuzzleHttp\Exception\NetworkException` — 2 cases.
+
+- `guzzle-history-0328` (merge `e954263d6e`, 2026-05-26) and `-0329`
+  through `-0332` (merge `a968ac15f9`, 2026-05-26):
+  `GuzzleHttp\Test\UtilsTest::testNormalizeProtocolsRejectsUppercaseProtocols`
+  expects `GuzzleHttp\Exception\InvalidArgumentException::class` from a
+  file that imports nothing of that name, so PHP reads the name under
+  the test's own namespace, where no such class is — 5 cases.
+
+The repository commits no lock file: composer resolves each tree against
+the registry on the day of the run. These trees take `guzzlehttp/psr7`,
+`guzzlehttp/promises` and `guzzlehttp/test-server` at a dev branch or at
+the latest release of a line, and what they get now is later than what
+they were written against. Three things in today's packages break them,
+named below as:
+  - the two obfuscation tests:
+    `RequestExceptionTest::testObfuscateUrlWithUsername` and
+    `testObfuscateUrlWithUsernameAndPassword` expect the user name kept
+    in the message, and `RequestException::create()` hands the URI to
+    psr7's `Utils::redactUserInfo()`, which redacts the user now;
+  - the three protocol version tests: `testRejectsEmptyProtocolVersion`
+    in the stream handler and curl factory tests and
+    `testRejectsEmptyRequestProtocolVersion` in the client test build a
+    request with an empty protocol version, and today's psr7 refuses it
+    in its constructor before the tree's own check runs;
+  - `PoolTest::testValidatesIterable`: today's promises take no string
+    in `Create::iterFor()`.
+
+#### Today's dev packages, on the trees of May 2026 (class D) — 43 cases
+
+- `guzzle-history-0337` (merge `14e1cfcd50`, 2026-05-24), `-0338`
+  through `-0348` (merge `51331e3163`, 2026-05-23), `-0349` (merge
+  `fca979dd0a`), `-0350` (merge `4d7d5845ee`) and `-0351` with `-0352`
+  (merge `d188031805`, the last three of 2026-05-22): the two
+  obfuscation tests. On `-0337` and `-0338` the merge commits' own trees
+  fail them too — 16 cases.
+
+- `guzzle-history-0353` and `-0354` (merge `907315ab3b`, 2026-05-21),
+  `-0355` through `-0361` (merge `d9376957e8`, 2026-05-21) and `-0362`
+  through `-0368` (merge `873c410467`, 2026-05-20): the two obfuscation
+  tests and the three protocol version tests. `-0353` also fails
+  `CurlMultiHandlerTest::testUsesTimeoutEnvironmentVariables`, 1 for 3;
+  `-0362` also fails `PoolTest::testValidatesIterable`. — 16 cases.
+
+- `guzzle-history-0369` and `-0370` (merge `62f7a557b0`, 2026-05-20):
+  the two obfuscation tests, `PoolTest::testValidatesIterable`, and the
+  three tests `testEmptyProtocolVersionDefaultsToHttp11`, which build a
+  request with an empty protocol version and find psr7's refusal instead
+  of the tree's default — 2 cases.
+
+- `guzzle-history-0371` (merge `d62c9d6951`), `-0374` (merge
+  `fff8d149c7`) and `-0375` (merge `a4366ec6d5`, all 2026-05-20): the
+  two obfuscation tests and `PoolTest::testValidatesIterable`. — 3
+  cases.
+
+- `guzzle-history-0372` and `-0373` (merge `1b7b0e4f4e`) and `-0376`
+  with `-0377` (merge `a4490589c8`, both 2026-05-20): eighteen tests
+  error on `Invalid host: "127.0.0.1:8126"`, which the psr7 they resolve
+  now throws for the test server's client — 4 cases.
+
+- `guzzle-history-0378` (merge `c09cc4cd62`, 2026-05-19): 92 errors and
+  8 failures. The errors are psr7's `Header value must be a string or
+  array of strings but int provided` (51) and its
+  `Utils::modifyRequest() change `set_headers.Content-Length` must be
+  string|non-empty-array` (40), and one TypeError from promises'
+  `Create::iterFor()`. Six `StreamHandlerTest` tests expect the tree's
+  own exceptions and get psr7's first; the two obfuscation tests fail —
+  1 case.
+
+- `guzzle-history-0379` (merge `12ceb1e099`, 2026-05-19): composer
+  resolves nothing. The `guzzlehttp/test-server ^0.3.2` the tree asks
+  for now requires `guzzlehttp/guzzle ^7.10`, and the root package is
+  8.x-dev — 1 case.
+
+The suite's command names the root package's major version after a
+constant in `src/ClientInterface.php`. Thirteen of these trees are older
+than that constant, and on them the command stopped at composer's
+`Invalid version string ".x-dev"`. Each was then run with the version
+named after what the tree calls itself; what composer said is recorded
+below.
+
+#### Today's PHP and composer, on the trees of 2012 to 2020 (class D) — 40 cases
+
+- `guzzle-history-0380` through `-0384` (merge `7953b1d64a`,
+  2020-05-23), `-0385` and `-0386` (merge `70bdcbd55f`, 2019-12-21) and
+  `-0387` (merge `ed78a6e779`, 2019-12-18): composer resolves nothing.
+  The tree asks for `php ^7.2.5` and this machine runs 8.5.8; every
+  `guzzlehttp/psr7` 1.x is under a security advisory composer honours;
+  and the `php-http/client-integration-tests dev-phpunit8` branch is
+  gone — 7 cases.
+
+- `guzzle-history-0388` (merge `a5a84c36d4`, 2019-12-18), `-0389` (merge
+  `362dd6864c`, 2015-09-06), `-0390` with its two siblings (merge
+  `1740bf408b`, 2015-05-19), `-0394` through `-0410` (merge
+  `fa8f06609a`, 2014-10-12), `-0411` (merge `8fccc89eee`, 2014-10-05),
+  `-0412` (merge `2c7cc07ba8`, 2014-07-15) and `-0413` (merge
+  `9ecc4d7f93`, 2014-03-07): with the version named, composer still
+  resolves nothing: every phpunit 4.x and every psr7 1.x is under a
+  security advisory composer honours — 25 cases.
+
+- `guzzle-history-0414` (merge `fdd9e4c8f3`, 2013-07-14): with the
+  version named, composer refuses phpunit 3.7.*, the only version the
+  tree takes — 1 case.
+
+- `guzzle-history-0415` (merge `b2dbb49040`, 2013-01-11), `-0416` (merge
+  `3f52be9e38`, 2012-11-17) and `-0417` (merge `b54c9d818c`,
+  2012-11-08): with the version named, composer refuses the tree's
+  repository: it is an `http://` address at
+  `packages.zendframework.com`, which it will not connect to — 3 cases.
+
+- `guzzle-history-0419` through `-0422` (merge `f2adeb0207`,
+  2012-01-14): composer rejects the tree's `composer.json`: its
+  `repositories` entries carry no `type` and no `url` — 4 cases.
+
+One merge passes with a test that is not steady: on
+`guzzle-history-0012` (merge `6003e9105d`, 2026-07-16)
+`StreamHandlerTest::testTimeoutRejectsResponseWhenHeadersExceedDeadline`
+expected a `ResponseTimeoutException` and got none once in the sweep,
+and the suite passed in the three runs after it.
+
+### laravel-history (2026-12-15)
+
+246 cases from 97 merge commits. With its suite registered, three merges
+passed on their own trees — 25 cases — and the 221 below did not. The
+family left the corpus on 2026-12-15, with guzzle-history: its conflicts
+are PHP files, a language capybase does not handle, and the user called
+the two registrations unintentional. No case of it is in the corpus, the
+passing ones included. What was measured is kept as it was made.
+
+(2026-11-26.) Every case of one merge commit shares one tree: the harness
+builds it from the merge commit, and a case differs only in which of the
+merge's conflicted files it holds. So one case of each of the family's 97
+merge commits was given the registered suite, and what happened to it holds
+for every case of that merge. Three merges pass, 25 cases:
+`laravel-history-0001` through `-0006`, `-0024` through `-0032`, and `-0033`
+through `-0042`. The other 94 do not.
+
+For 21 of those 94 the tree the harness builds is not the merge commit's
+own: it keeps files that the merge removed. On each of those 21 the suite
+was run on the merge commit's own tree as well, and failed there too, so
+none of them is a case the materialization loses. Every cause below was read
+from the suite's own output on the tree.
+
+#### The merge commit's own tree is red (class A) — 28 cases
+
+No resolution of one conflicted file makes these pass: what fails is in the
+merge commit itself, and the repository repaired it in a later commit.
+
+- `laravel-history-0007` through `-0023` (merge `62677baa74`, 2026-11-17):
+  three `TrustProxiesTest` tests and two `RoutingUrlGeneratorTest` tests
+  expect what the merge's own middleware and URL generator do not do. Both
+  tests were fixed the same day (`33970768a2`, `d04c5abf07`): `-0007` (17) —
+  17 cases.
+- `laravel-history-0070` through `-0075` (merge `279c5e709c`, 2026-06-08):
+  the merge left `src/Illuminate/Queue/Worker.php` with a property that has
+  no name, and PHP stops on the file before a test runs. The next commit on
+  the file restored it (`4f91e08bd4`): `-0070` (6) — 6 cases.
+- `laravel-history-0175` through `-0177` (merge `8bd7a9b02b`, 2024-08-06):
+  `ValidatedInput::exists()` is declared twice in one file, once from each
+  side. The next commit on the file left one (`3be925ccd3`): `-0175` (3) — 3
+  cases.
+- `laravel-history-0237` and `-0238` (merge `ab1536aa23`, 2022-10-28):
+  `RoutingRouteTest::testRouteFlushController()` is declared twice: `-0237`
+  (2) — 2 cases.
+
+#### Today's packages, on a tree written for those of its own time (class D) — 161 cases
+
+The repository commits no lock file: composer resolves each tree against the
+registry on the day of the run, and what these trees get is newer than what
+they were written against.
+
+The test harness is `orchestra/testbench-core`. Today's release of it calls
+into the framework what these trees do not have (90 cases):
+  - `FormRequest::flushState()`: `-0081`, `-0082`, `-0083`, `-0084`, `-0085`
+    (3), `-0119` — 8 cases.
+  - `JsonResource::flushState()`: `-0107`, `-0112` (5), `-0120` (5) — 11
+    cases.
+  - `Factory::flushState()`: `-0158` (13), `-0173`, `-0174`, `-0178` (2),
+    `-0180` (2), `-0182`, `-0183`, `-0184` (4), `-0188`, `-0189`, `-0190`
+    (2), `-0192`, `-0193` — 31 cases.
+  - `Markdown::flushState()`: `-0126` (4) — 4 cases.
+  - `ServiceProvider::defaultProviders()`: `-0226`, `-0228` (3) — 4 cases.
+  - the class `Illuminate\Support\EncodedHtmlString`: `-0125`, `-0143`,
+    `-0144`, `-0145` (4), `-0149`, `-0150` (2), `-0152`, `-0153`, `-0154`
+    (4), `-0171` — 17 cases.
+  - the class `Illuminate\Foundation\Configuration\ApplicationBuilder`:
+    `-0205` (2), `-0208`, `-0209`, `-0213`, `-0214`, `-0215` (2), `-0217`,
+    `-0218` (2), `-0221`, `-0224` (2), `-0227` — 15 cases.
+
+- Today's Symfony console has another signature for `interact()`. The tree's
+  `Illuminate\Console\Command` is declared against the old one, and PHP
+  stops when the class is loaded, before a test runs: `-0088` (3), `-0091`
+  (2), `-0093` (9), `-0102` (3), `-0105`, `-0106`, `-0108` (3), `-0111`,
+  `-0117`, `-0118` — 25 cases.
+- The `laravel/serializable-closure` these trees get today will not
+  serialize a closure without a secret key, and these trees never set one;
+  the concurrency tests fail: `-0048` (2), `-0050` (6), `-0056` (4), `-0060`
+  (10), `-0076` (3), `-0079` (2) — 27 cases.
+- Today's test harness gives the application the URL `localhost:8000`, and
+  the `about` command's test of these trees expects `localhost`. The
+  repository later made the test set the URL itself (`f147e7ebe6`): `-0043`
+  (2), `-0045`, `-0046` (2) — 5 cases.
+- Today's PHPUnit no longer makes its `Constraint` readonly. These trees'
+  `HasInDatabase` is a readonly class that extends it, and PHP stops when
+  the class is loaded: `-0194` (2), `-0196`, `-0197` — 4 cases.
+- `laravel-history-0130` through `-0132` (merge `dcca93aa89`, 2025-03-24, a
+  release branch of Laravel 10): five tests fail on today's packages, three
+  of them `HttpRequestTest` cases on a content type that carries
+  `charset=utf-8`: `-0130` (3) — 3 cases.
+- `laravel-history-0210` through `-0212`: composer cannot install the tree.
+  No release of `symfony/psr-http-message-bridge` 2.x fits PHP 8.5 together
+  with the Symfony versions it requires: `-0210` (3) — 3 cases.
+- `laravel-history-0172`: composer cannot install the tree. It names
+  `laravel/prompts` on the branch `dev-l12`, which the registry no longer
+  has: `-0172` — 1 case.
+- `laravel-history-0200` through `-0202` (merge `b40fdcdd40`, 2023-12-13).
+  On the tree the harness builds, PHP stops before a test runs on
+  `RedisQueueIntegrationTestJob`, which is declared in two files: the tree
+  keeps `tests/Queue/RedisQueueIntegrationTest.php`, which the merge
+  removed, beside the file that replaced it. On the merge commit's own tree
+  the suite runs and fails on today's packages, as the trees around it do:
+  `-0200` (3) — 3 cases.
+
+#### PHP 8.5 on code written for older PHP (class D) — 32 cases
+
+PHP 8.4 deprecated a parameter that is nullable only by default, and a
+`str_getcsv()` call that leaves `$escape` out. The tests of these trees turn
+the deprecation into an error.
+
+- `Validator::safe()` declares such a parameter: `-0231`, `-0232`, `-0233`,
+  `-0234` (2), `-0236`, `-0239` (2), `-0241`, `-0242`, `-0243`, `-0244` (2),
+  `-0246` — 14 cases.
+- `FormatsMessages::replaceIndexOrPositionPlaceholder()` declares one:
+  `-0133` (10) — 10 cases.
+- the validator calls `str_getcsv()` without `$escape`: `-0198` (2), `-0203`
+  (2), `-0207`, `-0220`, `-0222`, `-0223` — 8 cases.
 
 ## The exclusion list (machine-greppable)
 
@@ -1746,228 +1767,6 @@ libgit2-history-0028
 libgit2-history-0029
 libgit2-history-0030
 libgit2-history-0031
-# laravel-history: the 221 that do not pass (see above)
-laravel-history-0007
-laravel-history-0008
-laravel-history-0009
-laravel-history-0010
-laravel-history-0011
-laravel-history-0012
-laravel-history-0013
-laravel-history-0014
-laravel-history-0015
-laravel-history-0016
-laravel-history-0017
-laravel-history-0018
-laravel-history-0019
-laravel-history-0020
-laravel-history-0021
-laravel-history-0022
-laravel-history-0023
-laravel-history-0043
-laravel-history-0044
-laravel-history-0045
-laravel-history-0046
-laravel-history-0047
-laravel-history-0048
-laravel-history-0049
-laravel-history-0050
-laravel-history-0051
-laravel-history-0052
-laravel-history-0053
-laravel-history-0054
-laravel-history-0055
-laravel-history-0056
-laravel-history-0057
-laravel-history-0058
-laravel-history-0059
-laravel-history-0060
-laravel-history-0061
-laravel-history-0062
-laravel-history-0063
-laravel-history-0064
-laravel-history-0065
-laravel-history-0066
-laravel-history-0067
-laravel-history-0068
-laravel-history-0069
-laravel-history-0070
-laravel-history-0071
-laravel-history-0072
-laravel-history-0073
-laravel-history-0074
-laravel-history-0075
-laravel-history-0076
-laravel-history-0077
-laravel-history-0078
-laravel-history-0079
-laravel-history-0080
-laravel-history-0081
-laravel-history-0082
-laravel-history-0083
-laravel-history-0084
-laravel-history-0085
-laravel-history-0086
-laravel-history-0087
-laravel-history-0088
-laravel-history-0089
-laravel-history-0090
-laravel-history-0091
-laravel-history-0092
-laravel-history-0093
-laravel-history-0094
-laravel-history-0095
-laravel-history-0096
-laravel-history-0097
-laravel-history-0098
-laravel-history-0099
-laravel-history-0100
-laravel-history-0101
-laravel-history-0102
-laravel-history-0103
-laravel-history-0104
-laravel-history-0105
-laravel-history-0106
-laravel-history-0107
-laravel-history-0108
-laravel-history-0109
-laravel-history-0110
-laravel-history-0111
-laravel-history-0112
-laravel-history-0113
-laravel-history-0114
-laravel-history-0115
-laravel-history-0116
-laravel-history-0117
-laravel-history-0118
-laravel-history-0119
-laravel-history-0120
-laravel-history-0121
-laravel-history-0122
-laravel-history-0123
-laravel-history-0124
-laravel-history-0125
-laravel-history-0126
-laravel-history-0127
-laravel-history-0128
-laravel-history-0129
-laravel-history-0130
-laravel-history-0131
-laravel-history-0132
-laravel-history-0133
-laravel-history-0134
-laravel-history-0135
-laravel-history-0136
-laravel-history-0137
-laravel-history-0138
-laravel-history-0139
-laravel-history-0140
-laravel-history-0141
-laravel-history-0142
-laravel-history-0143
-laravel-history-0144
-laravel-history-0145
-laravel-history-0146
-laravel-history-0147
-laravel-history-0148
-laravel-history-0149
-laravel-history-0150
-laravel-history-0151
-laravel-history-0152
-laravel-history-0153
-laravel-history-0154
-laravel-history-0155
-laravel-history-0156
-laravel-history-0157
-laravel-history-0158
-laravel-history-0159
-laravel-history-0160
-laravel-history-0161
-laravel-history-0162
-laravel-history-0163
-laravel-history-0164
-laravel-history-0165
-laravel-history-0166
-laravel-history-0167
-laravel-history-0168
-laravel-history-0169
-laravel-history-0170
-laravel-history-0171
-laravel-history-0172
-laravel-history-0173
-laravel-history-0174
-laravel-history-0175
-laravel-history-0176
-laravel-history-0177
-laravel-history-0178
-laravel-history-0179
-laravel-history-0180
-laravel-history-0181
-laravel-history-0182
-laravel-history-0183
-laravel-history-0184
-laravel-history-0185
-laravel-history-0186
-laravel-history-0187
-laravel-history-0188
-laravel-history-0189
-laravel-history-0190
-laravel-history-0191
-laravel-history-0192
-laravel-history-0193
-laravel-history-0194
-laravel-history-0195
-laravel-history-0196
-laravel-history-0197
-laravel-history-0198
-laravel-history-0199
-laravel-history-0200
-laravel-history-0201
-laravel-history-0202
-laravel-history-0203
-laravel-history-0204
-laravel-history-0205
-laravel-history-0206
-laravel-history-0207
-laravel-history-0208
-laravel-history-0209
-laravel-history-0210
-laravel-history-0211
-laravel-history-0212
-laravel-history-0213
-laravel-history-0214
-laravel-history-0215
-laravel-history-0216
-laravel-history-0217
-laravel-history-0218
-laravel-history-0219
-laravel-history-0220
-laravel-history-0221
-laravel-history-0222
-laravel-history-0223
-laravel-history-0224
-laravel-history-0225
-laravel-history-0226
-laravel-history-0227
-laravel-history-0228
-laravel-history-0229
-laravel-history-0230
-laravel-history-0231
-laravel-history-0232
-laravel-history-0233
-laravel-history-0234
-laravel-history-0235
-laravel-history-0236
-laravel-history-0237
-laravel-history-0238
-laravel-history-0239
-laravel-history-0240
-laravel-history-0241
-laravel-history-0242
-laravel-history-0243
-laravel-history-0244
-laravel-history-0245
-laravel-history-0246
 # flask-history: the 72 that do not pass (see above)
 flask-history-0002
 flask-history-0003
@@ -2132,127 +1931,6 @@ sqlite-history-0129
 sqlite-history-0130
 sqlite-history-0132
 sqlite-history-0133
-# guzzle-history: the 120 that do not pass (see above)
-guzzle-history-0029
-guzzle-history-0030
-guzzle-history-0031
-guzzle-history-0032
-guzzle-history-0033
-guzzle-history-0113
-guzzle-history-0114
-guzzle-history-0115
-guzzle-history-0151
-guzzle-history-0181
-guzzle-history-0242
-guzzle-history-0243
-guzzle-history-0244
-guzzle-history-0303
-guzzle-history-0304
-guzzle-history-0305
-guzzle-history-0306
-guzzle-history-0307
-guzzle-history-0308
-guzzle-history-0309
-guzzle-history-0310
-guzzle-history-0311
-guzzle-history-0312
-guzzle-history-0313
-guzzle-history-0314
-guzzle-history-0315
-guzzle-history-0316
-guzzle-history-0322
-guzzle-history-0323
-guzzle-history-0325
-guzzle-history-0326
-guzzle-history-0327
-guzzle-history-0328
-guzzle-history-0329
-guzzle-history-0330
-guzzle-history-0331
-guzzle-history-0332
-guzzle-history-0337
-guzzle-history-0338
-guzzle-history-0339
-guzzle-history-0340
-guzzle-history-0341
-guzzle-history-0342
-guzzle-history-0343
-guzzle-history-0344
-guzzle-history-0345
-guzzle-history-0346
-guzzle-history-0347
-guzzle-history-0348
-guzzle-history-0349
-guzzle-history-0350
-guzzle-history-0351
-guzzle-history-0352
-guzzle-history-0353
-guzzle-history-0354
-guzzle-history-0355
-guzzle-history-0356
-guzzle-history-0357
-guzzle-history-0358
-guzzle-history-0359
-guzzle-history-0360
-guzzle-history-0361
-guzzle-history-0362
-guzzle-history-0363
-guzzle-history-0364
-guzzle-history-0365
-guzzle-history-0366
-guzzle-history-0367
-guzzle-history-0368
-guzzle-history-0369
-guzzle-history-0370
-guzzle-history-0371
-guzzle-history-0372
-guzzle-history-0373
-guzzle-history-0374
-guzzle-history-0375
-guzzle-history-0376
-guzzle-history-0377
-guzzle-history-0378
-guzzle-history-0379
-guzzle-history-0380
-guzzle-history-0382
-guzzle-history-0383
-guzzle-history-0384
-guzzle-history-0385
-guzzle-history-0386
-guzzle-history-0387
-guzzle-history-0388
-guzzle-history-0389
-guzzle-history-0390
-guzzle-history-0392
-guzzle-history-0393
-guzzle-history-0394
-guzzle-history-0395
-guzzle-history-0396
-guzzle-history-0397
-guzzle-history-0398
-guzzle-history-0399
-guzzle-history-0400
-guzzle-history-0401
-guzzle-history-0402
-guzzle-history-0403
-guzzle-history-0404
-guzzle-history-0405
-guzzle-history-0406
-guzzle-history-0407
-guzzle-history-0408
-guzzle-history-0409
-guzzle-history-0410
-guzzle-history-0411
-guzzle-history-0412
-guzzle-history-0413
-guzzle-history-0414
-guzzle-history-0415
-guzzle-history-0416
-guzzle-history-0417
-guzzle-history-0419
-guzzle-history-0420
-guzzle-history-0421
-guzzle-history-0422
 # libuv-history: the 35 that do not pass (see above)
 libuv-history-0026
 libuv-history-0027

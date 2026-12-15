@@ -291,19 +291,8 @@ DATASETS: dict[str, Dataset] = {
         license="PHP-3.01", source_url="https://github.com/php/php-src",
         merge_limit=2000,
     ),
-    # php-history is the INTERPRETER'S OWN C TREE (all 150 cases anchor
-    # .c/.h). guzzle is a PHP-APPLICATION repo (.php-dense, merged-PR
-    # history), so its conflicts anchor real .php files — a language
-    # capybase does not handle. merge_limit modest for the pilot.
-    # 418 cases from 120 merge commits, 2012 to 2026. 298 pass on their own
-    # tree; the other 120 are in corpus/UNBUILDABLE.md.
-    "guzzle-history": Dataset(
-        id="guzzle-history", kind="git-history",
-        url="https://github.com/guzzle/guzzle.git",
-        extract_subdir="guzzle", extractor="git_history",
-        license="MIT", source_url="https://github.com/guzzle/guzzle",
-        merge_limit=2000,
-    ),
+    # The interpreter's own source tree, which is C: its cases anchor
+    # .c and .h paths.
     # 84 cases from 47 merge commits, 2011-12 to 2015-01. 49 pass on their own
     # tree; the other 35 are in corpus/UNBUILDABLE.md.
     "libuv-history": Dataset(
@@ -333,17 +322,6 @@ DATASETS: dict[str, Dataset] = {
         license="GPL-2.0-only WITH Linking Exception",
         source_url="https://github.com/libgit2/libgit2",
         merge_limit=2000,
-    ),
-    # 9,593 merge commits. Of its newest 400, 97 hold the 246 conflicts in
-    # PHP files that the admission filters take; 171 more of their conflicts
-    # stated a version alone, which is not a case. All 246 are in the corpus;
-    # 25 pass on their own tree, the rest are in corpus/UNBUILDABLE.md.
-    "laravel-history": Dataset(
-        id="laravel-history", kind="git-history",
-        url="https://github.com/laravel/framework.git",
-        extract_subdir="framework", extractor="git_history",
-        license="MIT", source_url="https://github.com/laravel/framework",
-        merge_limit=400,
     ),
 }
 
