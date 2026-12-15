@@ -80,26 +80,20 @@ def _write_correctness_journal(path: Path, verdicts: list[str]):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def test_from_roots_over_measured_journals(tmp_path):
-    # 40 correct over 40 judged: both bars met -> READY
+def test_from_roots_over_journals(tmp_path):
+    """No session emits a plan-correctness verdict, so a journal that
+    carries the events anyway measures nothing: the consideration
+    answers NOT NOW with nothing judged, over a full corpus as over an
+    empty one."""
     _write_correctness_journal(
         tmp_path / "s1" / "journal.jsonl", ["correct"] * 40)
     d = consider_from_roots([tmp_path], min_judged=30)
-    assert d.decision == READY
-    assert d.judged == 40
-    # one mismatch among 40: NOT_NOW with the gap named
-    _write_correctness_journal(
-        tmp_path / "s2" / "journal.jsonl", ["mismatch"])
-    d2 = consider_from_roots([tmp_path], min_judged=30)
-    assert d2.decision == NOT_NOW
-    assert d2.judged == 41
-    assert abs(d2.correctness_rate - 40 / 41) < 1e-9
-    # nothing measured at all: the gate's own answer
+    assert d.decision == NOT_NOW
+    assert d.judged == 0 and d.correctness_rate is None
     empty = tmp_path / "empty"
     empty.mkdir()
     d3 = consider_from_roots([empty])
     assert d3.decision == NOT_NOW
-    assert d3.correctness_rate is None
 
 
 def test_the_cli_dispatch(tmp_path, capsys):
@@ -112,11 +106,11 @@ def test_the_cli_dispatch(tmp_path, capsys):
                "--record", str(out)])
     assert rc == 0
     text = capsys.readouterr().out
-    assert "TIER-A: READY" in text
+    assert "TIER-A: NOT NOW" in text
     assert "recorded:" in text
     back = TierADecision.from_dict(json.loads(
         out.read_text(encoding="utf-8")))
-    assert back is not None and back.decision == READY
+    assert back is not None and back.decision == NOT_NOW
     assert back.min_judged == 2      # the bar used rides the record
 
 

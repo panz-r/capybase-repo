@@ -17,9 +17,11 @@ THE HEADLINE METRICS:
   the pre-conflict promise's number.
 - RESIDUAL REDUCTION — 1 - residual/obligations, how much the
   planning shrank the hard problem (the resolver's burden).
-- PLAN CORRECTNESS — the clean-Git oracle's rate (RP10's
-  plan_correctness payloads; NOT_CLEAN never judged — the oracle's
-  own law).
+
+There is no plan-correctness figure. The oracle that judged a plan
+against clean Git left with its module, no session emits its
+verdicts, and a tally over an event that never comes reads zero
+forever; the Tier-A consideration answers NOT NOW for that reason.
 
 THE FOUR SECONDARY: model calls avoided (every planner-rescued or
 -skipped commit is a model-free resolution), validation cost (the
@@ -58,23 +60,17 @@ class PlanFunnelStats:
     skips: int = 0
     declines: dict[str, int] = field(default_factory=dict)
     errors: int = 0
-    # the correctness oracle's tallies (RP10 payloads)
-    correctness: dict[str, int] = field(default_factory=dict)
     # the secondary inputs
     model_calls: int = 0
     validation_runs: int = 0
     lineage_avoidances: int = 0
     step_seconds: list = field(default_factory=list)
-    # dedup: one commit, one funnel row; one ORACLE CASE, one
-    # correctness tally (the journal-copies lesson — the Tier-A
-    # gate reads these tallies, and a doubled corpus is half the
-    # evidence crossing the bar)
+    # dedup: one commit, one funnel row (the journal-copies lesson)
     seen_commits: set = field(default_factory=set)
     seen_declines: set = field(default_factory=set)
     seen_rescues: set = field(default_factory=set)
     seen_skips: set = field(default_factory=set)
     seen_shadows: set = field(default_factory=set)
-    seen_cases: set = field(default_factory=set)
     seen_lineage: set = field(default_factory=set)
 
     # -- the headline metrics ------------------------------------------
@@ -99,16 +95,6 @@ class PlanFunnelStats:
             return None
         return 1.0 - self.residual / self.obligations_extracted
 
-    @property
-    def correctness_rate(self) -> "float | None":
-        """The clean-Git oracle's rate; NOT_CLEAN never judged (the
-        oracle's own law). None when nothing was judged."""
-        correct = self.correctness.get("correct", 0)
-        mismatch = self.correctness.get("mismatch", 0)
-        judged = correct + mismatch
-        if not judged:
-            return None
-        return correct / judged
 
     # -- the secondary metrics -----------------------------------------
 
@@ -143,8 +129,6 @@ class PlanFunnelStats:
             f"{self.discharge_rate:.1%}"
         red = "n/a" if self.residual_reduction is None else \
             f"{self.residual_reduction:.1%}"
-        cor = "n/a" if self.correctness_rate is None else \
-            f"{self.correctness_rate:.1%}"
         tpc = "n/a" if self.mean_time_per_commit is None else \
             f"{self.mean_time_per_commit:.1f}s"
         lar = "n/a" if self.lineage_avoidance_rate is None else \
@@ -160,8 +144,7 @@ class PlanFunnelStats:
              f"{self.residual} residual -> "
              f"{self.model_planned} model-planned / "
              f"{self.resolver} resolver"),
-            (f"headline: discharge {rate}, residual reduction "
-             f"{red}, plan correctness {cor}"),
+            f"headline: discharge {rate}, residual reduction {red}",
             (f"secondary: {self.model_calls_avoided} model calls "
              f"avoided, {self.validation_runs} validation runs, "
              f"{tpc}/commit, lineage avoidance {lar}"),
@@ -301,15 +284,6 @@ def aggregate_session(session_dir: Path,
             if commit:
                 stats.resolver += 1     # the decline => the resolver
             _count_commit_once(payload, stats)
-        elif et == "plan_correctness":
-            case = str(payload.get("case") or "")
-            if case:
-                if case in stats.seen_cases:
-                    continue    # the duplicated-journal class: one
-                    # case, one tally
-                stats.seen_cases.add(case)
-            v = str(payload.get("verdict") or "?")
-            stats.correctness[v] = stats.correctness.get(v, 0) + 1
         elif et == "series_lineage_used":
             # RP17: the consult journals per VIEW (the shadow and
             # the acting rescue both consult); the METRIC counts

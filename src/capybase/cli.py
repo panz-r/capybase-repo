@@ -421,10 +421,9 @@ def build_parser() -> argparse.ArgumentParser:
     ta_p.add_argument(
         "paths",
         nargs="+",
-        help="journal.jsonl files or directories to search "
-             "recursively (the plan_correctness events; no session "
-             "path emits them, so the judged count on a live journal "
-             "is zero)",
+        help="journal.jsonl files or directories (accepted, not read: "
+             "no session emits a plan-correctness verdict, so nothing "
+             "is judged and the answer is always not now)",
     )
     ta_p.add_argument(
         "--record",

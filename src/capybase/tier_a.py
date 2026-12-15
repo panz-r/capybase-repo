@@ -160,16 +160,15 @@ def consider_tier_a(correctness_rate, judged: int, *,
 def consider_from_roots(roots, *, rate_bar: float = RATE_BAR,
                         min_judged: int = MIN_JUDGED) \
         -> TierADecision:
-    """The consideration over measured journals: the RP13 funnel
-    projection's correctness tallies (the plan_correctness events;
-    NOT_CLEAN never judged — the oracle's own law)."""
-    from capybase.plan_funnel import aggregate_roots
-    stats = aggregate_roots(list(roots))
-    judged = (stats.correctness.get("correct", 0)
-              + stats.correctness.get("mismatch", 0))
-    return consider_tier_a(stats.correctness_rate, judged,
-                           rate_bar=rate_bar,
-                           min_judged=min_judged)
+    """The consideration over journals.
+
+    Nothing is judged: no session emits a plan-correctness verdict.
+    The oracle that judged a plan against clean Git left with its
+    module, and nothing measures the planner against git now. The
+    answer is NOT NOW — the outcome the tally over an event that never
+    comes always gave — and the command stays for the record it
+    writes. ``roots`` is accepted and not read."""
+    return consider_tier_a(None, 0, rate_bar=rate_bar, min_judged=min_judged)
 
 
 def record_tier_a(decision: TierADecision, path) -> None:

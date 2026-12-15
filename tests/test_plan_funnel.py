@@ -140,30 +140,31 @@ def test_shadow_then_rescued_counts_everything(tmp_path):
     assert stats.obligations_extracted == 5
 
 
-def test_correctness_tallies_dedup_by_case(tmp_path):
-    # the RP15 review's probe, pinned: the same 30 oracle cases in
-    # TWO journal copies counted 60 judged — crossing the Tier-A
-    # corpus bar on DOUBLED evidence (a READY verdict on half the
-    # proof); one case, one tally now
+def test_a_plan_correctness_event_is_not_folded(tmp_path):
+    """No session emits a plan-correctness verdict: the oracle that
+    judged a plan against clean Git left with its module. The funnel
+    tallied the event anyway and projected a rate from it — a rate no
+    live journal could ever move. The event changes nothing now, the
+    summary carries no such figure, and the Tier-A consideration
+    answers not now over any journal."""
     import json as _json
 
-    for session in ("s1", "s1-copy"):
-        d = tmp_path / session
-        d.mkdir(parents=True)
-        d.joinpath("journal.jsonl").write_text(
-            "\n".join(
-                _json.dumps({
-                    "seq": i + 1, "session_id": session,
-                    "timestamp": "2026-10-08T20:00:00+00:00",
-                    "event_type": "plan_correctness",
-                    "payload": {"case": f"c{i}",
-                                "verdict": "correct"}})
-                for i in range(30)) + "\n")
+    d = tmp_path / "session"
+    d.mkdir(parents=True)
+    d.joinpath("journal.jsonl").write_text("\n".join(
+        _json.dumps({
+            "seq": i + 1, "session_id": "s",
+            "timestamp": "2026-10-08T20:00:00+00:00",
+            "event_type": "plan_correctness",
+            "payload": {"case": f"c{i}", "verdict": "correct"}})
+        for i in range(30)) + "\n")
     stats = aggregate_roots([tmp_path])
-    assert stats.correctness == {"correct": 30}
+    assert not hasattr(stats, "correctness")
+    assert not hasattr(stats, "correctness_rate")
+    assert "plan correctness" not in stats.summary()
     from capybase.tier_a import consider_from_roots
-    d = consider_from_roots([tmp_path])
-    assert d.judged == 30
+    decision = consider_from_roots([tmp_path])
+    assert decision.decision == "not_now" and decision.judged == 0
 
 
 def test_the_construction_decline_counts_examined(tmp_path):
@@ -248,22 +249,6 @@ def test_the_last_steps_duration_is_not_lost(tmp_path):
     assert stats.mean_time_per_commit == 120.0
 
 
-def test_the_correctness_projection(tmp_path):
-    d = tmp_path / "session"
-    _write_journal(d / "journal.jsonl", [
-        ("plan_correctness", {"verdict": "correct"}),
-        ("plan_correctness", {"verdict": "correct"}),
-        ("plan_correctness", {"verdict": "mismatch"}),
-        # NOT_CLEAN never judged — the oracle's own law
-        ("plan_correctness", {"verdict": "not_clean"}),
-    ])
-    stats = PlanFunnelStats()
-    aggregate_session(d, stats)
-    assert stats.correctness == {"correct": 2, "mismatch": 1,
-                                 "not_clean": 1}
-    assert abs(stats.correctness_rate - 2 / 3) < 1e-9
-
-
 def test_empty_corpus_reads_are_honest(tmp_path):
     d = tmp_path / "session"
     _write_journal(d / "journal.jsonl", [("step_started", {})])
@@ -271,7 +256,6 @@ def test_empty_corpus_reads_are_honest(tmp_path):
     assert stats.sessions_scanned == 1
     assert stats.discharge_rate is None       # never a vacuous 0.0
     assert stats.residual_reduction is None
-    assert stats.correctness_rate is None
     assert stats.mean_time_per_commit is None
     # the lineage driver is absent: the honest 0.0 RATE (commits
     # ran, none used lineage) — distinguishable from None (no
