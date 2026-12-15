@@ -57,8 +57,8 @@ from typing import Any, Protocol
 # handle — they have no family and never participate in brace/comment dispatch.
 #
 # An entry says how the generic parser reads a language's files; it is not a
-# claim that the language is supported. Ruby, C#, Kotlin, Swift, Scala, Dart
-# and PHP are parsed here as families and are not supported languages: the
+# claim that the language is supported. Ruby, C#, Kotlin, Swift, Scala and Dart
+# are parsed here as families and are not supported languages: the
 # language-structural gates cover ``langs.STRUCTURAL_GATE_LANGUAGES`` only.
 
 @dataclass(frozen=True)
@@ -100,7 +100,6 @@ _LANGUAGE_CATALOG: tuple[LanguageSpec, ...] = (
     LanguageSpec("swift", "A", frozenset(), frozenset({".swift"})),
     LanguageSpec("scala", "A", frozenset(), frozenset({".scala"})),
     LanguageSpec("dart", "A", frozenset(), frozenset({".dart"})),
-    LanguageSpec("php", "A", frozenset(), frozenset({".php"})),
     # Non-source (text/config) — tagged by the extractor, not structurally parsed
     LanguageSpec("shell", None, frozenset(), frozenset({".sh", ".bash"})),
     LanguageSpec("json", None, frozenset(), frozenset({".json"})),
@@ -351,7 +350,6 @@ _BRACE_LANG_DEFINITION_PATTERNS: dict[str, tuple[str, ...]] = {
     "swift": ("func {name}", "class {name}", "struct {name}", "enum {name}", "protocol {name}", "let {name}", "var {name}"),
     "scala": ("def {name}", "class {name}", "object {name}", "trait {name}", "val {name}", "var {name}"),
     "dart": ("void {name}", "class {name}", "enum {name}", "final {name}", "const {name}", "var {name}"),
-    "php": ("function {name}", "class {name}", "interface {name}", "trait {name}", "const {name}"),
 }
 
 #: Per-language source extension for the brace-family adapters. Falls back to
@@ -368,7 +366,6 @@ _BRACE_LANG_EXTENSIONS: dict[str, str] = {
     "swift": ".swift",
     "scala": ".scala",
     "dart": ".dart",
-    "php": ".php",
 }
 
 
@@ -377,7 +374,7 @@ class _BraceLangAdapter(_BaseAdapter):
     """A brace-delimited (Family A) language adapter.
 
     One class serves all the C-syntax-family languages the parser supports
-    (JS/TS/Go/Java/C/C++/C#/Kotlin/Swift/Scala/Dart/PHP): they share ``//``
+    (JS/TS/Go/Java/C/C++/C#/Kotlin/Swift/Scala/Dart): they share ``//``
     line comments, ``/* */`` block comments, and brace-delimited containers,
     differing only in their definition keywords and source extension. Before
     this, every non-Python/Rust language got the NullAdapter (``comment_prefix
@@ -520,7 +517,7 @@ class LanguageAdapterRegistry:
 #
 # Adapters are registered for every language the abstract parser supports.
 # Registering only python/rust would leave every other parser-supported language
-# (JS/TS/Go/Java/C/C++/C#/Kotlin/Swift/Scala/Dart/PHP) falling through to
+# (JS/TS/Go/Java/C/C++/C#/Kotlin/Swift/Scala/Dart) falling through to
 # NullAdapter, whose comment_prefix is '#' — wrong for all brace languages,
 # which use '//'. That would silently break comment-line detection in consensus
 # ranking and context building, and definition-span symbol search.

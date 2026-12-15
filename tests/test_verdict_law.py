@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -291,12 +290,6 @@ def test_shipped_build_state_of_a_python_case():
     pyx = _case(path="src/a.pyx")
     assert _M._shipped_build_state(Path("."), pyx, "cdef int x\n", None,
                                    None, None) == ("none", "no_compile_step")
-
-
-@pytest.mark.skipif(shutil.which("php") is None, reason="no php on this machine")
-def test_php_lint_is_the_php_gate():
-    assert _M._php_lint("<?php\nfunction f() { return 1; }\n") == (True, "")
-    assert _M._php_lint("<?php\nfunction f( {\n") == (False, "php_lint_failed")
 
 
 def test_run_registered_tests_reads_the_suite(tmp_path, monkeypatch):

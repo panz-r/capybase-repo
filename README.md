@@ -414,7 +414,7 @@ obligations and concrete counterexamples. During the s29 evaluation this
 check ran non-enforcing on 752 eligible flows; two cases would have been
 rejected if semantic enforcement had been enabled (2/752, 0.27%).
 Semantic enforcement remained disabled for s29. Probe support currently
-covers Python, C/C++, and capability-gated PHP. Rust semantic probing is
+covers Python and C/C++. Rust semantic probing is
 currently disabled because single-file compilation is too noisy without
 crate context. The behavioral framing and targeted-test perspective
 behind this layer were influenced in part by **sMerge** (see

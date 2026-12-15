@@ -27,10 +27,10 @@ def _mask_strings_and_comments(text: str, language: str | None = None) -> str:
     ``string_char=" "`` preserves this function's historical space-replacement
     output so callers' behavior is byte-identical.
 
-    Note: ``language="php"`` selects the masker's BOTH-comment-styles mode
-    (``//``/``/* */`` AND ``#``) — the right choice for a language-agnostic
-    scanner that must survive python ``#`` comments and rust/c ``//`` comments
-    in one pass.
+    Note: ``string_lexer.MIXED_LINE_COMMENTS`` selects the masker's
+    both-comment-styles reading (``//``/``/* */`` AND ``#``) — the right
+    choice for a language-agnostic scanner that must survive python ``#``
+    comments and rust/c ``//`` comments in one pass.
     """
     from capybase.adapters.string_lexer import blank_strings_and_comments
     return blank_strings_and_comments(text, language, string_char=" ")

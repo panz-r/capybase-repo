@@ -170,7 +170,7 @@ def test_brace_languages_have_correct_comment_prefix():
     That silently broke comment-line detection in consensus/context-building."""
     brace_langs = (
         "rust", "javascript", "typescript", "go", "java",
-        "c", "cpp", "csharp", "kotlin", "swift", "scala", "dart", "php",
+        "c", "cpp", "csharp", "kotlin", "swift", "scala", "dart",
     )
     for lang in brace_langs:
         a = adapter_for(lang)
@@ -719,7 +719,9 @@ def test_r39_find_definition_span_fallback_no_false_match_on_call():
 def test_catalog_extension_map_matches_historical_literal():
     """The derived EXTENSION_TO_LANGUAGE must equal the hand-maintained literal
     it replaced — proves the catalog migration didn't drop or re-map an
-    extension. If this fails, a LanguageSpec entry's ``extensions`` is wrong."""
+    extension. If this fails, a LanguageSpec entry's ``extensions`` is wrong.
+    The PHP entry left with the language's handling: a ``.php`` path names
+    no language."""
     from capybase.adapters.language import EXTENSION_TO_LANGUAGE
     historical = {
         ".py": "python", ".rb": "ruby",
@@ -729,7 +731,7 @@ def test_catalog_extension_map_matches_historical_literal():
         ".c": "c", ".h": "c", ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp",
         ".hpp": "cpp", ".hh": "cpp", ".cs": "csharp", ".kt": "kotlin",
         ".kts": "kotlin", ".swift": "swift", ".scala": "scala",
-        ".dart": "dart", ".php": "php", ".sh": "shell", ".bash": "shell",
+        ".dart": "dart", ".sh": "shell", ".bash": "shell",
         ".json": "json", ".yaml": "yaml", ".yml": "yaml", ".toml": "toml",
         ".md": "markdown",
     }

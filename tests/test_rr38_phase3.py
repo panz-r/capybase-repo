@@ -137,22 +137,24 @@ def test_rr38_33_census_counts_on_physical_axis():
         assert unreadable == 0                       # pre-fix: 1
 
 
-def test_rr38_15_walk_knows_phps_hash_comments():
-    """Red pre-fix: the walk's hash leg was `not slash` — PHP (a BOTH
-    styles language) had every `#` comment INVISIBLE to the
-    collectors, and the `//` inside the URL of a `#` comment opened a
-    PHANTOM slash comment mid-prose (the wrapper already knew both
-    laws; RF-751's one table lands them for both paths)."""
+def test_rr38_15_walk_knows_the_mixed_readings_hash_comments():
+    """Red pre-fix: the walk's hash leg was `not slash` — under the
+    both-styles reading (then reached through a language, now the
+    masker's own) every `#` comment was INVISIBLE to the collectors,
+    and the `//` inside the URL of a `#` comment opened a PHANTOM
+    slash comment mid-prose (the wrapper already knew both laws;
+    RF-751's one table lands them for both paths)."""
     from capybase.adapters.string_lexer import (
-        blank_strings_and_comments, enumerate_comment_spans)
-    text = "# see https://example.com/x\n$y;\n"
-    spans = enumerate_comment_spans(text, "php")
+        MIXED_LINE_COMMENTS, blank_strings_and_comments,
+        enumerate_comment_spans)
+    text = "# see https://example.com/x\ny;\n"
+    spans = enumerate_comment_spans(text, MIXED_LINE_COMMENTS)
     assert len(spans) == 1                        # pre-fix: zero hash
     #                                              spans + one PHANTOM
     assert spans[0][0] == 0 and spans[0][1] == 27
     assert spans[0][2].startswith("# see")
-    masked = blank_strings_and_comments(text, "php")
-    assert masked == " " * 27 + "\n$y;\n"        # the two views agree
+    masked = blank_strings_and_comments(text, MIXED_LINE_COMMENTS)
+    assert masked == " " * 27 + "\ny;\n"        # the two views agree
     # Control: python (Family B) keeps its hash leg, no slash leg.
     py = "# note\nx = 1 // not a comment in py\n"
     assert enumerate_comment_spans(py, "python") == [(0, 6, "# note")]

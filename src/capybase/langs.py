@@ -45,7 +45,7 @@ def has_structural_tooling(language: str | None) -> bool:
 #: Languages the language-structural gates cover (brace balance, the parse
 #: sanity checks). Their file suffixes, read from the language catalog, are
 #: what ``verification.structural_gate_applies`` admits. The catalog also
-#: parses ruby, csharp, kotlin, swift, scala, dart and php as brace or
+#: parses ruby, csharp, kotlin, swift, scala and dart as brace or
 #: indentation families for the generic parser — they are not supported
 #: languages, and no structural gate covers them.
 STRUCTURAL_GATE_LANGUAGES = (

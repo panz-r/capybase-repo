@@ -94,18 +94,24 @@ def _lang_splices_line_continuation(lang: str | None) -> bool:
     return (lang or "").strip().lower() in _LINE_CONTINUATION_LANGS
 
 
+#: Not a language: the masker's reading for a text written in several
+#: languages at once — a repository's test files, a manifest beside code
+#: — where BOTH ``//`` and ``#`` open a line comment. The seats that read
+#: such a text pass this where a language goes.
+MIXED_LINE_COMMENTS = "mixed-line-comments"
+
 #: RF-751: ONE comment-style table. The blanker wrapper AND the walk
-#: both read this, so a new comment law lands ONCE — RR38-15 (PHP's
-#: hash comments) and RR38-16 (the C/C++ ``\\`` line-continuation) were
-#: the second and third laws the wrapper learned and the walk never
-#: did; RR36-09's canonicalization was the first. Returns
+#: both read this, so a new comment law lands ONCE — RR38-16 (the C/C++
+#: ``\\`` line-continuation) was the second law the wrapper learned and
+#: the walk never did; RR36-09's canonicalization was the first. Returns
 #: ``(slash_comments, hash_comments, line_continuation)``.
 def comment_style_table(lang: str | None) -> tuple[bool, bool, bool]:
-    slash = _lang_uses_slash_comments(lang)
-    # PHP uses BOTH ``//`` and ``#`` as line comments; every other
-    # language uses exactly one style (Family A → ``//``, Family B →
-    # ``#``).
-    hash_c = (not slash) or (lang or "").strip().lower() == "php"
+    slash_lang = _lang_uses_slash_comments(lang)
+    mixed = (lang or "").strip().lower() == MIXED_LINE_COMMENTS
+    # Every language uses exactly one style (Family A → ``//``, Family B
+    # and unknown text → ``#``); the mixed reading uses both.
+    slash = slash_lang or mixed
+    hash_c = (not slash_lang) or mixed
     line_cont = _lang_splices_line_continuation(lang)
     return slash, hash_c, line_cont
 
@@ -987,11 +993,8 @@ def _walk_string_comment_states(
         from capybase.langs import canonical_language
         lang = canonical_language(lang)
     n = len(text)
-    # RF-751: the ONE comment-style table — RR38-15 (the walk's hash
-    # leg was bare `not slash`, so PHP's `#` comments were invisible
-    # to every collector and the `//` inside a URL in a `#` comment
-    # opened a PHANTOM span) and RR38-16 (the walk closed a line
-    # comment at EVERY newline, so a `\`-continued `//` comment was
+    # RF-751: the ONE comment-style table — RR38-16 (the walk closed a
+    # line comment at EVERY newline, so a `\`-continued `//` comment was
     # two spans in the ledger view while the mask blanked both lines).
     slash, hash_c, line_cont = comment_style_table(lang)
     st = _LexState()

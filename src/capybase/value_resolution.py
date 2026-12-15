@@ -489,7 +489,7 @@ _PY_LANGS = _lang_any_of("python")
 #: Languages routed to the regex-based Family-A classifier (brace-delimited).
 _A_LANGS = _lang_any_of(
     "rust", "javascript", "typescript", "go", "java",
-    "c", "cpp", "csharp", "kotlin", "swift", "scala", "dart", "php",
+    "c", "cpp", "csharp", "kotlin", "swift", "scala", "dart",
 )
 
 

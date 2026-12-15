@@ -111,14 +111,14 @@ def test_prepare_loop_rides_the_trial_row_at_the_choke_point():
     # construction CANNOT see the diag — even when it is already set
     # (the pre-fix law, live-disproved: the stamp raced the prepare)
     mod._PREPARE_DIAG["case-x"] = {"loop_killed": True, "timed_out": True}
-    res = mod.CaseResult(id="case-x", language="php", dataset="php-history")
+    res = mod.CaseResult(id="case-x", language="c", dataset="php-history")
     out = mod._stamp_row(res)
     assert out.prepare_loop is False
     # the post-execution read is the honest one
     mod._stamp_prepare_loop(out)
     assert out.prepare_loop is True
     clean = mod._stamp_prepare_loop(mod.CaseResult(
-        id="case-y", language="php", dataset="php-history"))
+        id="case-y", language="c", dataset="php-history"))
     assert clean.prepare_loop is False
     # WIRING: the choke point exists and every row passes through it
     src = Path(mod.__file__).read_text()
@@ -131,7 +131,7 @@ def test_prepare_loop_rides_the_trial_row_at_the_choke_point():
     # the rehydration path: a prior row carrying the field loads back
     fields = mod.CaseResult.__dataclass_fields__
     assert "prepare_loop" in fields
-    row = {"id": "case-x", "language": "php", "dataset": "php-history",
+    row = {"id": "case-x", "language": "c", "dataset": "php-history",
            "prepare_loop": True}
     back = mod.CaseResult(**{k: v for k, v in row.items()
                              if k in fields})

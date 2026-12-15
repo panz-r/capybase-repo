@@ -28,7 +28,7 @@ are written to ``extracted-testdata/rebase-scenarios/`` (gitignored,
 clean-skip-when-empty, same contract as the realworld cases).
 
 CLI: ``python scripts/mine_rebase_scenarios.py --dataset {id|all}
---max-scenarios N --language {rust|python|c|cpp|php|all} (RR51-12)``.
+--max-scenarios N --language {rust|python|c|cpp|all} (RR51-12)``.
 """
 
 from __future__ import annotations
@@ -612,14 +612,12 @@ def process(
     # RR46-46: the extension map matches the LOADER's language
     # classification — "c" includes .h (header-only conflict scenarios
     # count as c downstream; the old .c-only map silently dropped
-    # them), and php is a real mapping (the old None mined ALL
-    # languages under --language php)
+    # them).
     _EXTS = {"rust": (".rs",), "python": (".py",), "c": (".c", ".h"),
              # RR47-27: .hh joins the loader's own cpp set
              # (rebase_scenario_loader counts .hh as cpp — the gap
              # silently dropped header-only scenarios)
-             "cpp": (".cpp", ".cc", ".cxx", ".hpp", ".hh"),
-             "php": (".php",)}
+             "cpp": (".cpp", ".cc", ".cxx", ".hpp", ".hh")}
     ext = _EXTS.get(language)
     written = 0
     # RR49-04 (the swap-back, RF-935's completion): sweep LAST run's
@@ -695,13 +693,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--min-commits", type=int, default=DEFAULT_MIN_COMMITS,
                    help=f"min source-side commits to keep a scenario (default {DEFAULT_MIN_COMMITS})")
     p.add_argument("--language", default="rust",
-                   choices=["rust", "python", "c", "cpp", "php", "all"],
+                   choices=["rust", "python", "c", "cpp", "all"],
                    help="filter scenarios by conflict-file language (default rust). "
-                        "php: the cap-40 re-mine's find — RR47-27 fixed the "
-                        "unmapped-value class in the FETCH script's twin gate; "
-                        "this one never got it, and guzzle/symfony died rc=2 "
-                        "(argparse) while _EXTS carried the real php mapping "
-                        "the whole time.")
+                        "The choices are enforced: an unmapped value used to "
+                        "mine ALL languages silently.")
     p.add_argument("--list", action="store_true", help="list registered datasets and exit")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)

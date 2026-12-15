@@ -677,7 +677,7 @@ from capybase.langs import any_of as _lang_any_of
 _MASKING_LANGUAGES = _lang_any_of(
     "rust", "python", "javascript", "typescript", "go",
     "c", "cpp", "java", "kotlin", "swift", "scala", "dart",
-    "csharp", "php",
+    "csharp",
 )
 
 

@@ -298,7 +298,7 @@ def _normalize_cpp_lint(text: str, lang: str | None = None) -> str:
 #: markdown: a paragraph break IS content). Unknown/None declines
 #: (no assumed syntax — the no-assumed-syntax principle).
 _WS_EQUIV_LANGUAGES = _lang_any_of(
-    "c", "cpp", "rust", "php", "go", "java", "javascript", "typescript",
+    "c", "cpp", "rust", "go", "java", "javascript", "typescript",
 )
 
 #: Degenerate-fragment floor: a token-equal match under 8 tokens is a
@@ -3357,7 +3357,7 @@ _TEXT_VALUE_MAX_LINES = 8
 
 _CODE_LANGUAGES_FOR_TEXT_RULE = _lang_any_of(
     "python", "rust", "javascript", "typescript", "go", "java",
-    "c", "cpp", "csharp", "kotlin", "swift", "scala", "dart", "php",
+    "c", "cpp", "csharp", "kotlin", "swift", "scala", "dart",
 )
 
 
@@ -3683,7 +3683,7 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
 
     Fires when ALL hold:
     - The conflict's language is NOT a code language (python/rust/js/ts/go/
-      java/c/cpp/csharp/kotlin/swift/scala/dart/php). Markdown, text, yaml,
+      java/c/cpp/csharp/kotlin/swift/scala/dart). Markdown, text, yaml,
       tol, and None (unknown) qualify — these are prose/config where a value
       bump is a safe deterministic pick.
     - Each side (base/current/replayed) is ≤ :data:`_TEXT_VALUE_MAX_LINES` lines
@@ -4354,7 +4354,7 @@ def _try_text_additive_union(unit, current: str, replayed: str) -> str | None:
         return None  # code file — the code rules own it
     # The gates' suffixes are not the whole of "code". A language the value
     # rules class as code (`_CODE_LANGUAGES_FOR_TEXT_RULE`) that no
-    # structural gate covers — PHP, Kotlin, C# and their like, none of them
+    # structural gate covers — Kotlin, C# and their like, none of them
     # supported languages — is still no place for a changelog's union: both
     # sides' additions were spliced into one buffer as if they were entries.
     if getattr(unit, "language", None) in _CODE_LANGUAGES_FOR_TEXT_RULE:

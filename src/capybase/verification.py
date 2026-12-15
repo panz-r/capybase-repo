@@ -3110,7 +3110,7 @@ def _strip_strings_comments(text: str, language: str | None = None) -> list[str]
     (:func:`_try_balance_braces`) so the two agree on what counts as a brace.
     Masks strings FIRST so a comment marker or brace inside a string is hidden;
     strips only the language-correct comment marker (``//`` for brace langs,
-    ``#`` for Python/Ruby, both for PHP).
+    ``#`` for Python/Ruby).
     """
     return _mask_strings_and_comments(text, language).split("\n")
 

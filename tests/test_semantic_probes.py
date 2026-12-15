@@ -92,27 +92,20 @@ def test_the_language_checkers_table():
     as an import-time script), c/cpp via cc/c++
     -fsyntax-only (parse-level acceptance; out-of-tree
     includes fail identically on all four versions — uniform
-    errors stay honest AGREEDs), php -l capability-gated,
-    rust recorded-out (single-file rustc is uniform-error
+    errors stay honest AGREEDs), rust recorded-out (single-file rustc is uniform-error
     noise — the harness's own finding)."""
     from capybase.semantic_probes import select_step_probe
     # python unchanged
     (probe, reason) = select_step_probe({"f.py": 1})
     assert probe[0] == "f.py" and probe[2] == "file_import"
     assert probe[1][1:] == ("f.py",) and reason == ""
-    # c/cpp/php parse checkers, sorted-first precedence
+    # c/cpp parse checkers, sorted-first precedence
     (probe, _) = select_step_probe({"z.py": 1, "a.c": 1})
     assert probe == ("a.c", ("cc", "-fsyntax-only", "a.c"),
                      "file_parse")
     (probe, _) = select_step_probe({"m.hpp": 1, "b.cpp": 1})
     assert probe[0] == "b.cpp" and probe[1] == (
         "c++", "-fsyntax-only", "b.cpp")
-    (probe, reason) = select_step_probe({"x.php": 1})
-    # php is capability-gated: the argv where php exists, the
-    # NAMED decline where it does not (this box: absent)
-    assert (probe is not None
-            and probe[1] == ("php", "-l", "x.php")) or \
-           (probe is None and "php not available" in reason)
     # rust declines by name (recorded-out)
     (probe, reason) = select_step_probe({"f.rs": 1})
     assert probe is None and "rust" in reason
@@ -139,26 +132,26 @@ def test_the_capability_decline_is_named(monkeypatch):
 
 def test_rr16_03_missing_checker_falls_through_to_next_candidate():
     """RR16-03: the old selection checked ONLY sorted(covered)[0]'s
-    binary — an alphabetically-earlier file whose interpreter was
-    missing (php) starved a perfectly probe-able .py sibling (probe
-    pre-fix with which() monkeypatched: (None, 'php not available for
-    api/client.php')). Candidates are iterated until an available
-    checker is found; only genuine exhaustion declines."""
+    binary — an alphabetically-earlier file whose compiler was
+    missing starved a perfectly probe-able .py sibling. Candidates
+    are iterated until an available checker is found; only genuine
+    exhaustion declines."""
     from unittest import mock
     import capybase.semantic_probes as sp
 
     with mock.patch.object(
             sp._shutil, "which",
-            lambda b: None if b == "php" else f"/usr/bin/{b}"):
+            lambda b: None if b == "cc" else f"/usr/bin/{b}"):
         probe, reason = sp.select_step_probe(
-            {"api/client.php": 1, "scripts/worker.py": 1})
+            {"api/client.c": 1, "scripts/worker.py": 1})
         assert probe == ("scripts/worker.py",
                          (sp._sys.executable, "scripts/worker.py"),
                          "file_import")
         assert reason == ""
         # every candidate's checker missing -> the named exhaustion
-        probe2, reason2 = sp.select_step_probe({"only.php": 1})
+        probe2, reason2 = sp.select_step_probe({"only.c": 1})
         assert probe2 is None and "no candidate's checker" in reason2
     # with everything present, the sorted-first candidate still wins
-    probe3, _ = sp.select_step_probe({"a.php": 1, "b.py": 1})
-    assert probe3[0] == "a.php"
+    with mock.patch.object(sp._shutil, "which", lambda b: f"/usr/bin/{b}"):
+        probe3, _ = sp.select_step_probe({"a.c": 1, "b.py": 1})
+    assert probe3[0] == "a.c"

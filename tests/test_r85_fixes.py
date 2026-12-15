@@ -127,13 +127,14 @@ def test_a_degenerate_splinter_declines():
     assert _try_ws_equivalent_sides("{ x\n", "{\nx\n", lang="cpp") is None
 
 
-def test_rust_and_php_are_in_scope():
-    """The brace family beyond cpp: rust/php layouts collapse too."""
+def test_rust_and_go_are_in_scope():
+    """The brace family beyond cpp: rust and go layouts collapse too. The
+    rule tokenizes; it does not parse, so one text serves both."""
     from capybase.structural_resolver import _try_ws_equivalent_sides
     cur = "let x = foo(a, b);\nlet y = bar(c);\n"
     rep = "let  x  =  foo( a , b ) ;\n\nlet y=bar(c);\n"
     assert _try_ws_equivalent_sides(cur, rep, lang="rust") == cur
-    assert _try_ws_equivalent_sides(cur, rep, lang="php") == cur
+    assert _try_ws_equivalent_sides(cur, rep, lang="go") == cur
 
 
 # ---------------------------------------------------------------- fix 2

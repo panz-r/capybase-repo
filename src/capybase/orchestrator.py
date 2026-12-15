@@ -6365,7 +6365,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         candidate NOW (post-repair). v1's probes: the step's
         first conflicted file with a LANGUAGE CHECKER (S29-377:
         python as an import-time script — unchanged; c/cpp via
-        cc/c++ -fsyntax-only; php -l capability-gated; rust
+        cc/c++ -fsyntax-only; rust
         recorded-out) PLUS L0 — SA4's
         discovered existing tests for the step (S29-346b: the
         corpus's one imperfect resolution diverged in a TEST
@@ -6406,7 +6406,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # selection declined every non-python dataset — the
             # corpus's newest flights sat outside the shadow's
             # denominator; python unchanged, c/cpp via
-            # -fsyntax-only, php -l capability-gated, rust
+            # -fsyntax-only, rust
             # recorded-out). The decline reasons ride the skip
             # event verbatim.
             from capybase.semantic_probes import (

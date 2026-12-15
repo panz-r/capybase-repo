@@ -102,10 +102,11 @@ def import_insert_at(lines: list[str]) -> int:
     # rest of the file (no depth==0 anchor: the fallback landed the
     # injection at the top of the file), and a comment inside a
     # multiline import group kept opens > 0 and walked the insertion
-    # to EOF. "php" selects the masker's BOTH-comment-styles mode
-    # (# and //) — the seat is language-agnostic. The import regex and
-    # the meta scan below read the RAW lines (they must SEE #include,
+    # to EOF. The masker's mixed-comment reading selects its both-styles
+    # mode (# and //) — the seat is language-agnostic. The import regex
+    # and the meta scan below read the RAW lines (they must SEE #include,
     # #[...], and docstrings); only the counting rides the mask.
+    from capybase.adapters.string_lexer import MIXED_LINE_COMMENTS
     from capybase.brace_utils import masked_lines as _masked_lines
     # RR34-14: the masks align with THIS function's `lines` 1:1 —
     # masked_lines indexes text.split("\n"), and a caller handing
@@ -115,10 +116,10 @@ def import_insert_at(lines: list[str]) -> int:
     # terminator before the join; the mask keeps cross-line state.
     _joined = "\n".join(l[:-1] if l.endswith("\n") else l
                         for l in lines)
-    mlines = _masked_lines(_joined, "php")
-    # the include arm reads the CPP mask — php masks '#' comments,
-    # so a REAL '#include' went blank and the anchor arm never fired
-    # (the insert fell to the meta region, past trailing blanks);
+    mlines = _masked_lines(_joined, MIXED_LINE_COMMENTS)
+    # the include arm reads the CPP mask — the mixed mask blanks '#'
+    # comments, so a REAL '#include' went blank and the anchor arm never
+    # fired (the insert fell to the meta region, past trailing blanks);
     # cpp masks /* */ and // interiors only: a decorative include
     # inside a block comment is blank, a real one survives.
     _cpplines = _masked_lines(_joined, "cpp")
@@ -137,7 +138,7 @@ def import_insert_at(lines: list[str]) -> int:
         # scope in depth, not indent).
         # RR34-14: the anchor arms read the MASKS — a decorative
         # include inside a block comment (cpp-masked blank) or an
-        # import named inside a comment/string (php-masked blank)
+        # import named inside a comment/string (masked blank)
         # never binds the anchor (the insert landed INSIDE the
         # comment; the reparse rejects, the ladder cites the wrong
         # root); the include spelling takes the membership law's
@@ -197,7 +198,7 @@ def import_insert_at(lines: list[str]) -> int:
         # docstring leg above).
         _mln = mlines[i] if i < len(mlines) else ln
         # S30-114b preserved: a '#[' outer attribute BREAKS the scan
-        # — its php-masked blank must not ride the meta region (the
+        # — its masked blank must not ride the meta region (the
         # masked-blank leg defers to the raw '#' law, which excludes
         # '#[').
         if ((s.startswith("#") and not s.startswith("#["))

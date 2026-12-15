@@ -129,11 +129,11 @@ def test_text_union_declines_a_language_the_value_rules_call_code():
     buffer — the shape the rule has for changelogs — on source."""
     from types import SimpleNamespace
     from capybase.structural_resolver import _try_text_additive_union
-    base = "<?php\nfunction a() {}\n"
-    cur = base + "function b() {}\n"
-    rep = base + "function c() {}\n"
+    base = "class A\n\n\n"
+    cur = base + "fun b() {}\n"
+    rep = base + "fun c() {}\n"
     unit = SimpleNamespace(
-        path="src/app.php", language="php",
+        path="src/App.kt", language="kotlin",
         base=SimpleNamespace(text=base),
         current=SimpleNamespace(text=cur),
         replayed=SimpleNamespace(text=rep))
@@ -159,7 +159,7 @@ def test_an_unsupported_language_gets_no_structural_gate():
     """The catalog parses other languages as brace families for the generic
     parser. They are not supported languages, and no structural gate
     covers them."""
-    for ext in (".php", ".kt", ".cs", ".rb", ".swift", ".scala", ".dart"):
+    for ext in (".kt", ".cs", ".rb", ".swift", ".scala", ".dart"):
         assert structural_gate_applies(f"src/a{ext}") is False, ext
 
 

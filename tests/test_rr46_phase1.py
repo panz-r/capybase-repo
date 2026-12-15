@@ -419,7 +419,7 @@ def test_rr46_39_41_45_46_48_pipeline_laws():
     """The clone registry single-sourced (jsonc/fmt resolve through the
     corpus map); read_manifest's element belt; both synthetic mints
     carry terminal_reason + infra; the miner's language map matches the
-    loader's classification (c includes .h; php maps); the tar filter
+    loader's classification (c includes .h; cpp includes .hh); the tar filter
     pinned."""
     import importlib.util
     import sys
@@ -452,7 +452,7 @@ def test_rr46_39_41_45_46_48_pipeline_laws():
     # BOTH mints at BOTH seats and fail on regex rot
     mine = (REPO / "scripts" / "mine_rebase_scenarios.py").read_text()
     assert '"c": (".c", ".h")' in mine
-    assert '"php": (".php",)' in mine
+    assert '"cpp": (".cpp", ".cc", ".cxx", ".hpp", ".hh")' in mine
     fetch = (REPO / "scripts" / "fetch_mergeconflict_datasets.py").read_text()
     assert 'filter="data"' in fetch
 

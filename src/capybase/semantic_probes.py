@@ -10,8 +10,7 @@ under a borrowed class label.
 THE STEP PROBE (SA21): the step's own conflicted file, run as an
 import-time probe. Its selection is LANGUAGE-AWARE (S29-377): python
 runs the file as an import-time script, C and C++ parse through
-cc/c++ -fsyntax-only, PHP through php -l where the binary exists (an
-absent one is a NAMED decline); Rust is recorded out.
+cc/c++ -fsyntax-only; Rust is recorded out.
 
 The generators and the ranking this module was named for — eight
 generators of declared surface material, the surface records they read,
@@ -167,9 +166,7 @@ class ProbeSpec:
 #: -fsyntax-only (parse-level acceptance — a merge that breaks
 #: syntax diverges; includes outside the tree fail IDENTICALLY
 #: on all four versions, so uniform errors stay honest
-#: AGREEDs, never false witnesses); PHP via php -l,
-#: capability-gated (an absent binary is a NAMED decline, not
-#: a garbage rc-127 probe). RUST IS RECORDED-OUT: single-file
+#: AGREEDs, never false witnesses). RUST IS RECORDED-OUT: single-file
 #: rustc fails for era-independent reasons (extern crates,
 #: ``use crate::`` — the live harness's own finding), so a
 #: single-file rust probe would be uniform-error noise; the
@@ -187,7 +184,6 @@ _STEP_CHECKERS: dict = {
     ".cc": (("c++", "-fsyntax-only"), "file_parse"),
     ".cxx": (("c++", "-fsyntax-only"), "file_parse"),
     ".hpp": (("c++", "-fsyntax-only"), "file_parse"),
-    ".php": (("php", "-l"), "file_parse"),
 }
 
 
@@ -210,13 +206,13 @@ def select_step_probe(units_by_path) \
             covered.append(path)
     if not covered:
         return None, ("no probe surface in the step (no "
-                      ".py/.c/.cpp/.php file; rust is "
+                      ".py/.c/.cpp file; rust is "
                       "recorded-out — the single-file rustc "
                       "probe is uniform-error noise)")
     # RR16-03: iterate the (sorted) candidates until one's checker is
     # AVAILABLE — the old first-candidate-only check starved steps with
     # a valid .py file whenever an alphabetically-earlier file's
-    # interpreter (php, c++) was missing on the host.
+    # compiler (c++) was missing on the host.
     for probe_file in sorted(covered):
         prefix, input_class = _STEP_CHECKERS[
             f".{probe_file.rsplit('.', 1)[-1].lower()}"]

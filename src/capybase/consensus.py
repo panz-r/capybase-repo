@@ -51,10 +51,7 @@ def _strip_trailing_comment(line: str, *, language: str | None = None) -> str:
     from capybase.adapters.abstract_parser import _lang_is_family_a
     is_family_a = _lang_is_family_a(language)
     slash_is_comment = is_family_a
-    # PHP is a Family-A (brace) language but supports BOTH ``//`` and ``#`` line
-    # comments — without this, ``#`` comments survived normalization while
-    # ``//`` comments were stripped (inconsistent clustering).
-    hash_is_comment = (not is_family_a) or language == "php"
+    hash_is_comment = not is_family_a
     # Find the FIRST comment marker in the blanked line that is preceded by
     # whitespace (a trailing comment) — not inside a string (which is now blanked).
     # RR39-86: a comment directly ADJACENT to punctuation

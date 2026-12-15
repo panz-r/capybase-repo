@@ -108,23 +108,37 @@ def test_the_env_isolates_config_but_carries_identity(monkeypatch):
     assert env["GIT_COMMITTER_EMAIL"] == "miner@capybase.invalid"
 
 
-def test_the_language_gate_accepts_php(monkeypatch, capsys):
-    """The cap-40 re-mine's twin-gate find (2026-11-20): RR47-27 fixed
-    the unmapped-value class in the FETCH script's --language choices;
-    the scenario miner's own gate never got it — guzzle/symfony died
-    rc=2 (argparse) while _EXTS carried the real php mapping the whole
-    time. Parent-RED: the same argv exits 2."""
+def test_the_language_gate_accepts_every_language_its_map_carries(monkeypatch):
+    """The extension map and the parser's choices are two hand-kept lists
+    in one script, and they drifted once: a language the map carried was
+    missing from the choices, so a run naming it died in the parser while
+    the map held its real mapping. Every mapped language is an accepted
+    choice, and so is ``all``, which needs no mapping."""
+    import ast
     import contextlib
     import io
-    import importlib.util
-    import sys
-    from pathlib import Path
-    spec = importlib.util.spec_from_file_location(
-        "miner_php_gate", REPO / "scripts" / "mine_rebase_scenarios.py")
-    M = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, "miner_php_gate", M)
-    spec.loader.exec_module(M)
-    with contextlib.redirect_stdout(io.StringIO()):
-        rc = M.main(["--dataset", "guzzle-history", "--language", "php",
-                     "--list"])
-    assert rc == 0
+    source = (REPO / "scripts" / "mine_rebase_scenarios.py").read_text()
+    mapped = choices = None
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "_EXTS"
+                for target in node.targets):
+            mapped = set(ast.literal_eval(node.value))
+        if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_argument" and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value == "--language"):
+            listed = [ast.literal_eval(kw.value) for kw in node.keywords
+                      if kw.arg == "choices"]
+            assert len(listed) == 1
+            choices = set(listed[0])
+    assert mapped, "the miner's extension map was not found"
+    assert choices, "the miner's --language choices were not found"
+    assert mapped <= choices, mapped - choices
+    assert "all" in choices
+    M = _miner_module(monkeypatch)
+    for language in sorted(mapped):
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = M.main(["--dataset", "all", "--language", language, "--list"])
+        assert rc == 0, language

@@ -4502,7 +4502,7 @@ def declaration_line_index(lines: list[str], lang: str | None = None) -> int:
     in the "body", and every decorated rename went invisible to all three
     rename cores. The position is re-derived from the element's own SHAPE:
     leading decorators/annotations (with bracket-balanced continuation),
-    Rust/PHP ``#[...]`` attributes, C# ``[...]`` attribute lines, comment
+    Rust ``#[...]`` attributes, C# ``[...]`` attribute lines, comment
     lines and blank lines are skipped. 0 when nothing is skipped — and when
     everything would be (no declaration found: today's first-line read)."""
     from capybase.langs import canonical_language

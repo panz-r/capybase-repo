@@ -798,7 +798,7 @@ def _is_continuation_shaped(side_text: str, language: str) -> bool:
     languages; always False elsewhere (prose/config sides never hit this).
     """
     if language not in ("c", "cpp", "c++", "rust", "java", "javascript",
-                        "typescript", "go", "swift", "kotlin", "scala", "dart", "php"):
+                        "typescript", "go", "swift", "kotlin", "scala", "dart"):
         return False
     for raw in side_text.split("\n"):
         line = raw.strip()

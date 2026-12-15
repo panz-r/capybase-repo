@@ -508,8 +508,8 @@ def _enclosing_container(lines: list[str], idx: int) -> str | None:
     (probe: a multi-line comment carrying '}' inside fn a bound
     the anchor to the outer impl; a '}' literal collapsed depth
     to 0 and read top-level — the None == None exclusive-drop).
-    "php" selects the masker's BOTH-comment-styles mode (# and //):
-    the seat serves python and brace languages in one pass."""
+    The masker's mixed-comment reading (# and //): the seat serves
+    python and brace languages in one pass."""
     if 0 <= idx < len(lines):
         line = lines[idx]
         curr_indent = len(line) - len(line.lstrip())
@@ -532,8 +532,9 @@ def _enclosing_container(lines: list[str], idx: int) -> str | None:
                         r"^\s*(?:def|class|async\s+def)\s+"
                         r"[A-Za-z_]\w*", prev):
                     return " ".join(prev.split())
+    from capybase.adapters.string_lexer import MIXED_LINE_COMMENTS
     from capybase.brace_utils import masked_lines as _masked_lines
-    mlines = _masked_lines("\n".join(lines), "php")
+    mlines = _masked_lines("\n".join(lines), MIXED_LINE_COMMENTS)
 
     def _mcount(j: int) -> int:
         mln = mlines[j] if j < len(mlines) else lines[j]

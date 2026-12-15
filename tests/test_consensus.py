@@ -665,18 +665,6 @@ def test_r39_normalize_preserves_blank_runs_in_strings():
     assert "\n\n\n" in out, f"internal blank lines collapsed; got {out!r}"
 
 
-def test_r39_php_hash_comments_stripped():
-    """r39 (MEDIUM): PHP supports BOTH ``//`` and ``#`` line comments, but the
-    Family-A classification set ``hash_is_comment = False`` for PHP, so ``#``
-    comments survived normalization (while ``//`` comments were stripped) —
-    inconsistent clustering."""
-    with_hash = '<?php\n$x = 1; # php comment\n?>'
-    clean = '<?php\n$x = 1;\n?>'
-    assert normalize(with_hash, "php") == normalize(clean, "php"), (
-        "PHP # comment not stripped → inconsistent clustering"
-    )
-
-
 # ---------------------------------------------------------------------------
 # RR-F-25 (REVIEW-REPORT): the content-free class never wins — and the
 # metrics stop lying.

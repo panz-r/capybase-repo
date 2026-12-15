@@ -2749,6 +2749,12 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                             if _up is not None:
                                 both_changed = set(topic_overlays) & set(_up)
                 if case.language == "php":
+                    # Two registered datasets (guzzle-history,
+                    # laravel-history) hold conflicts in PHP files and
+                    # carry this label from their mining. PHP is not a
+                    # language capybase handles — a `.php` path names
+                    # none — and nothing else branches on the label:
+                    # this arm is what lets their suites run.
                     # The repository's working view, not its distribution
                     # view (see _extract_full_tree).
                     _extract_full_tree(crate_source, archive_ref, repo)
@@ -6222,35 +6228,6 @@ def _decode(b) -> str:
     return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
 
 
-def _php_lint(text: str) -> "tuple[bool | None, str]":
-    """``php -l`` on a text: True when it parses, False when it does not,
-    None when no php is there to ask."""
-    import shlex as _shlex
-    import tempfile as _tempfile
-    try:
-        fd, path = _tempfile.mkstemp(suffix=".php", prefix="capy-lint-")
-    except Exception as exc:  # noqa: BLE001 — no file, no verdict
-        return None, f"lint_error: {type(exc).__name__}"
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        proc = _run_shell_tree(
-            f"php -l {_shlex.quote(path)}",
-            cwd=os.path.dirname(path) or ".", timeout=120)
-    except Exception as exc:  # noqa: BLE001 — a lint that could not run
-        return None, f"lint_error: {type(exc).__name__}"
-    finally:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-    if proc.returncode == 0:
-        return True, ""
-    if proc.returncode in (126, 127):
-        return None, "php_unavailable"
-    return False, "php_lint_failed"
-
-
 def _text_gate(repo: Path, case: Case, text: str, crate_source) -> "tuple[bool | None, str]":
     """Run the case's compile gate with ``text`` in the conflict's place.
 
@@ -6295,8 +6272,6 @@ def _text_gate(repo: Path, case: Case, text: str, crate_source) -> "tuple[bool |
         if proc.returncode in (126, 127):
             return None, "cargo_unavailable"
         return False, "cargo_check_failed"
-    if case.language == "php":
-        return _php_lint(text)
     return None, "no_compile_step"
 
 

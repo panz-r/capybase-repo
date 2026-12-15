@@ -1560,7 +1560,7 @@ _C_FAMILY_KEYWORDS = frozenset({
     # Control flow (shared across nearly all C-syntax languages).
     "if", "else", "for", "while", "do", "switch", "case", "default",
     "break", "continue", "return", "goto", "in", "of",
-    # Exception/try (Java/JS/PHP/Dart/...).
+    # Exception/try (Java/JS/Dart/...).
     "try", "catch", "finally", "throw", "throws",
     # Common primitives / literals.
     "true", "false", "null", "nil", "this", "super", "self",
@@ -1682,16 +1682,6 @@ def _build_reserved_keywords() -> None:
         "sync", "yield", "factory", "operator", "get", "set", "covariant",
         "dynamic", "Future", "Stream", "int", "double", "num", "bool", "String",
         "List", "Map", "Set", "void", "Null",
-    })
-
-    # PHP.
-    _RESERVED_KEYWORDS["php"] = _C_FAMILY_KEYWORDS | frozenset({
-        "function", "fn", "var", "const", "class", "interface", "trait", "enum",
-        "extends", "implements", "use", "namespace", "new", "clone", "instanceof",
-        "insteadof", "global", "public", "private", "protected", "static",
-        "abstract", "final", "readonly", "yield", "async", "await", "int",
-        "float", "bool", "string", "array", "object", "callable", "iterable",
-        "mixed", "never", "void", "null", "self", "parent", "echo", "print",
     })
 
 
@@ -1993,9 +1983,8 @@ def _blank_comments(text: str, language: str | None = None) -> str:
     the text all string literals are already blanked — there are no string-
     internal comment markers to mis-handle, and the canonical lexer (which is
     string-aware) agrees byte-for-byte with the former hand-rolled scan on such
-    input. Handles line comments (``#`` for Python/Ruby/PHP, ``//`` for brace
-    langs) and block comments (``/* ... */`` for brace langs); PHP uses both
-    ``//`` and ``#``.
+    input. Handles line comments (``#`` for Python/Ruby, ``//`` for brace
+    langs) and block comments (``/* ... */`` for brace langs).
     """
     from capybase.adapters.string_lexer import blank_comments
     return blank_comments(text, language)

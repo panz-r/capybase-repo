@@ -44,7 +44,7 @@ _COMMENT_LEADS = {
     "rust": _SLASH_COMMENTS, "go": _SLASH_COMMENTS, "java": _SLASH_COMMENTS,
     "javascript": _SLASH_COMMENTS, "typescript": _SLASH_COMMENTS,
     "csharp": _SLASH_COMMENTS, "kotlin": _SLASH_COMMENTS,
-    "swift": _SLASH_COMMENTS, "php": _SLASH_COMMENTS + ("#",),
+    "swift": _SLASH_COMMENTS,
     "python": ("#",), "ruby": ("#",), "shell": ("#",), "cmake": ("#",),
     "yaml": ("#",), "toml": ("#",), "perl": ("#",), "r": ("#",),
     "sql": ("--",), "lua": ("--",), "haskell": ("--",),

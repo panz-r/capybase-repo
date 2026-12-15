@@ -291,12 +291,10 @@ DATASETS: dict[str, Dataset] = {
         license="PHP-3.01", source_url="https://github.com/php/php-src",
         merge_limit=2000,
     ),
-    # R3's php-surfaced prerequisite (the pilot): php-history is the
-    # INTERPRETER'S OWN C TREE (all 150 cases anchor .c/.h — the php -l
-    # step probe can never select). guzzle is a PHP-APPLICATION repo
-    # (.php-dense, merged-PR history), so its conflicts anchor real
-    # .php files — the corpus surface the S29-377 php -l entry was
-    # built for. merge_limit modest for the pilot.
+    # php-history is the INTERPRETER'S OWN C TREE (all 150 cases anchor
+    # .c/.h). guzzle is a PHP-APPLICATION repo (.php-dense, merged-PR
+    # history), so its conflicts anchor real .php files — a language
+    # capybase does not handle. merge_limit modest for the pilot.
     # 418 cases from 120 merge commits, 2012 to 2026. 298 pass on their own
     # tree; the other 120 are in corpus/UNBUILDABLE.md.
     "guzzle-history": Dataset(
@@ -514,7 +512,6 @@ _EXT_LANG = {
     ".js": "javascript", ".ts": "typescript", ".go": "go", ".c": "c",
     ".cpp": "cpp", ".h": "c", ".hpp": "cpp", ".cs": "csharp", ".rb": "ruby",
     ".scala": "scala", ".kt": "kotlin", ".swift": "swift", ".m": "objc",
-    ".php": "php",
     # C++ extensions (Google style + others). Mostly relevant for the future
     # C++ corpus; pure-C repos use .c/.h exclusively.
     ".cc": "cpp", ".cxx": "cpp", ".hh": "cpp",
@@ -536,12 +533,7 @@ def classify_language(text: str, hint_path: str = "") -> str | None:
         ext = PurePosixPath(hint_path).suffix.lower()
         if ext in _EXT_LANG:
             return _EXT_LANG[ext]
-    # Content heuristics (ordered by distinctiveness). PHP first: the
-    # `<?php` open tag is the strongest marker in the set, and without
-    # it the haskell rule's weak ``data``/``where`` pair swallowed
-    # .php text (guzzle's misclassification — the R3 pilot's find).
-    if "<?php" in text:
-        return "php"
+    # Content heuristics (ordered by distinctiveness).
     if any(
         pat in text
         for pat in ("fn main(", "fn ", "pub fn ", "let mut ", "impl ", "use std::", "-> u32", "extern crate")
@@ -1060,7 +1052,6 @@ _SOURCE_EXTS = {
     ".rs",                            # rust
     ".c", ".h",                       # c
     ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".inl",  # c++
-    ".php",                           # php applications (R3's surfaced set)
 }
 
 
@@ -1564,11 +1555,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", action="store_true", help="list the dataset registry and exit")
     ap.add_argument(
         "--language", default="rust",
-        choices=["rust", "python", "c", "cpp", "php", "all"],
+        choices=["rust", "python", "c", "cpp", "all"],
         help="which language's conflicts to emit (default: rust). Use 'all' to "
              "emit every language (surveying a dataset). RR47-27: choices — "
-             "an unmapped value used to silently mine ALL languages (the old "
-             "php bug's shape on the unmapped tail).",
+             "an unmapped value used to silently mine ALL languages.",
     )
     ap.add_argument(
         "--limit", type=int, default=None,

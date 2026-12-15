@@ -19,6 +19,7 @@ Coverage required (each must hold for the migration to be behavior-preserving):
 from __future__ import annotations
 
 from capybase.adapters.string_lexer import (
+    MIXED_LINE_COMMENTS,
     blank_strings_and_comments,
     blank_strings,
     blank_comments,
@@ -398,17 +399,19 @@ def test_unterminated_block_comment_no_crash():
 
 
 # ---------------------------------------------------------------------------
-# PHP comment-style bugfix + comment-blanker delegation parity
+# Mixed comment-style reading + comment-blanker delegation parity
 # ---------------------------------------------------------------------------
 
 
-def test_php_blanks_both_hash_and_slash_comments():
-    """Regression: PHP uses BOTH ``//`` and ``#`` as line comments, but
-    ``blank_comments`` formerly treated PHP as slash-only (because
-    ``_lang_uses_slash_comments('php')`` is True), leaving ``#`` comments
-    unblanked. Both styles must now be blanked."""
-    src = "# php hash\n// php slash\ncode"
-    out = blank_comments(src, "php")
+def test_the_mixed_reading_blanks_both_hash_and_slash_comments():
+    """The mixed reading — a text written in several languages at once,
+    such as a repository's test files — has BOTH ``//`` and ``#`` as
+    line comments, and ``blank_comments`` blanks both. The seats that
+    read such a text formerly borrowed the reading of a language that
+    used both styles; a family-A language alone leaves ``#`` unblanked,
+    and that is what the mixed reading is for."""
+    src = "# a hash comment\n// a slash comment\ncode"
+    out = blank_comments(src, MIXED_LINE_COMMENTS)
     assert "#" not in out.split("\n")[0], f"hash comment not blanked: {out!r}"
     assert "//" not in out.split("\n")[1], f"slash comment not blanked: {out!r}"
     assert "code" in out.split("\n")[2]
@@ -427,7 +430,7 @@ def test_structural_blank_comments_matches_canonical_lexer():
         ("// slash comment\ncode", "rust"),
         ("/* block */ code", "rust"),
         ("/* multi\nline\nblock */ after", "rust"),
-        ("# php hash\n// php slash\ncode", "php"),
+        ("# a hash comment\n// a slash comment\ncode", MIXED_LINE_COMMENTS),
         ("// has \"quote\" inside", "rust"),
         ("# has \"quote\" inside", "python"),
         ("let a = \"str\"; // comment\nlet b = 2;", "rust"),
