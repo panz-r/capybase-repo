@@ -6064,7 +6064,7 @@ class ResolutionEngine:
                     self._one,
                     unit, context, prompt_text,
                     f"{base_version}{suffix}",
-                    temps[i] if i < len(temps) else temps[-1],
+                    temps[i],
                 )
                 for i, (prompt_text, suffix) in enumerate(variants)
             ]
