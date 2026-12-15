@@ -2581,77 +2581,6 @@ def _diff_overlay_paths(crate_source: Path, base_ref: str, tip_ref: str,
     return paths
 
 
-def _fetch_tree_blobs(crate_source: Path, tree_ref: str) -> int:
-    """Fetch, in one request, the contents ``tree_ref``'s tree needs and the
-    clone has not got. Returns how many they were.
-
-    The dataset clones are filtered (``blob:none``): they hold every commit
-    and every directory listing, and the contents only of the files a
-    mining run read. ``checkout-index`` then asks the remote for each
-    missing file on its own, about four a second, and writing a tree of a
-    few thousand files took half an hour.
-
-    What is absent is listed with ``rev-list`` over the tree alone, which
-    fetches nothing. Asking ``cat-file`` fetches every absent object on its
-    own, which is the fault being fixed. The request is the one git makes
-    for a missing object: negotiation off, and the ids on its input.
-    """
-    import subprocess as _sp
-    _git = ["git", "-C", str(crate_source)]
-
-    def _run(*args: str, stdin: bytes | None = None) -> bytes:
-        return _sp.run([*_git, *args], input=stdin, capture_output=True,
-                       check=True).stdout
-
-    listed = _run("rev-list", "--objects", "--missing=print",
-                  "--no-object-names", f"{tree_ref}^{{tree}}")
-    missing = [line[1:] for line in listed.splitlines()
-               if line.startswith(b"?")]
-    if not missing:
-        return 0
-    _run("-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin",
-         "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
-         "--filter=blob:none", "--quiet", "--stdin",
-         stdin=b"\n".join(missing) + b"\n")
-    return len(missing)
-
-
-def _extract_full_tree(crate_source: Path, tree_ref: str, repo: Path) -> None:
-    """Write every entry ``tree_ref`` tracks into ``repo``.
-
-    ``git archive`` leaves out what the repository's .gitattributes marks
-    ``export-ignore``: it builds the distribution view. symfony marks the
-    PHPUnit bridge, the Contracts tree and its component bridges that way,
-    and guzzle its sources and tests, so their trees arrived with 6,022 of
-    14,293 and 53 of 121 tracked files, and no suite of theirs could run
-    on what was left. A checkout from a temporary index writes the working
-    view a clone of the repository has. The clone is only read: its own
-    index is not touched. What the clone lacks of the tree is fetched
-    first, in one request (:func:`_fetch_tree_blobs`).
-    """
-    import subprocess as _sp
-    import tempfile as _tf
-    git_dir = _sp.run(
-        ["git", "-C", str(crate_source), "rev-parse", "--absolute-git-dir"],
-        capture_output=True, text=True, check=True).stdout.strip()
-    _fd, index = _tf.mkstemp(prefix="capy-index-")
-    os.close(_fd)
-    os.unlink(index)  # read-tree starts from no index
-    try:
-        _git = ["git", f"--git-dir={git_dir}", f"--work-tree={repo}"]
-        _env = {**os.environ, "GIT_INDEX_FILE": index}
-        _fetch_tree_blobs(crate_source, tree_ref)
-        _sp.run([*_git, "read-tree", tree_ref], env=_env, check=True,
-                capture_output=True)
-        _sp.run([*_git, "checkout-index", "-a", "-f"], env=_env, check=True,
-                capture_output=True)
-    finally:
-        try:
-            os.unlink(index)
-        except OSError:
-            pass
-
-
 def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None = None,
                           pre_merge_baseline: bool = False) -> None:
     """Build a git history that produces the case's conflict markers on disk.
@@ -2748,24 +2677,13 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                                 crate_source, _diff_base, upstream, _cp)
                             if _up is not None:
                                 both_changed = set(topic_overlays) & set(_up)
-                if case.language == "php":
-                    # Two registered datasets (guzzle-history,
-                    # laravel-history) hold conflicts in PHP files and
-                    # carry this label from their mining. PHP is not a
-                    # language capybase handles — a `.php` path names
-                    # none — and nothing else branches on the label:
-                    # this arm is what lets their suites run.
-                    # The repository's working view, not its distribution
-                    # view (see _extract_full_tree).
-                    _extract_full_tree(crate_source, archive_ref, repo)
-                else:
-                    archive = _sp.run(
-                        ["git", "-C", str(crate_source), "archive", archive_ref],
-                        capture_output=True, check=True,
-                    )
-                    # Extract the tar into the repo directory.
-                    _sp.run(["tar", "-xf", "-", "-C", str(repo)],
-                            input=archive.stdout, check=True)
+                archive = _sp.run(
+                    ["git", "-C", str(crate_source), "archive", archive_ref],
+                    capture_output=True, check=True,
+                )
+                # Extract the tar into the repo directory.
+                _sp.run(["tar", "-xf", "-", "-C", str(repo)],
+                        input=archive.stdout, check=True)
                 # the archived commit names the tree's submodules (the
                 # archive carries .gitmodules but no gitlinks)
                 _ARCHIVE_ANCHOR[case.id] = archive_ref

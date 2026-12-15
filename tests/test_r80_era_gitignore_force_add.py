@@ -83,7 +83,7 @@ def test_era_gitignored_anchor_materializes(tmp_path):
     crate, merge_sha = _fixture_crate(tmp_path)
     srv = "src/Guzzle/Service/ServiceBuilder.php"
     case = lev.Case(
-        id="fixture-history-0001", path=srv, language="php",
+        id="fixture-history-0001", path=srv, language="unknown",
         base="<?php\n// base\n", current="<?php\n// current\n",
         replayed="<?php\n// replayed\n",
         expected_resolved="<?php\n// merged\n",

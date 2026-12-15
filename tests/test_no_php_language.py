@@ -135,3 +135,15 @@ def test_no_case_of_the_two_datasets_is_left_on_disk():
     left = sorted(p.name for p in root.glob("*/*.json")
                   if p.name.startswith(("guzzle-history-", "laravel-history-")))
     assert not left, left
+
+
+def test_the_harness_has_one_materialization_for_every_family():
+    """The working-view checkout was written for the two datasets of PHP
+    files, whose trees the archive left without their sources and tests.
+    It left with them: a case's tree is the archive's, whatever its
+    language, and no branch reads a language the catalog does not have."""
+    module = _script("live_eval_realworld.py")
+    assert not hasattr(module, "_extract_full_tree")
+    assert not hasattr(module, "_fetch_tree_blobs")
+    source = (_SCRIPTS / "live_eval_realworld.py").read_text()
+    assert 'case.language == "php"' not in source
