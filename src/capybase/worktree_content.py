@@ -49,7 +49,15 @@ def worktree_content_sha(repo) -> "str | None":
             prefix="capybase-index-", dir=scratch_dir())
         try:
             os.close(fd)
-            shutil.copyfile(index, tmp)
+            # copy2, not copyfile: the copy carries the index's own
+            # modification time. git trusts a file whose size and time equal
+            # the values cached at its staging, and checks by content an
+            # entry cached at or after the index file's own time — the guard
+            # for a rewrite in the staging second. A copy stamped "now" is
+            # later than every entry, so the guard was lost on it and a
+            # same-length rewrite of the staging second read as the staged
+            # content.
+            shutil.copy2(index, tmp)
             env = {"GIT_INDEX_FILE": tmp}
             _git(repo, "add", "-u", "--", ".", env=env)
             return _git(repo, "write-tree", env=env).strip() or None

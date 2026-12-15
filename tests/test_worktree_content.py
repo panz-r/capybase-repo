@@ -9,6 +9,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from capybase.worktree_content import worktree_content_sha
 
 from tests.conftest import git
@@ -94,6 +96,37 @@ def test_an_unmerged_index_reads_the_worktree(tmp_path):
     assert "UU a.txt" in git(repo, "status", "--short").stdout
     git(repo, "add", "a.txt")                   # what the session stages
     assert judged == worktree_content_sha(repo)
+
+
+def test_a_same_size_rewrite_in_the_staging_second_is_new_content(tmp_path):
+    """Git trusts a file whose size and modification time equal the values
+    cached at its staging, and guards the staging second itself: an entry
+    cached at or after the index file's own time is checked by content. The
+    copy carried a fresh time, later than every entry, so the guard was lost
+    on it: a tracked file rewritten to the same byte length within the
+    second it was staged in read as unchanged, the tree was the staged
+    content's, and a verdict recorded for that content answered for the
+    rewrite. The copy carries the index's own time now."""
+    import re
+    import time
+
+    repo = _repo(tmp_path)
+    target = repo / "a.txt"
+    for _ in range(4):
+        target.write_text("ONE\n")              # four bytes, as "one\n"
+        git(repo, "add", "a.txt")               # staged in this second
+        staged = git(repo, "write-tree").stdout.strip()
+        target.write_text("two\n")              # four bytes, new content
+        cached = re.search(r"mtime: (\d+):",
+                           git(repo, "ls-files", "--debug", "a.txt").stdout)
+        assert cached is not None
+        if target.stat().st_mtime_ns // 10**9 == int(cached.group(1)):
+            break                               # the rewrite is of the staging second
+    else:
+        pytest.fail("four tries never rewrote the file in its staging second")
+    # the next second: a copy made now is later than the staging second
+    time.sleep(1.05 - (time.time() % 1))
+    assert worktree_content_sha(repo) != staged
 
 
 def test_the_sessions_own_index_is_left_alone(tmp_path):
