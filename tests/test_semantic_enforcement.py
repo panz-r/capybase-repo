@@ -17,6 +17,7 @@ from capybase.semantic_enforcement import (
     ENFORCE,
     MIN_SHADOWED,
     NOT_NOW,
+    RATE_BAR,
     SHADOW_ONLY,
     EnforcementDecision,
     consider_enforcement,
@@ -64,6 +65,33 @@ def test_the_corpus_bar():
                                for i in range(4)],
                               min_shadowed=4)
     assert ok.decision == SHADOW_ONLY
+
+
+def test_a_garbage_bar_is_the_documented_default():
+    """The two bars cross the numeric intake readers: a bar that is not
+    a finite number, a bool, a non-positive one or an unreadable string
+    becomes the documented default, and the gate decides as it does
+    with the default — never through a comparison no number can fail
+    (a NaN bar let the flip open on a mistyped flag)."""
+    rows = [_row(f"s{i}", swm=(i == 0)) for i in range(MIN_SHADOWED)]
+    default = consider_enforcement(rows)
+    assert default.decision == ENFORCE      # one catch crosses the 0 bar
+    for bar in (float("nan"), float("inf"), float("-inf"), -1.0,
+                "garbage", "nan", True, None):
+        d = consider_enforcement(rows, rate_bar=bar)
+        assert d.decision == default.decision, (bar, d.decision)
+        assert d.rate_bar == RATE_BAR, (bar, d.rate_bar)
+    for bar in (float("nan"), float("inf"), -1, 0, 1.5, "garbage",
+                True, None):
+        d = consider_enforcement(rows, min_shadowed=bar)
+        assert d.decision == default.decision, (bar, d.decision)
+        assert d.min_shadowed == MIN_SHADOWED, (bar, d.min_shadowed)
+    # a bar below the corpus lowers it; an integral float loads
+    low = consider_enforcement(rows, min_shadowed=10, rate_bar=0.5)
+    assert low.decision == SHADOW_ONLY
+    assert low.min_shadowed == 10
+    assert consider_enforcement(rows, min_shadowed=20.0).min_shadowed == 20
+    assert consider_enforcement(rows, rate_bar="0.05").rate_bar == 0.05
 
 
 def test_zero_catches_over_a_corpus_is_shadow_only():
