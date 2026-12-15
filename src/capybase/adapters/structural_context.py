@@ -297,7 +297,8 @@ def render_structural_context(
     # Structural conflicts: units both sides modified OR both added with divergent
     # bodies. The summary counts each kind by name: ADDED_BOTH_CONFLICT is
     # "added by both sides (different bodies)", MODIFIED_BOTH is "modified by
-    # both sides". Collapsing a MIXED set to one of the two labels (the prior
+    # both sides", a one-sided rename of a unit the other side modified is
+    # "renamed by one side, modified by the other", named old->new. Collapsing a MIXED set to one of the two labels (the prior
     # code's all-added test) brought back the lumping this block was written
     # to stop — one modified unit in the set described an addition conflict as
     # a modification, one line below the per-unit lines that said "added".
@@ -306,19 +307,31 @@ def render_structural_context(
         names = ", ".join(
             f"{c.left.name}/{c.right.name}"
             if c.change_kind == _CHANGE_KIND_ADDED_BOTH_CONFLICT and c.left and c.right and c.left.name != c.right.name
-            else c.name
+            else (f"{c.base.name}->{c.name}"
+                  if c.change_kind == _CHANGE_KIND_RENAMED
+                  and c.base is not None
+                  else c.name)
             for c in conflicts
         )
         _added = sum(
             1 for c in conflicts
             if c.change_kind == _CHANGE_KIND_ADDED_BOTH_CONFLICT)
+        _renamed = sum(
+            1 for c in conflicts
+            if c.change_kind == _CHANGE_KIND_RENAMED)
+        _modified = len(conflicts) - _added - _renamed
         kind_parts = []
-        if len(conflicts) - _added:
-            kind_parts.append(
-                f"{len(conflicts) - _added} modified by both sides")
+        if _modified:
+            kind_parts.append(f"{_modified} modified by both sides")
         if _added:
             kind_parts.append(
                 f"{_added} added by both sides (different bodies)")
+        if _renamed:
+            # Its own label: the two sides touched one unit, but neither
+            # modified the other's name — the new name carries the rename,
+            # the old one the other side's edit.
+            kind_parts.append(
+                f"{_renamed} renamed by one side, modified by the other")
         lines.append(
             f"Structural conflicts: {', '.join(kind_parts)} ({names}) — "
             "synthesize both changes."

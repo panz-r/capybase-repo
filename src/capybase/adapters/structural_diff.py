@@ -147,8 +147,25 @@ _DELETE_MODIFY_KINDS = frozenset({_CHANGE_KIND_DELETED_LEFT,
                                   _CHANGE_KIND_DELETED_RIGHT})
 #: Change kinds that count as a structural conflict (both sides touched the
 #: same unit, or both added the same name with incompatible bodies). Drives
-#: ``StructuralDiff3Way.structural_conflicts``.
+#: ``StructuralDiff3Way.structural_conflicts``. A RENAMED alignment counts
+#: by its shape, not by its kind: :func:`_rename_modify_conflict`.
 _CONFLICT_CHANGE_KINDS = frozenset({_CHANGE_KIND_MODIFIED_BOTH, _CHANGE_KIND_ADDED_BOTH_CONFLICT})
+
+
+def _rename_modify_conflict(a: "AlignedUnit") -> bool:
+    """A one-sided rename of a unit the other side MODIFIED: exactly one
+    leg carries a name that differs from base, and the leg opposite it
+    differs from base in its body. The two changes touch one unit, and
+    git reports the shape as a conflict. A rename the other side left
+    alone, and a rename both sides made, are not this shape."""
+    if a.change_kind != _CHANGE_KIND_RENAMED or a.base is None:
+        return False
+    renaming = [u for u in (a.left, a.right)
+                if u is not None and u.name != a.base.name]
+    if len(renaming) != 1:
+        return False
+    other = a.right if renaming[0] is a.left else a.left
+    return other is not None and _bodies_differ(a.base, other)
 
 
 @dataclass(frozen=True)
@@ -170,11 +187,13 @@ class StructuralDiff3Way:
 
     @property
     def structural_conflicts(self) -> list[AlignedUnit]:
-        """Alignments where BOTH sides modified the SAME unit, or both sides
-        added the same name with conflicting bodies (potential conflict)."""
+        """Alignments where BOTH sides modified the SAME unit, both sides
+        added the same name with conflicting bodies, or one side renamed
+        the unit the other side modified (potential conflict)."""
         return [
             a for a in self.aligned
             if a.change_kind in _CONFLICT_CHANGE_KINDS
+            or _rename_modify_conflict(a)
         ]
 
     @property
