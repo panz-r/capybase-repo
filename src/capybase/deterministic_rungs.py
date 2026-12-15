@@ -6,6 +6,38 @@ Extraction only — no behavior, contract, or journaling change.
 The names stay re-importable from capybase.orchestrator (the
 compatibility surface for the test suite's imports and the
 monkeypatch seams that resolve through orchestrator's globals).
+
+THE RUNGS AND THE FLOW'S LAW. A mechanism derives candidates and the
+flow validates them; a mechanism that vets its own candidate and acts
+on the verdict has taken the flow's role. Four rungs carry an internal
+verdict anyway. They are kept, as recorded exceptions, each with what
+it costs:
+
+- ``_try_gcc_fixit_repair`` recompiles its candidate alone and declines
+  it unless the lone compile reports strictly fewer errors than the
+  buffer it started from. The lone compile is a different judge from
+  the project build: a candidate the build would accept can be dropped
+  on its word. It stays because the guard was written against a
+  recorded corruption — a fix-it candidate carrying MORE errors than
+  the buffer it repaired became the accepted best attempt — and its
+  removal changes what a run accepts; a recorded run should measure
+  that first.
+- ``_try_deterministic_pystring_repair`` compiles the input to declare
+  nothing to fix, and each of its quote repairs to choose among them.
+  The compile is the gate's own syntax check for Python, so nothing is
+  dropped that the gate would pass; but the rung returns ONE candidate,
+  and choosing it is validation. Returning every variant needs a ladder
+  that re-gates a list.
+- The duplicate eradication's Python rail re-runs the validator's own
+  finder on its result: the gate's authority, one gate run earlier —
+  redundant, never a wrong drop.
+- ``_try_boundary_glue`` (diagnostic_text.py) returns the first of its
+  variants that compiles: the selection shape again.
+
+Removing them is the lawful end state, and it is two changes rather
+than one: the fix-it guard goes on its own (its candidate then meets
+the build), and the two selection rungs go together with a ladder that
+re-gates every variant a rung derives.
 """
 
 from __future__ import annotations
