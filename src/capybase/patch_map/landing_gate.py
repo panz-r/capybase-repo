@@ -41,7 +41,7 @@ def transport_landing_gate(orch, snap, written_paths) -> tuple[str, str]:
     (shared mechanics):
     restore_unmerged(snap) plus undo of any worktree writes on
     paths that were never conflicted."""
-    cmd = getattr(orch.config.tests, "pre_continue", None)
+    cmd = orch.config.tests.pre_continue
     if not cmd or not str(cmd).strip():
         return "unavailable", "no pre_continue command"
     if snap is None:

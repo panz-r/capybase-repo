@@ -1577,7 +1577,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # branch runs the real build (make/cmake) in the repo dir — the
         # authoritative oracle resolving sibling #include headers. Set
         # from C_BUILD_COMMANDS (live driver) or [tests] pre_continue.
-        _pre = getattr(config.tests, "pre_continue", None)
+        _pre = config.tests.pre_continue
         _bridged_build = c_build_command_from_pre_continue(_pre)
         if _bridged_build:
             _val_cfg.cc_build_command = _bridged_build
@@ -13028,7 +13028,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # (protobuf-0055: sim 1.000, make rc=2,
                                 # accepted anyway).
                                 _build_cmd = _phase2_fallback_build_cmd(
-                                    getattr(self.config.tests, "pre_continue", ""),
+                                    self.config.tests.pre_continue,
                                     enabled=self.config.validation.cc_phase2_full_build_fallback,
                                 )
                                 # Sprint-19 P3: a full build already timed

@@ -210,7 +210,7 @@ class TestExecutionMixin:
                          is not False)
         build_words = getattr(self, "_last_test_verdict", None)
         tests = self.config.tests
-        suite = getattr(tests, "suite", None)
+        suite = tests.suite
         if not suite:
             return ok
         if ok and build_passed:

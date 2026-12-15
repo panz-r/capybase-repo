@@ -41,7 +41,8 @@ class _StubOrch(Orchestrator):
         self.cost_ledger = CostLedger(self.journal)
         self.config = SimpleNamespace(
             tests=SimpleNamespace(
-                required=tests_required, pre_continue=pre_continue))
+                required=tests_required, pre_continue=pre_continue,
+                suite=None))  # the declared field: no suite stage
         self._last_tests_compiler_indictment = False
 
     def out(self, msg):
