@@ -8,8 +8,8 @@ stash-verified red pre-fix):
   the finding's own text names ("the trust conditions are strict
   (all required)").
 * R35RP-2 (semantic_enforcement): RR35-39's bar wall landed at
-  tier-a's seats only — the sibling `semantic-enforcement` command
-  shares the unvalidated float intake, and its polarity makes the
+  the planner gate's seats only — the sibling `semantic-enforcement`
+  command shared the unvalidated float intake, and its polarity makes the
   poisoned shape sharp: a negative --min-shadowed dissolved the
   corpus bar so an ANECDOTAL dirty corpus (3 rows, levels present)
   flipped ENFORCE (pre-fix, probed); the rate_bar leg is
@@ -120,8 +120,8 @@ def test_r35rp2_enforcement_bars_never_flip_on_garbage():
 
 
 def test_r35rp2_the_cli_names_the_refusal():
-    """R35RP-2: the sibling command's CLI refuses mis-typed bars by
-    name before any work (source-form — the tier-a seat's twin)."""
+    """R35RP-2: the command's CLI refuses mis-typed bars by name before
+    any work (source-form)."""
     src = (SRC / "cli.py").read_text(encoding="utf-8")
     i = src.index('if args.command == "semantic-enforcement"')
     seg = src[i:]

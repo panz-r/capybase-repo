@@ -410,42 +410,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="emit the raw census report as JSON",
     )
 
-    ta_p = sub.add_parser(
-        "tier-a",
-        help="the GATED Tier-A consideration (RP15): decide "
-             "'planner bypasses Git entirely' ONLY at "
-             "essentially-perfect plan correctness over the "
-             "clean-Git oracle corpus — the decision is recorded, "
-             "not presumed",
-    )
-    ta_p.add_argument(
-        "paths",
-        nargs="+",
-        help="journal.jsonl files or directories (accepted, not read: "
-             "no session emits a plan-correctness verdict, so nothing "
-             "is judged and the answer is always not now)",
-    )
-    ta_p.add_argument(
-        "--record",
-        help="write the decision record to this path (the "
-             "explicit act — without it the decision is only "
-             "printed)",
-    )
-    ta_p.add_argument(
-        "--min-judged",
-        type=int,
-        default=None,
-        help="the corpus bar (default 30; a real harvest raises "
-             "it, a smoke corpus lowers it — the record carries "
-             "the bar used)",
-    )
-    ta_p.add_argument(
-        "--rate-bar",
-        type=float,
-        default=None,
-        help="the essentially-perfect bar (default 1.0)",
-    )
-
     se_p = sub.add_parser(
         "semantic-enforcement",
         help="the GATED enforcement-flip consideration "
@@ -1888,47 +1852,6 @@ def main(argv: list[str] | None = None) -> int:
             print(_json.dumps(report, indent=2, sort_keys=True))
         else:
             print(render(report))
-        return 0
-    if args.command == "tier-a":
-        # Offline journal mining — same doctrine (no repo, no LLM).
-        import json as _json
-        from pathlib import Path as _Path
-
-        from capybase.tier_a import consider_from_roots, record_tier_a
-        kwargs = {}
-        if args.min_judged is not None:
-            kwargs["min_judged"] = args.min_judged
-        if args.rate_bar is not None:
-            kwargs["rate_bar"] = args.rate_bar
-        # RR35-39 (RF-722): the bar intake wall at the CLI — a
-        # non-finite/non-positive rate bar or a non-positive
-        # min_judged made the two-bars gate VACUOUS (``x < nan`` is
-        # False: READY required nothing, then the record round-
-        # tripped the NaN). The gate's own doctrine: name the bar,
-        # never pass vacuously.
-        import math as _math
-        _rb = kwargs.get("rate_bar")
-        if _rb is not None and not (_math.isfinite(_rb) and _rb > 0):
-            print(f"tier-a: --rate-bar must be a positive finite "
-                  f"number (got {_rb!r}) — the two-bars gate refuses "
-                  f"to run vacuous")
-            return 2
-        _mj = kwargs.get("min_judged")
-        if _mj is not None and _mj <= 0:
-            print(f"tier-a: --min-judged must be a positive integer "
-                  f"(got {_mj!r})")
-            return 2
-        decision = consider_from_roots(args.paths, **kwargs)
-        if args.record:
-            record_tier_a(decision, _Path(args.record))
-            print(f"recorded: {_Path(args.record)}")
-        print(_json.dumps(decision.to_dict(), indent=2))
-        mark = "TIER-A: READY" if decision.decision == "ready" \
-            else "TIER-A: NOT NOW"
-        rate = (None if decision.correctness_rate is None
-                else round(decision.correctness_rate, 4))
-        print(f"{mark} (rate {rate}, {decision.judged} judged, "
-              f"bars {decision.rate_bar}/{decision.min_judged})")
         return 0
     if args.command == "semantic-enforcement":
         # Offline journal mining — same doctrine (no repo, no LLM).

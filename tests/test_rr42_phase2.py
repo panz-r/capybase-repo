@@ -333,22 +333,6 @@ def test_rr42_14_negated_ballots_abstain_never_flip():
         assert _resolve_f1_ballot({"decision": deco}) is None, deco
 
 
-from capybase.tier_a import consider_tier_a  # noqa: E402
-
-
-def test_rr42_15_nan_operands_never_ready():
-    # RR35-39 walled the bars, not the operands: nan/inf failed both
-    # comparisons vacuously and read READY (the coordinator's drives).
-    for rate in (float("nan"), float("inf"), float("-inf")):
-        assert consider_tier_a(rate, 100).decision == "not_now", rate
-    assert consider_tier_a(0.99, float("nan")).decision == "not_now"
-    assert consider_tier_a(1.0, float("inf")).decision == "not_now"
-    # controls: the real gates hold (RATE_BAR=1.0, MIN_JUDGED=30)
-    assert consider_tier_a(1.0, 5).decision == "not_now"    # min_judged
-    assert consider_tier_a(1.0, 100).decision == "ready"
-    assert consider_tier_a(0.99, 100).decision == "not_now"  # rate bar
-
-
 from capybase.color import RED, make_styler, style  # noqa: E402
 
 _HOSTILE = "conf\x1b]0;pwned\x07lict.py"

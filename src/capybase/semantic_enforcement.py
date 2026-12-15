@@ -140,8 +140,8 @@ def consider_enforcement(rows, *, min_shadowed: int = MIN_SHADOWED,
     RR35-39 (RF-722, the review pass's sibling seat): the bar
     intake wall — `rate <= nan` and `n < -3` are both False, so a
     garbage bar fell THROUGH both gates to the ENFORCE branch: the
-    FLIP gate opened on a mis-typed flag (tier-a's sibling command
-    shares the unvalidated float intake; the polarity here is the
+    FLIP gate opened on a mis-typed flag (the consideration gates
+    shared the unvalidated float intake; the polarity here is the
     dangerous direction). Garbage bars become the documented
     defaults; the CLI names the refusal for flag values."""
     from capybase.numeric import finite_float, positive_int

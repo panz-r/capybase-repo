@@ -2,7 +2,7 @@
 RR35-02 (the existing-config seam wired), RR35-03 (positive_int),
 RR35-07 (degenerate factors refuse, RF-714), RR35-19/25 (the finite
 wall + serializer, RF-717), RR35-20 (the overlap refusal), RR35-21
-(the reader lockstep), RR35-39 (the tier-a bar wall, RF-722)."""
+(the reader lockstep), RR35-39 (the consideration gates' bar wall, RF-722)."""
 
 from __future__ import annotations
 
@@ -188,33 +188,3 @@ def test_rr35_21_the_reader_refuses_lockstep_violations():
 
 
 # ---------------------------------------------------------------- 39
-
-def test_rr35_39_the_two_bars_gate_refuses_vacuous_bars():
-    """RR35-39 (fails pre-fix): the bar intake had no finite wall —
-    `--rate-bar nan` made `x < nan` False so BOTH bars passed
-    vacuously and the gate printed/recorded READY; the record then
-    round-tripped the NaN it printed (`nan or RATE_BAR` keeps nan —
-    truthy). The function walls to the documented defaults; the CLI
-    names the refusal; the round-trip closes."""
-    from capybase.tier_a import MIN_JUDGED, RATE_BAR, consider_tier_a
-    d = consider_tier_a(1.0, MIN_JUDGED, rate_bar=float("nan"))
-    assert d.decision == "ready" and d.rate_bar == RATE_BAR
-    # pre-fix: rate 0.5 with a nan bar PRINTED READY (vacuous); now
-    # the default bar gates it honestly
-    d2 = consider_tier_a(0.5, MIN_JUDGED, rate_bar=float("nan"))
-    assert d2.decision == "not_now"
-    d3 = consider_tier_a(0.5, MIN_JUDGED, rate_bar=-1.0,
-                         min_judged=-3)
-    assert d3.decision == "not_now"
-    assert d3.rate_bar == RATE_BAR and d3.min_judged == MIN_JUDGED
-    # the round-trip: a NaN bar and a negative min_judged in a stored
-    # record load as the documented defaults
-    from capybase.tier_a import TierADecision
-    rec = TierADecision.from_dict({
-        "decision": "not_now", "correctness_rate": 0.5, "judged": 10,
-        "rate_bar": float("nan"), "min_judged": -3, "rationale": []})
-    assert rec is not None
-    assert rec.rate_bar == RATE_BAR and rec.min_judged == MIN_JUDGED
-    # the CLI names the refusal (source-form)
-    src = (SRC / "cli.py").read_text(encoding="utf-8")
-    assert "the two-bars gate refuses" in src
