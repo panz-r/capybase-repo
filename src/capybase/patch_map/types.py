@@ -75,6 +75,12 @@ class HunkChange:
     target_span: Span
     deleted_lines: tuple[str, ...]
     inserted_lines: tuple[str, ...]
+    #: The change adds or removes the file's final newline: one side's
+    #: last line stands under git's "No newline at end of file" marker
+    #: and the other side's does not. The transport lands lines under
+    #: the target's own terminator, so for this change it would land
+    #: nothing and call it a transport.
+    flips_final_newline: bool = False
 
 
 @dataclass(frozen=True)

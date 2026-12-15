@@ -52,6 +52,7 @@ class EligibilityReason(Enum):
     MODE_CHANGE = "mode_change"
     CREATE_DELETE = "create_delete"
     DIFF_BUDGET_EXCEEDED = "diff_budget_exceeded"
+    FINAL_NEWLINE_FLIP = "final_newline_flip"
 
 
 @dataclass(frozen=True)
@@ -111,7 +112,20 @@ def classify_eligibility(
     """The comparison gate: the mapped target region vs the change's
     preimage (deleted lines) and postimage (inserted lines). Requires a
     non-empty, in-bounds target span — the caller has passed the SUPPORT
-    gate."""
+    gate.
+
+    A change that adds or removes the file's final newline is BLOCKED
+    before the comparison: its deleted and inserted lines can be equal,
+    so the region would read APPLY, and the transport lands lines under
+    the target's own terminator — it would land nothing and certify a
+    transport. The reason is not a residual's: a terminator is not a
+    line, and the micro-three-way carries lines. A hunk that does not
+    say it flips the final newline does not: callers hand-build hunks."""
+    if getattr(hc, "flips_final_newline", False):
+        return Eligibility(
+            EligibilityKind.BLOCKED,
+            EligibilityReason.FINAL_NEWLINE_FLIP,
+            "the change adds or removes the file's final newline")
     # the empty span (end == start-1) must slice EMPTY — a naive
     # [start-1:end] goes negative-bounds and silently reads wrong lines.
     # The clamp is span_lines': a start-0 span is pipeline-unreachable

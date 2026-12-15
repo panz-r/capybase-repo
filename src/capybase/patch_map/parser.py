@@ -43,12 +43,19 @@ def _flush(
     ins_lines: list[str],
     src_line: int,
     tgt_line: int,
+    del_unterminated: bool = False,
+    ins_unterminated: bool = False,
 ) -> HunkChange | None:
     """Decompose a run pair: del+ins adjacent = REPLACE, else the lone
     run. Empty runs (both None/empty) yield nothing. An EMPTY side
     carries its POSITION: git's ``@@ -l,0`` means "after line l", so the
     empty span is ``Span(l + 1, l)`` — the classifier's anchors need
-    the insertion point, not a positionless marker."""
+    the insertion point, not a positionless marker.
+
+    ``del_unterminated``/``ins_unterminated`` say that the run's last
+    line stands under git's "No newline at end of file" marker; the two
+    disagreeing is a change that adds or removes the file's final
+    newline."""
     if not del_lines and not ins_lines:
         return None
     d_span = (Span(del_start, del_start + len(del_lines) - 1)
@@ -67,6 +74,7 @@ def _flush(
         target_span=i_span,
         deleted_lines=tuple(del_lines),
         inserted_lines=tuple(ins_lines),
+        flips_final_newline=(del_unterminated != ins_unterminated),
     )
 
 
@@ -96,6 +104,12 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
     # later span in the hunk (the first of this file's prefix surprises —
     # RR16-25/RR21-19/RR22-26/RR18-47 — that corrupts instead of raising).
     seen_hunk = False
+    # Which side's last line stands under the no-newline marker, for the
+    # run pair being read: the deleted side's, the inserted side's, or
+    # both. ``last_kind`` is the prefix of the body line before the
+    # marker, which is how the marker says whose it is.
+    del_unterminated = ins_unterminated = False
+    last_kind: str | None = None
 
     def end_group() -> None:
         nonlocal group, hunk_changes
@@ -115,10 +129,13 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
 
     def _end_hunk() -> None:
         nonlocal d_start, d_lines, i_start, i_lines
-        ch = _flush(d_start, d_lines, i_start, i_lines, src_line, tgt_line)
+        nonlocal del_unterminated, ins_unterminated
+        ch = _flush(d_start, d_lines, i_start, i_lines, src_line, tgt_line,
+                    del_unterminated, ins_unterminated)
         if ch is not None:
             hunk_changes.append(ch)
         d_start, d_lines, i_start, i_lines = None, [], None, []
+        del_unterminated = ins_unterminated = False
 
     for raw_line in file_lines(raw):
         line = raw_line.rstrip("\n")
@@ -163,6 +180,7 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             continue  # preamble (the commit oid line diff-tree prints)
         if line.startswith("@@ "):
             _end_hunk()
+            last_kind = None
             seen_hunk = True
             m = _HUNK.match(line)
             if not m:
@@ -221,7 +239,17 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             group["binary"] = True
             continue
         if line.startswith("\\ No newline at end of file"):
-            continue  # a marker, never a line
+            # A marker, never a line — but it names a side: it stands
+            # after the last line of the old file (a deleted line), of
+            # the new file (an inserted line), or of both (a context
+            # line). Recorded for the run pair still open; a change
+            # whose two sides disagree adds or removes the file's final
+            # newline, and the transport cannot carry that.
+            if last_kind in ("-", " "):
+                del_unterminated = True
+            if last_kind in ("+", " "):
+                ins_unterminated = True
+            continue
         if group.get("binary"):
             # RR21-19: a --binary patch's payload — 'literal <n>' /
             # 'delta <n>' headers and base-85 data lines — has no
@@ -234,12 +262,14 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
                 d_start = src_line
             d_lines.append(line[1:])
             src_line += 1
+            last_kind = "-"
             continue
         if line.startswith("+"):
             if i_start is None:
                 i_start = tgt_line
             i_lines.append(line[1:])
             tgt_line += 1
+            last_kind = "+"
             continue
         if line.startswith(" ") or line == "":
             # context: flush any open runs (a space separates changes)
@@ -251,6 +281,7 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             # every later span by one per blank line).
             src_line += 1
             tgt_line += 1
+            last_kind = " "
             continue
         raise ValueError(f"unexpected diff line: {line!r}")
     end_group()
