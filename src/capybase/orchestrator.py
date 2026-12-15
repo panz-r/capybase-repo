@@ -2549,6 +2549,22 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             core_was_resolved = patched is not None
             if core_was_resolved:
                 cand.resolved_text = patched
+                # The spliced text is a new candidate: the verdict above
+                # was earned by the text before the core went in, and the
+                # core's answer is a model's. It is verified again, in
+                # full, and the accept record carries that verdict. The
+                # file gate judges the landed buffer afterwards, as it
+                # does for every accepted unit.
+                validation = self.verification.verify(
+                    unit, cand, fast_verify=False)
+                outcome.validation = validation
+                if not validation.passed:
+                    self._stash_near_miss(unit, "structural", cand, validation)
+                    self._record_decline(
+                        unit, mechanism="structural", candidate=cand,
+                        validation=validation,
+                        reason="deferred core patch failed validation")
+                    return None
             else:
                 # The contested core could not be resolved. Accepting the
                 # placeholder (core_cur — current's version of lines the
