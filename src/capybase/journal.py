@@ -429,9 +429,9 @@ def journal_lines(path) -> "list[str] | None":
     terminator is the record grid (one PHYSICAL line per event);
     ``str.splitlines()``'s separator superset (U+2028/U+2029/U+0085/
     \\f/\\v/\\x1c-\\x1e) cuts INSIDE payload strings and tears one
-    valid event into two (RR37-24's law, landed at plan_funnel and
-    this iterator's own axis; the fold readers that classify lines
-    themselves ride this primitive instead of re-deriving the grid).
+    valid event into two (RR37-24's law; the fold readers that
+    classify lines themselves ride this primitive instead of
+    re-deriving the grid).
     Blank physical lines skip; OSError → None (the caller folds the
     session as absent/error, never a traceback)."""
     try:

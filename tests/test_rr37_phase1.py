@@ -1157,40 +1157,6 @@ def test_rr37_05_severity_is_positional_and_clippy_never_raises(
     assert out.checked is False and out.tool == "clippy"
 
 
-def test_rr37_06_a_swept_journal_folds_as_absent(tmp_path):
-    """Red pre-fix: is_file() then an unguarded read_text() — a journal
-    swept by `capybase clean` in between crashed the Tier-A
-    consideration; and splitlines() counted one U+2028-torn event as
-    two errors."""
-    from capybase.plan_funnel import PlanFunnelStats, aggregate_session
-    stats = PlanFunnelStats()
-
-    class _Journal:
-        def is_file(self):
-            return True
-
-        def read_text(self, **kw):
-            raise FileNotFoundError("swept between discovery and read")
-
-    class _Dir:
-        def __truediv__(self, name):
-            return _Journal()
-    aggregate_session(_Dir(), stats)          # pre-fix: raises
-    assert stats.sessions_scanned == 0
-    # the physical axis: one torn event counts once
-    torn = tmp_path / "t" / "journal.jsonl"
-    torn.parent.mkdir()
-    torn.write_text(
-        '{"seq": 1, "session_id": "s", "event_type": "step_started",'
-        ' "payload": {"step": 1, "note": "a\u2028b"},'
-        ' "timestamp": "2026-10-08T20:00:00+00:00"}\n{torn\n',
-        encoding="utf-8")
-    stats2 = PlanFunnelStats()
-    aggregate_session(torn.parent, stats2)
-    assert stats2.sessions_scanned == 1
-    assert stats2.errors == 1                 # pre-fix: 2 (U+2028 split)
-
-
 # ── RR37-15..23: the union/memory batch ──────────────────────────────
 
 def test_rr37_15_lint_union_keeps_the_crlf_line_ending():

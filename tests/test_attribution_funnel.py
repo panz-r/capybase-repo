@@ -483,8 +483,8 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # orphans deleted; every outcome counted, never blocks)
         # RR43-49: the _shadow_emit wrapper's patch-map/replay-plan
         # shadow-pass telemetry — real session-journal events (the
-        # wrapper is a pass-through), staged by plan_funnel's own
-        # vocabulary, not the repair funnel's stages
+        # wrapper is a pass-through), staged by the planner's own
+        # event vocabulary, not the repair funnel's stages
         "patch_map_error", "patch_map_rescued",
         "patch_map_partial_declined",
         "replay_plan_error", "replay_plan_rescue_declined",

@@ -74,8 +74,8 @@ def test_rr41_06_negative_count_folds_the_event_as_torn():
 
 
 def test_rr41_07_journal_fold_rides_the_physical_line_axis():
-    """The fold read the journal with splitlines() while the sibling
-    (plan_funnel, RR37-24) states and fixed the same law: the
+    """The fold read the journal with splitlines() while the shared
+    journal reader (RR37-24) states the same law: the
     canonical pydantic writer emits U+2028 RAW inside payload strings,
     splitlines() cut the event into two "errors" — the two shadow
     aggregators disagreed on the same journal (RF-844's shared

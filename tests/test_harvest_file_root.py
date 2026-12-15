@@ -34,9 +34,3 @@ def test_the_contribution_fold_reads_a_journal_file_root(tmp_path):
     from capybase.contribution_labels import fold_contributions
     out = fold_contributions([_journal(tmp_path / "sess")])
     assert out["rows"], "the file root's attempt must be labeled"
-
-
-def test_the_plan_funnel_reads_a_journal_file_root(tmp_path):
-    from capybase.plan_funnel import aggregate_roots
-    stats = aggregate_roots([_journal(tmp_path / "sess")])
-    assert stats.sessions_scanned == 1
