@@ -6,6 +6,7 @@ counterexample candidates any relationship change produces.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -119,10 +120,18 @@ def o17_repo():
     """S/R/T/C with a REAL replay-only contribution the
     candidate fumbles: f() is 1 in S and T, 2 in R, and the
     candidate keeps 1 (the behavior the replay introduced is
-    lost)."""
+    lost). The repository is the fixture's to remove once the
+    test is done."""
     repo = Path(subprocess.run(
         ["mktemp", "-d"], capture_output=True, text=True,
         check=True).stdout.strip())
+    try:
+        yield _build_o17_repo(repo)
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+
+
+def _build_o17_repo(repo: Path) -> dict:
     git(repo, "init", "-q", "-b", "main")
     (repo / "m.py").write_text("def f():\n    return 1\n")
     (repo / "probe.py").write_text("import m\nprint(m.f())\n")

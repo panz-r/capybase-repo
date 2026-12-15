@@ -24,10 +24,11 @@ def test_rr20_08_linked_worktree_still_sees_admin_entries(tmp_path):
     g("worktree", "add", "-q", str(linked), "-b", "wt-branch")
 
     # a crash-shaped admin leftover in the MAIN repo's admin dir:
-    # capybase- prefix (s27-86: + tempdir residence ⇒ owned)
+    # capybase- prefix (s27-86: + tempdir residence ⇒ owned). Made
+    # through mkdtemp, so it stands in the tempdir as the rule reads it
+    # and the session removes it when it ends
     import tempfile
-    stale = Path(tempfile.gettempdir()) / "capybase-rr20-08-stale-wt"
-    stale.mkdir(exist_ok=True)
+    stale = Path(tempfile.mkdtemp(prefix="capybase-rr20-08-stale-wt-"))
     admin = main / ".git" / "worktrees" / "capybase-candidate-rr2008"
     admin.mkdir(parents=True)
     (admin / "gitdir").write_text(f"{stale}/.git\n", encoding="utf-8")
