@@ -82,7 +82,7 @@ def _strip_prior_seeds(store_path: Path) -> int:
 
 
 def main() -> int:
-    seed_dir = Path(os.environ.get("CAPYBASE_MEMORY_DIR", "/tmp/capybase-live/memory"))
+    seed_dir = Path(os.environ.get("CAPYBASE_MEMORY_DIR", "/var/tmp/capybase-live/memory"))
     seed_dir.mkdir(parents=True, exist_ok=True)
     store_path = seed_dir / "experiences.jsonl"
 

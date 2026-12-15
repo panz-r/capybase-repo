@@ -20,7 +20,7 @@ adding everything the sweeps had to do by hand:
   orchestrator's per-file budgets don't provide (observed totals ran
   9388-11465s); expiry records SCENARIO_TIMEOUT.
 - PREFLIGHT (default on): one real endpoint completion, clone promisor
-  check with auto-prepare, /tmp headroom (>=10G, the AGENTS.md rule),
+  check with auto-prepare, scratch headroom (>=10G, the AGENTS.md rule),
   and orphan-worktree cleanup.
 
 Usage:
@@ -359,7 +359,7 @@ def tmp_free_gb() -> float:
 
 def preflight(provider: str, datasets: list[str],
               allow_low_disk: bool) -> bool:
-    """Endpoint probe + clone completeness + /tmp headroom + orphan
+    """Endpoint probe + clone completeness + scratch headroom + orphan
     cleanup. False aborts the batch (each check guards hours of spend).
     """
     # 1) Orphans first (cheap, and keeps later monitoring honest).
@@ -375,9 +375,9 @@ def preflight(provider: str, datasets: list[str],
     # an unmeasurable probe refuses by name (overridable only by the
     # operator's explicit --allow-low-disk, like the low-disk refusal)
     if free < 0 or free < TMP_MIN_FREE_GB:
-        msg = ("/tmp free space UNMEASURABLE (the df probe failed)"
+        msg = ("the scratch root's free space is UNMEASURABLE (the df probe failed)"
                if free < 0
-               else f"/tmp has {free:.0f}G free "
+               else f"the scratch root has {free:.0f}G free "
                     f"(< {TMP_MIN_FREE_GB}G rule)")
         if allow_low_disk:
             print(f"preflight: {msg} — continuing (--allow-low-disk)",
@@ -387,7 +387,7 @@ def preflight(provider: str, datasets: list[str],
                   flush=True)
             return False
     else:
-        print(f"preflight: /tmp {free:.0f}G free", flush=True)
+        print(f"preflight: the scratch root has {free:.0f}G free", flush=True)
 
     # 3) Clone completeness: partial clones hang history-walking on
     # on-demand blob fetches (sweep-12's first attempt). Auto-prepare —

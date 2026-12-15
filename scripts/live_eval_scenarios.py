@@ -472,7 +472,7 @@ def main() -> int:
     ap.add_argument("--smoke", action="store_true",
                     help="config self-test (no git, no network): asserts no "
                          "stub-path leaks and the seed patterns' shape")
-    ap.add_argument("--out", default="/tmp/scenario-results.json")
+    ap.add_argument("--out", default="/var/tmp/scenario-results.json")
     ap.add_argument("--preserve-flights")
     ap.add_argument("--include-inner-merges", action="store_true",
                     help="include scenarios whose source range contains merge "

@@ -34,7 +34,7 @@ from capybase.change_accounting import (
 
 
 FLIGHTS = Path("/var/tmp/capybase-flights-rust-shadow/flights")
-RESULTS = Path("/tmp/capybase-live/rust-shadow-results.json")
+RESULTS = Path("/var/tmp/capybase-live/rust-shadow-results.json")
 
 
 def _load_json(p):

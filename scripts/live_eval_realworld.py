@@ -7821,7 +7821,7 @@ def main():
                     help="Select a specific case id (repeatable). Enables targeted "
                          "single-case reruns in seconds instead of a full 5-hour run. "
                          "Example: --case sea-orm-history-0016 --case tokio-history-0019")
-    ap.add_argument("--out", default="/tmp/capybase-live/realworld-results.json")
+    ap.add_argument("--out", default="/var/tmp/capybase-live/realworld-results.json")
     ap.add_argument("--skip-existing", action="store_true",
                     help="Continue the trial that wrote --out (resume after a kill): "
                          "skip the cases whose id is already in it. The file's rows must "
@@ -7867,7 +7867,7 @@ def main():
     ap.add_argument("--census", default=None,
                     help="Print a failure census report from an existing results JSON and exit. "
                          "Classifies each escalated case by root diagnostic category. Example: "
-                         "--census /tmp/capybase-live/c-live-full-corpus.json")
+                         "--census /var/tmp/capybase-live/c-live-full-corpus.json")
     ap.add_argument("--no-source-portfolio", action="store_true",
                     help="M11-7's A/B apparatus: the OFF leg — the "
                          "model-seam interceptor disabled (model-"

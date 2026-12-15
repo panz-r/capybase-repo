@@ -16,7 +16,7 @@ waits by).
 
 Usage:
   python scripts/harvest_preflight.py --provider <name>
-      [--corpus-dir DIR] [--out /tmp/capybase-live/...json]
+      [--corpus-dir DIR] [--out /var/tmp/capybase-live/...json]
       [--json snapshot.json]
 """
 from __future__ import annotations
@@ -228,7 +228,7 @@ def main() -> int:
         default=Path(__file__).resolve().parents[1]
         / "extracted-testdata" / "realworld")
     ap.add_argument("--out",
-                    default="/tmp/capybase-live/"
+                    default="/var/tmp/capybase-live/"
                             "realworld-results.json")
     ap.add_argument("--json", type=Path, default=None,
                     help="write the snapshot (the run record)")

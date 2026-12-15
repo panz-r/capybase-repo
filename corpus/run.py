@@ -23,6 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from corpus.realworld_loader import load_realworld_cases  # noqa: E402
 
+#: Where the checks that need a root for their scratch take it. /tmp is RAM on
+#: the machine this runs on; every default a script takes lives on disk.
+CHECKS_SCRATCH = Path("/var/tmp")
+
 
 def _run_check(fn, case, *args) -> tuple[str, str]:
     """-> ("pass"|"skip"|"fail", message)."""
@@ -54,7 +58,7 @@ def _run_build_pool(items, max_workers: int = 2):
     from corpus.checks import _Skip
     results = []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {pool.submit(fn, case, Path("/tmp")): name
+        futures = {pool.submit(fn, case, CHECKS_SCRATCH): name
                    for name, fn, case in items}
         for fut in as_completed(futures):
             name = futures[fut]
@@ -223,7 +227,7 @@ def main() -> int:
                     if name in build_names:
                         build_items.append((f"{scenario.id}:{name}", fn, scenario))
                     else:
-                        record(_run_check(fn, scenario, Path("/tmp")),
+                        record(_run_check(fn, scenario, CHECKS_SCRATCH),
                                f"{scenario.id}:{name}")
 
     with tempfile.TemporaryDirectory(prefix="corpus-run-") as td:

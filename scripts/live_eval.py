@@ -94,7 +94,7 @@ _REPOS_IN_FLIGHT: list = []   # RR46-65: the twin rmtrees; this driver leaked
 
 
 def _mk_repo() -> Path:
-    d = Path(os.environ.get("CAPYBASE_LIVE_TMP", "/tmp/capybase-live")) / f"repo-{os.getpid()}-{time.time_ns()}"
+    d = Path(os.environ.get("CAPYBASE_LIVE_TMP", "/var/tmp/capybase-live")) / f"repo-{os.getpid()}-{time.time_ns()}"
     d.mkdir(parents=True, exist_ok=True)
     _git(d, "init", "-q", "-b", "main")
     _REPOS_IN_FLIGHT.append(d)
@@ -317,7 +317,7 @@ def _config_for(scenario: Scenario, *, critic_enabled: bool = True) -> Config:
         # fresh temp repo, so the default repo-relative store would be empty).
         # Points at one absolute seed corpus so retrieval has examples to surface.
         seed = Path(os.environ.get(
-            "CAPYBASE_MEMORY_DIR", "/tmp/capybase-live/memory"
+            "CAPYBASE_MEMORY_DIR", "/var/tmp/capybase-live/memory"
         ))
         seed.mkdir(parents=True, exist_ok=True)
         cfg.memory.store_path = str(seed / "experiences.jsonl")
@@ -652,7 +652,7 @@ def main() -> int:
         if not ab_mode:
             for b in builders:
                 try:
-                    results.append(run_scenario(b, Path("/tmp/capybase-live")))
+                    results.append(run_scenario(b, Path("/var/tmp/capybase-live")))
                 except Exception as e:
                     print(f"  SCENARIO SETUP FAILED: {type(e).__name__}: {e}", flush=True)
                     results.append(Result(getattr(b, "__name__", "?"), False, True,
@@ -672,7 +672,7 @@ def main() -> int:
                     tag = "on" if arm else "off"
                     print(f"\n##### {name} run {i+1}/{ab_runs} critic={tag} #####", flush=True)
                     try:
-                        results.append(run_scenario(b, Path("/tmp/capybase-live"), critic_enabled=arm))
+                        results.append(run_scenario(b, Path("/var/tmp/capybase-live"), critic_enabled=arm))
                     except Exception as e:
                         print(f"  RUN FAILED: {type(e).__name__}: {e}", flush=True)
                         results.append(Result(name, False, True, f"run error: {e}",
@@ -755,7 +755,7 @@ def _print_ab_summary(results: list[Result], runs: int) -> None:
 
 
 def _dump_results(results: list[Result]) -> None:
-    out = Path("/tmp/capybase-live/results.json")
+    out = Path("/var/tmp/capybase-live/results.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(
         [{k: v for k, v in r.__dict__.items() if k != "journal_events"} | {"journal_events": r.journal_events}
