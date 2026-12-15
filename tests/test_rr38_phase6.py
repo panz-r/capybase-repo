@@ -608,6 +608,9 @@ def test_rr38_72_tempdir_placement_is_a_direct_child(tmp_path,
     from pathlib import Path as _P
     from capybase.cleanup import _under_capybase_root
     monkeypatch.setenv("TMPDIR", str(tmp_path))
+    # gettempdir() caches its first answer for the process: a test that
+    # moves the temp root forgets the cache, or it measures the old root
+    monkeypatch.setattr(tempfile, "tempdir", None)
     tmp = _P(tempfile.gettempdir()).resolve()
     def under(path):
         return _under_capybase_root(

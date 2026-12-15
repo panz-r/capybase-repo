@@ -156,8 +156,8 @@ def test_rr38_12_unmerged_roundtrip_keeps_path_bytes():
     them (probe-verified); removed in-run per the house /tmp
     hygiene."""
     import shutil
-    import tempfile
-    tmp = Path(tempfile.mkdtemp(prefix="capy-r38-12-"))
+    from tests.conftest import byte_transparent_mkdtemp
+    tmp = byte_transparent_mkdtemp(prefix="capy-r38-12-")
     try:
         _rr38_12_body(tmp)
     finally:

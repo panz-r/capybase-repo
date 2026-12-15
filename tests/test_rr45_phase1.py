@@ -358,14 +358,15 @@ def test_rr45_10_hostile_path_rebase_state_resolves(tmp_path):
     import shutil
     import subprocess
     import sys
-    import tempfile
+    from tests.conftest import byte_transparent_mkdtemp
     sys.path.insert(0, str(REPO / "src"))
     try:  # RR46-08
         from capybase.cleanup import _try_abort_capybase_rebase
         from capybase.git_backend import GitBackend
     finally:
         sys.path.pop(0)
-    base = Path(tempfile.mkdtemp())  # byte-transparent tmpfs
+    # the scratch goes where the raw bytes can be a name (a tmpfs)
+    base = byte_transparent_mkdtemp(prefix="capy-r45-10-")
     try:
         hostile = base / os.fsdecode(b"h\xff\xfe")
         hostile.mkdir()

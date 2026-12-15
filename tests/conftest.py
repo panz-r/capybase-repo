@@ -9,12 +9,57 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from corpus._gitshim import git
 from capybase.git_backend import GitBackend
+
+
+#: Roots that hold a file name with raw bytes in it (a tmpfs does; the
+#: disk-backed scratch root the suite runs under refuses the name). A test of
+#: hostile names makes its scratch in the first of these that takes the name.
+BYTE_TRANSPARENT_ROOTS = ("/tmp", "/dev/shm")
+
+
+def _takes_undecodable_name(root: Path, name: str) -> bool:
+    """Whether a directory of that name can be made under the root. The
+    probe is made and removed; nothing stays."""
+    probe = root / name
+    try:
+        probe.mkdir()
+    except OSError:
+        return False
+    probe.rmdir()
+    return True
+
+
+def root_holding_undecodable_names(prefix: str) -> Path | None:
+    """The first root that takes an undecodable directory name, or None."""
+    for root in BYTE_TRANSPARENT_ROOTS:
+        if _takes_undecodable_name(Path(root), prefix + "probe-\udcff"):
+            return Path(root)
+    return None
+
+
+def byte_transparent_mkdtemp(prefix: str) -> Path:
+    """A new directory on a filesystem that holds an undecodable file name;
+    the caller removes it.
+
+    A hostile name such as ``b"a\\xff"`` is refused by a filesystem that
+    accepts UTF-8 names alone (``EILSEQ`` at ``mkdir``). A tmpfs holds it.
+    The suite's scratch root is disk-backed, so ``tempfile.mkdtemp()``
+    alone lands a test's repository where its own name cannot be made. The
+    directory is small and lives until the test's ``finally`` removes it.
+    Where no root holds the name the calling test is skipped, with the
+    reason."""
+    root = root_holding_undecodable_names(prefix)
+    if root is None:
+        pytest.skip("no temporary root holds an undecodable file name; a test "
+                    "of hostile names cannot make its scratch here")
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
 
 
 def gather_units_via_policy(orch, step_index: int, session_id: str) -> dict:

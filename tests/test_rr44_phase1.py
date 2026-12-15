@@ -693,11 +693,11 @@ def test_rr44_10_hostile_path_common_dir_and_clean(tmp_path):
     import os
     import shutil
     import subprocess
-    import tempfile
     from capybase import cleanup as C
-    # /tmp (tmpfs, byte-transparent) — the pytest tmp root lives on a
-    # locale-bound fs that rejects the raw \xff bytes at mkdir
-    base = Path(tempfile.mkdtemp())
+    from tests.conftest import byte_transparent_mkdtemp
+    # the scratch goes where the raw \xff bytes can be a name: a tmpfs,
+    # not the pytest tmp root, whose filesystem refuses them at mkdir
+    base = byte_transparent_mkdtemp(prefix="capy-r44-10-")
     try:
         _rr44_10_drive(base)
     finally:
@@ -838,11 +838,11 @@ def test_rr44_13_distinct_hostile_names_do_not_collide():
     import os
     import shutil
     import subprocess
-    import tempfile
+    from tests.conftest import byte_transparent_mkdtemp
     # RR52-14: scripts/ is not on conftest's path — one module-level
     # insert (below REPO) replaces this per-call site
     from audit_human_fixup_surface import fixup_surface
-    base = Path(tempfile.mkdtemp())
+    base = byte_transparent_mkdtemp(prefix="capy-r44-13-")
     try:
         clone = base / "clone"
         subprocess.run(["git", "init", "-q", "-b", "main", str(clone)],
