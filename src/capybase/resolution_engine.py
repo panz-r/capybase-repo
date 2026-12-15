@@ -5962,7 +5962,14 @@ class ResolutionEngine:
             and getattr(self.config, "prompt_variants", False)
         ):
             variants = build_resolve_prompt_variants(unit, context, k=n, budget=self.token_budget)
-            cands = self._sample_variants(unit, context, prompt_version, variants)
+            # The caller's override rides through, as it does into
+            # _sample_parallel: hard-coding sampling_temperature here drew
+            # every variant at the portfolio's high arm (0.7) while the
+            # sibling's plain resolve drew at the override-or-base — a
+            # variant A/B then differed in temperature as well as phrasing.
+            cands = self._sample_variants(
+                unit, context, prompt_version, variants,
+                temperature_override=temperature_override)
             # Attach the prompt-window trims to each variant candidate so the
             # orchestrator can journal them (observability of trimming).
             if prompt_trims:
@@ -6033,6 +6040,8 @@ class ResolutionEngine:
         context: ContextBundle,
         base_version: str,
         variants: list[tuple[str, str]],
+        *,
+        temperature_override: float | None = None,
     ) -> list[CandidateResolution]:
         """Draw one sample per prompt variant in a thread pool.
 
@@ -6041,11 +6050,14 @@ class ResolutionEngine:
         ``base_version`` so the candidate's ``prompt_version`` records which
         phrasing produced it (e.g. ``resolve_text_block.v5#v1``). The
         temperature portfolio (``_sample_temperatures``) is applied across the
-        variants in order, so a high-temperature exploratory sample and a
-        low-temperature conservative sample still get drawn. Returns one
-        candidate per variant.
+        variants in order on the same base the sibling ``_sample_parallel``
+        uses — the caller's ``temperature_override`` (escape heat; ``None``
+        lands on the configured base), with the diverse portfolio's high arm
+        still at ``sampling_temperature`` — so a high-temperature exploratory
+        sample and a low-temperature conservative sample still get drawn.
+        Returns one candidate per variant.
         """
-        temps = self._sample_temperatures(len(variants), self.config.sampling_temperature)
+        temps = self._sample_temperatures(len(variants), temperature_override)
         with ThreadPoolExecutor(max_workers=min(len(variants), 8)) as pool:
             futures = [
                 pool.submit(
