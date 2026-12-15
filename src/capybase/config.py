@@ -1352,10 +1352,6 @@ class BudgetConfig(_FloatWallBase):
     #: makes the model mechanism INELIGIBLE (journaled
     #: considered{budget_exhausted}) — never an acceptance.
     model_calls: "int | None" = None
-    #: the validation budget for OPTIONAL validations (None =
-    #: unbounded). The REQUIRED final gate is RESERVED: the
-    #: budget never blocks it (the registration's law).
-    validations: "int | None" = None
 
 
 class SystemOneConfig(_FloatWallBase):

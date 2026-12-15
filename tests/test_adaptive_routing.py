@@ -381,7 +381,7 @@ def test_the_shared_budget_scenarios(tmp_path):
     _ns = SimpleNamespace
     orch.config = _ns(
         features=_ns(),
-        budget=_ns(wall_ms=None, model_calls=1, validations=None),
+        budget=_ns(wall_ms=None, model_calls=1),
         future=_ns())
     orch.unit.structural_metadata = {}
     # budget 1: not yet consumed -> eligible
@@ -393,9 +393,6 @@ def test_the_shared_budget_scenarios(tmp_path):
                                         wall_ms=1, model_calls=1))
     # the second mechanism is ineligible
     assert orch._budget_blocks("model") is True
-    # validations unbounded -> never blocks
-    orch._validation_calls = 99
-    assert orch._budget_blocks("validation") is False
     # exhaustion NEVER accepts: the gate escalates (the live
     # leg below) — the helper only ever says "blocked"
     # the wall dimension rides the same consult
@@ -478,15 +475,20 @@ def test_the_live_model_budget_gate(tmp_path):
     # that consume it
 
 
-def test_the_final_gate_reservation_executable(tmp_path):
-    """THE RESERVATION, EXECUTABLE: a flow with the validation
-    budget EXHAUSTED (validations=0) still completes and its
-    mandatory gates still run — the budget never blocks them
-    (only the model mechanism's own eligibility consults it
-    today)."""
+def test_there_is_no_validation_budget():
+    """The budget configuration carried a validation ceiling that no
+    mechanism consulted: every validation is part of judging a
+    candidate, none is optional, and an operator who set the ceiling
+    got silence."""
+    from capybase.config import BudgetConfig
+    assert "validations" not in BudgetConfig.model_fields
+
+
+def test_the_mandatory_gates_run_without_regard_to_any_budget(tmp_path):
+    """A flow completes and its mandatory gates run: no budget stands
+    over them, and none can."""
     repo = _authors_repo(tmp_path, "reserve")
     cfg = _config(tmp_path)
-    cfg.budget.validations = 0
     r = _drive(repo, cfg)
     assert r.escalated is False
     events = _events(r)

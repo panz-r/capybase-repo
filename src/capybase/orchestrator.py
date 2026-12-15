@@ -22163,19 +22163,16 @@ attach_brief_advisory(prompt, _brief, _window)
     def _budget_blocks(self, kind: str) -> bool:
         """M10-7: does the session's shared budget make a
         mechanism of this kind INELIGIBLE? None budgets never
-        block (the unbounded default — the legacy behavior).
-        The REQUIRED final gate never consults this (the
-        reservation: mandatory validation always runs)."""
+        block (the unbounded default — the legacy behavior). The
+        model-call budget is the dimension a mechanism consults; there
+        is no validation budget — every validation is part of judging
+        a candidate, and none is optional."""
         b = getattr(self.config, "budget", None)
         if b is None:
             return False
         if kind == "model":
             cap = getattr(b, "model_calls", None)
             if cap is not None                     and self.cost_ledger.totals()["model_calls"]                     >= cap:
-                return True
-        if kind == "validation":
-            cap = getattr(b, "validations", None)
-            if cap is not None and self._validation_calls >= cap:
                 return True
         if getattr(self, "resolution_budget", None) is not None \
                 and self.resolution_budget.exhausted:
