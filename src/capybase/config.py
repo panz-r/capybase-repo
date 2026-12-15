@@ -1342,10 +1342,12 @@ class CounterfactualConfig(_FloatWallBase):
 
 class BudgetConfig(_FloatWallBase):
     """EF+ (the budget accounting): the session's resolution
-    budget. v1 carries the WALL dimension only; ``wall_ms``
-    None (the default) is UNBOUNDED — accounting without a
-    ceiling. No policy consumes the budget yet (the consult
-    exists; the consumption flip is a later gated decision)."""
+    budget. Each dimension is UNBOUNDED at None (the default) —
+    accounting without a ceiling — and a dimension that is set is
+    consumed by the mechanism it names: a session past its wall or at
+    its model-call cap makes the model mechanism INELIGIBLE
+    (``_budget_blocks``; the exhaustion is journaled, never an
+    acceptance)."""
 
     wall_ms: "int | None" = None
     #: the model-call budget (None = unbounded). Exhaustion

@@ -22,9 +22,9 @@ THE LAWS ENCODED HERE:
   REFUTED; ties break by more-supported-claims, then fewer-unresolved,
   then lexicographic claim identity. No confidence number ever picks a
   hypothesis (confidence-is-never-authority, M15-9).
-- FAIL-OPEN AT THE GRAPH LEVEL: a decision endpoint that never answered
-  leaves the claim INSUFFICIENT_EVIDENCE (source ``decision_unavailable``)
-  — the graph composes whatever evidence exists and never blocks.
+- FAIL-OPEN AT THE GRAPH LEVEL: a claim no evidence settles stays
+  INSUFFICIENT_EVIDENCE, listed among the unresolveds — the graph
+  composes whatever evidence exists and never blocks.
 """
 
 from __future__ import annotations

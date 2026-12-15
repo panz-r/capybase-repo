@@ -447,8 +447,8 @@ def _python_triple_quote_fix(text: str, detect_line_1based: int) -> str | None:
     the LAST triple-single or triple-double opener strictly before the
     detection line (rightmost occurrence — the literal still open at N)
     and splice the matching closer at the END of the line before N.
-    Returns the new text, or None (no opener found / the detection line
-    is the first)."""
+    Returns the new text, or None: no opener was found, the detection
+    line is the first, or it lies beyond the buffer."""
     lines = text.split("\n")
     det = detect_line_1based - 1
     if det <= 0 or det > len(lines):
