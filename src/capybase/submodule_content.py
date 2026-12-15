@@ -779,7 +779,7 @@ def _nested(cache: Path, sha: str, prefix: str, url: str) -> list[Gitlink]:
 def populate(repo, links, *, cache_dir, watch=None,
              min_free_bytes: int = DEFAULT_MIN_FREE_BYTES,
              budget_s: float = DEFAULT_BUDGET_S,
-             deadline: float | None = None, jobs: int = 6,
+             deadline: float | None = None, jobs: int = 1,
              allow_local_urls: bool = False) -> PopulateResult:
     """Write each link's content at its recorded commit into the repo,
     under the local-work law (module docstring). ``watch``: every
@@ -818,6 +818,9 @@ def populate(repo, links, *, cache_dir, watch=None,
 
     fetched = {}
     if plan:
+        # One fetch at a time by default: each is a network ``git fetch``,
+        # and the project's law for heavy work is serial. ``jobs`` widens
+        # the pool for a caller that asks for it.
         with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(plan)))) as pool:
             for lk, got in zip(plan, pool.map(_get, plan)):
                 fetched[lk.path] = got
@@ -871,7 +874,7 @@ def populate(repo, links, *, cache_dir, watch=None,
 def populate_rounds(repo, output: str, links, rebuild, *, cache_dir,
                     max_rounds: int = DEFAULT_ROUNDS,
                     min_free_bytes: int = DEFAULT_MIN_FREE_BYTES,
-                    budget_s: float = DEFAULT_BUDGET_S, jobs: int = 6,
+                    budget_s: float = DEFAULT_BUDGET_S, jobs: int = 1,
                     allow_local_urls: bool = False) -> RoundsOutcome:
     """The build failed with ``output``: while that failure calls for
     submodules, populate what it asks for and ``rebuild()`` — which
