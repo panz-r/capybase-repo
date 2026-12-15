@@ -392,6 +392,32 @@ def test_dup_def_enrichment_shows_definition_not_call_site():
     assert "GridScale::quarter" in ctx
 
 
+def test_dup_def_enrichment_skips_a_longer_identifier_holding_the_name():
+    """The name must stand on its own. ``init`` inside the signature of
+    ``reinit_cache`` passed every test of a definition, and the note
+    showed that function as the one the model must not re-state, while
+    the real ``init`` stood further down the file."""
+    from capybase.orchestrator import _find_def_context
+
+    lines = (
+        "static void reinit_cache(int n)\n"
+        "    {\n"
+        "        cache->n = n;\n"
+        "    }\n"
+        "\n"
+        "    static void init(int n)\n"
+        "    {\n"
+        "        reinit_cache(n);\n"
+        "    }\n"
+    ).split("\n")
+    lineno, ctx = _find_def_context(lines, "init")
+    assert "static void init(int n)" in lines[lineno - 1]
+    assert "cache->n = n;" not in ctx
+    # the name inside a parameter's type is another function's line too
+    only = ["int myqueue_handle(queue_t q) {", "    return q;}", "}"]
+    assert _find_def_context(only, "queue") is None
+
+
 def test_dup_def_enrichment_is_idempotent():
     """Re-running enrichment on an already-enriched failure is a no-op."""
     from capybase.orchestrator import _enrich_duplicate_definition_failures

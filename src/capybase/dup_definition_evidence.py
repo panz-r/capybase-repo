@@ -355,6 +355,27 @@ def _remove_duplicate_type_blocks(text: str, names: set[str]) -> str | None:
         i += 1
     return "\n".join(out) if removed else None
 
+def _name_starts(line: str, name: str) -> list[int]:
+    """Where ``name`` stands on its own in ``line``: the character on
+    either side is not an identifier character, so ``init`` is not
+    found inside ``reinit_cache``, nor ``queue`` inside ``queue_t``.
+    """
+    out: list[int] = []
+    start = 0
+    while (idx := line.find(name, start)) >= 0:
+        end = idx + len(name)
+        before = line[idx - 1] if idx else ""
+        after = line[end:end + 1]
+        if not _is_ident_char(before) and not _is_ident_char(after):
+            out.append(idx)
+        start = idx + 1
+    return out
+
+
+def _is_ident_char(ch: str) -> bool:
+    return bool(ch) and (ch.isalnum() or ch == "_")
+
+
 def _find_def_context(
     lines: list[str], fn_name: str, *, width: int = 8,
 ) -> tuple[int, str] | None:
@@ -370,42 +391,44 @@ def _find_def_context(
 
     Crucially skips CALL sites (``…name(…);``) and bare calls — these appear
     BEFORE the definition in source order, so a naïve "first line with name+("
-    grep would surface a call, not the conflicting definition.
+    grep would surface a call, not the conflicting definition. The name must
+    stand on its own (:func:`_name_starts`): ``init`` found only inside
+    ``reinit_cache`` is that function's line, not the definition sought.
     """
     for i, ln in enumerate(lines):
-        if fn_name not in ln or "(" not in ln:
+        if "(" not in ln:
             continue
         stripped = ln.strip()
         # Skip call/declaration statements (end with ';').
         if stripped.endswith(";"):
             continue
-        # Require a return-type prefix before the name (not a bare call at the
-        # start of the line, e.g. ``log_error(msg);``).
-        idx = ln.find(fn_name)
-        if not ln[:idx].strip():
-            continue
-        # The removal arm's character test: a prefix holding
-        # =(,?+-/!|& binds a control statement (``while (f(x) > 0) {``)
-        # or an expression, not a definition — the note then named the
-        # loop as the existing definition and showed the loop body as
-        # the code the model must not re-state.
-        if any(ch in ln[:idx].strip() for ch in "=(,?+-/!|&"):
-            continue
-        # Confirm a definition body: '{' on the same line after the closing
-        # ')', or the next non-blank line starts with '{'.
-        paren_end = stripped.rfind(")")
-        if paren_end != -1 and "{" in stripped[paren_end:]:
-            pass  # brace-on-same-line definition
-        else:
-            j = i + 1
-            while j < len(lines) and not lines[j].strip():
-                j += 1
-            if j >= len(lines) or not lines[j].strip().startswith("{"):
-                continue  # not a definition body — skip
-        ctx_s = max(0, i - 1)
-        ctx_e = min(len(lines), i + width)
-        ctx = "\n".join(f"  {lines[j]}" for j in range(ctx_s, ctx_e))
-        return i + 1, ctx
+        for idx in _name_starts(ln, fn_name):
+            # Require a return-type prefix before the name (not a bare call at
+            # the start of the line, e.g. ``log_error(msg);``).
+            if not ln[:idx].strip():
+                continue
+            # The removal arm's character test: a prefix holding
+            # =(,?+-/!|& binds a control statement (``while (f(x) > 0) {``)
+            # or an expression, not a definition — the note then named the
+            # loop as the existing definition and showed the loop body as
+            # the code the model must not re-state.
+            if any(ch in ln[:idx].strip() for ch in "=(,?+-/!|&"):
+                continue
+            # Confirm a definition body: '{' on the same line after the closing
+            # ')', or the next non-blank line starts with '{'.
+            paren_end = stripped.rfind(")")
+            if paren_end != -1 and "{" in stripped[paren_end:]:
+                pass  # brace-on-same-line definition
+            else:
+                j = i + 1
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+                if j >= len(lines) or not lines[j].strip().startswith("{"):
+                    continue  # not a definition body — this spelling is done
+            ctx_s = max(0, i - 1)
+            ctx_e = min(len(lines), i + width)
+            ctx = "\n".join(f"  {lines[k]}" for k in range(ctx_s, ctx_e))
+            return i + 1, ctx
     return None
 
 def _enrich_duplicate_definition_failures(
