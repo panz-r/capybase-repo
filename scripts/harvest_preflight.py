@@ -8,6 +8,12 @@ RESOLUTION (the sanctioned check — never an ad-hoc endpoint
 probe), the toolchain versions (the S30-9 config pinning's
 record), and the out path's writability. Zero model calls.
 
+Any failed check is the named refusal but one: a machine under the memory
+floor is recorded and the launch goes on — the run waits at each step
+until the floor is met (2026-12-15, the user's direction; the floor and
+the reading live in capybase.memory_floor, the one place the harness
+waits by).
+
 Usage:
   python scripts/harvest_preflight.py --provider <name>
       [--corpus-dir DIR] [--out /tmp/capybase-live/...json]
@@ -27,13 +33,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from capybase.memory_floor import (  # noqa: E402
+    MEM_MIN_AVAILABLE_GB,
+    available_memory_gb,
+    memory_floor_gb,
+)
+
 TMP_MIN_FREE_GB = 10          # RR51-10: scratch moved to /var/tmp
-#: The memory a launch needs free (2026-11-25, the user's law: a
-#: case may take up to about 7 GB, and more than that is not a
-#: candidate for the corpus), plus room for the rest of the machine.
-#: A loaded box below this is where an OOM kill takes an unrelated
-#: application down with the trial.
-MEM_MIN_AVAILABLE_GB = 9.0
 TMP_MIN_FREE_INODES = 100_000  # the observed failure class
 
 
@@ -73,26 +79,25 @@ def check_tmp_inodes(
 def check_memory_available(
         min_gb: "float | None" = None,
         meminfo: str = "/proc/meminfo") -> dict:
-    """MemAvailable now against what one case may take plus room for the
-    rest of the machine. Swap is not counted: a case may use none."""
-    # CAPYBASE_MEM_MIN_AVAILABLE_GB: the hermetic-seat knob, the inode
-    # floor's — a shared host's load is other tenants' state, not the
-    # preflight's subject (the pass leg of the CLI seat pins it low;
-    # live launches never set it and keep the law's floor).
+    """MemAvailable now against the floor a step waits for. Under the floor
+    the launch is not refused (``refuses`` is False): the run waits at each
+    step until the floor is met. A floor or a reading that cannot be taken
+    is the named refusal — there is nothing to wait by."""
     if min_gb is None:
-        min_gb = float(os.environ.get(
-            "CAPYBASE_MEM_MIN_AVAILABLE_GB", MEM_MIN_AVAILABLE_GB))
+        try:
+            min_gb = memory_floor_gb()
+        except ValueError as exc:
+            return {"check": "memory_available", "pass": False, "refuses": True,
+                    "error": f"floor unreadable: {exc}"}
     try:
-        with open(meminfo, encoding="utf-8") as f:
-            kb = next(int(line.split()[1]) for line in f
-                      if line.startswith("MemAvailable:"))
+        available = available_memory_gb(meminfo)
     except (OSError, StopIteration, ValueError) as exc:
-        return {"check": "memory_available", "pass": False,
+        return {"check": "memory_available", "pass": False, "refuses": True,
                 "error": f"meminfo unreadable: {type(exc).__name__}"}
-    available = kb / (1 << 20)
     return {"check": "memory_available",
             "available_gb": round(available, 1), "min_gb": min_gb,
-            "pass": available >= min_gb}
+            "pass": available >= min_gb,
+            "refuses": False}
 
 
 def check_corpus(corpus_dir) -> dict:
@@ -234,11 +239,15 @@ def main() -> int:
     checks = run_preflight(
         args.provider, args.corpus_dir, args.out,
         config_dir=args.config_dir)
-    failed = [c for c in checks if not c["pass"]]
+    # a check that does not refuse (the memory floor: the run waits at
+    # each step instead) is recorded and printed as WAIT
+    failed = [c for c in checks if not c["pass"] and c.get("refuses", True)]
+    waiting = [c for c in checks if not c["pass"] and not c.get("refuses", True)]
     for c in checks:
-        line = "PASS" if c["pass"] else "FAIL"
+        line = ("PASS" if c["pass"]
+                else "WAIT" if not c.get("refuses", True) else "FAIL")
         detail = {k: v for k, v in c.items()
-                  if k not in ("check", "pass")}
+                  if k not in ("check", "pass", "refuses")}
         sys.stdout.write(
             f"[{line}] {c['check']:16} {detail}\n")
     if args.json:
@@ -249,6 +258,11 @@ def main() -> int:
             f"\nPREFLIGHT REFUSED: {len(failed)} check(s) "
             f"failed: {[c['check'] for c in failed]}\n")
         return 1
+    for c in waiting:
+        sys.stdout.write(
+            f"\n{c['check']}: {c['available_gb']} GB available, under the "
+            f"{c['min_gb']:g} GB floor — the launch goes on; the run waits "
+            f"at each step until the floor is met\n")
     sys.stdout.write("\nPREFLIGHT PASS — the launch conditions "
                      "hold\n")
     return 0

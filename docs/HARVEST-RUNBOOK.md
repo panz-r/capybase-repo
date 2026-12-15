@@ -47,15 +47,16 @@ The wrapper, in order:
 
 1. **The preflight** — the launch conditions checked in one place, zero
    model calls: /tmp headroom (**both** ≥10G space and ≥100k free inodes —
-   the observed failure class was 100% inodes), **available memory** (≥9 GB:
-   a case may take up to about 7 GB, and the rest of the machine needs room),
-   the corpus manifest
+   the observed failure class was 100% inodes), the corpus manifest
    (fail-fast: a corrupt case file refuses at launch, named), the provider
    resolution (the sanctioned check via `resolve_provider` — host, model,
    and the *required* calibration profile; never an ad-hoc endpoint probe),
    the toolchain version record, and the out path's writability (the run's
    own `--out` is forwarded, both argument forms). Any failure is a named
-   refusal and the launch stops.
+   refusal and the launch stops — with one exception: **available memory**
+   is recorded (`[WAIT]` when the machine is under the floor) and never
+   refuses. A machine under the floor does not stop a launch; the run waits,
+   at each step, until the floor is met.
 2. **The full-corpus env** — `CAPYBASE_SKIP_SIZE_GUARD=1`, set deliberately
    and visibly. The size guard exists because a full-corpus run without it
    can silently execute a subset (the shard-4 incident: 80/167 cases ran,
@@ -130,6 +131,13 @@ every denominator).
 
 ## Operational notes
 
+- **Memory is waited for, not refused.** The floor is 7 GB available
+  (`capybase.memory_floor`; `CAPYBASE_MEM_MIN_AVAILABLE_GB` moves it for a
+  seat that must not depend on the host's load). Before each case the
+  harness reads the available memory and, under the floor, waits — a line
+  when the wait starts, one every five minutes, one when it ends — so a
+  long run shares the machine with other work. The wait stands before a
+  case and never inside one: a case's wall-clock cap counts none of it.
 - **/tmp inodes** are the launch's scarcest resource. Development gates no
   longer drain them (pytest's basetemp lives on `/var/tmp`), but
   concurrent sessions do — the preflight names the shortfall before a

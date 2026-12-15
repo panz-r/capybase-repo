@@ -3,7 +3,9 @@ in one place, zero model calls: the /tmp headroom (space AND
 inodes — the observed failure class was 100% inodes), the corpus
 manifest (fail-fast, the stamp), the SANCTIONED provider
 resolution (never an endpoint probe), the toolchain record (the
-S30-9 pinning), the out path. Any failure = the named refusal.
+S30-9 pinning), the out path. Any failure is the named refusal but one:
+a machine under the memory floor is recorded and the launch goes on — the
+run waits at each step until the floor is met (2026-12-15).
 """
 
 from __future__ import annotations
@@ -59,10 +61,15 @@ def test_the_memory_check_is_threshold_honest(tmp_path):
                       "MemAvailable:    5000000 kB\n")
     read = check_memory_available(min_gb=4, meminfo=str(sample))
     assert read["pass"] and read["available_gb"] == 4.8
-    assert not check_memory_available(min_gb=6, meminfo=str(sample))["pass"]
+    under = check_memory_available(min_gb=6, meminfo=str(sample))
+    assert not under["pass"]
+    # under the floor is no refusal: the run waits at each step instead
+    assert under["refuses"] is False
+    assert check_memory_available(min_gb=4, meminfo=str(sample))["refuses"] is False
     # unreadable is a named refusal, never a silent pass
     gone = check_memory_available(meminfo=str(tmp_path / "absent"))
-    assert not gone["pass"] and "meminfo unreadable" in gone["error"]
+    assert not gone["pass"] and gone["refuses"] is True
+    assert "meminfo unreadable" in gone["error"]
 
 
 def test_the_memory_floor_reads_its_knob_only_when_unpassed(
@@ -79,6 +86,9 @@ def test_the_memory_floor_reads_its_knob_only_when_unpassed(
     monkeypatch.delenv("CAPYBASE_MEM_MIN_AVAILABLE_GB")
     kept = check_memory_available(meminfo=str(sample))
     assert not kept["pass"] and kept["min_gb"] == MEM_MIN_AVAILABLE_GB
+    # the law's floor (2026-12-15): 7 GB, since the cases that needed more
+    # have left the corpus
+    assert MEM_MIN_AVAILABLE_GB == 7.0
 
 
 def test_the_run_reads_every_launch_condition(tmp_path):
@@ -174,14 +184,15 @@ def test_the_cli_refusal_and_pass(tmp_path):
         real_cfg / f"model_profile.{prov['profile']}.json",
         cfg / f"model_profile.{prov['profile']}.json")
     snap = tmp_path / "snap.json"
-    # hermetic: the inode floor and the memory floor are SHARED-HOST
-    # conditions (other tenants' /tmp pressure, a loaded machine), not
-    # this seat's subject — pin them low so the pass leg tests the CLI
-    # logic, not the host census
+    # hermetic: the inode floor is a SHARED-HOST condition (other tenants'
+    # /tmp pressure), not this seat's subject — pinned low so the pass leg
+    # tests the CLI logic, not the host census. The memory floor is pinned
+    # impossibly HIGH: a machine under it does not refuse a launch (the run
+    # waits at each step), and the pass leg must say so on any host
     import os as _os
     _env = dict(_os.environ,
                 CAPYBASE_TMP_MIN_FREE_INODES="0",
-                CAPYBASE_MEM_MIN_AVAILABLE_GB="0")
+                CAPYBASE_MEM_MIN_AVAILABLE_GB="1000000")
     r2 = subprocess.run(
         [sys.executable, script, "--provider", prov_name,
          "--config-dir", str(cfg),
@@ -190,8 +201,11 @@ def test_the_cli_refusal_and_pass(tmp_path):
         capture_output=True, text=True, env=_env)
     assert r2.returncode == 0, r2.stdout
     assert "PREFLIGHT PASS" in r2.stdout
+    assert "[WAIT] memory_available" in r2.stdout and "[FAIL]" not in r2.stdout
     snap_data = _json.loads(snap.read_text())
     checks = {c["check"]: c for c in snap_data["preflight"]}
+    assert checks["memory_available"]["pass"] is False
+    assert checks["memory_available"]["refuses"] is False
     assert checks["provider"]["provider"] == prov_name
     assert checks["provider"]["profile_loaded"] is True
 

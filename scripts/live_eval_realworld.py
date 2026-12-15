@@ -84,6 +84,10 @@ from capybase.process_hygiene import scratch_dir  # noqa: E402
 from capybase.adapters.llm_openai import OpenAICompatibleClient  # noqa: E402
 from capybase.config import Config  # noqa: E402
 from capybase.numeric import finite_float  # noqa: E402
+from capybase.memory_floor import (  # noqa: E402
+    available_memory_gb,
+    memory_floor_gb,
+)
 from capybase.orchestrator import Orchestrator  # noqa: E402
 from capybase.process_hygiene import (  # noqa: E402
     CLASSIFIER_PREFIX,
@@ -7574,6 +7578,59 @@ def _infra_lost_row(case: Case, wall_s: float, death: str) -> "CaseResult":
     return r
 
 
+#: How often a step that waits for memory reads it again, and how long a
+#: wait goes without a line in the log.
+_MEMORY_WAIT_POLL_S = 15
+_MEMORY_WAIT_NOTE_S = 300
+
+
+def _wait_for_available_memory(step: str) -> float:
+    """Wait until the machine has the floor's memory available; returns
+    the seconds waited.
+
+    A run shares the machine with work that comes and goes, and a case
+    started under the floor is where the kernel's OOM killer took an
+    unrelated application down with the run. The wait stands before a
+    step and never inside one: a case's wall-clock cap must not count the
+    machine's time. A reading that cannot be taken is named and not waited
+    on — the preflight refuses a launch on it, and a run in flight goes on.
+    """
+    try:
+        floor_gb = memory_floor_gb()
+        available = available_memory_gb()
+    except (OSError, StopIteration) as exc:
+        _note_unreadable_memory(step, exc)
+        return 0.0
+    if available >= floor_gb:
+        return 0.0
+    began = time.monotonic()
+    noted = began
+    print(f"[memory] {step}: {available:.1f} GB available, under the "
+          f"{floor_gb:.1f} GB floor — waiting", flush=True)
+    while True:
+        time.sleep(_MEMORY_WAIT_POLL_S)
+        try:
+            available = available_memory_gb()
+        except (OSError, StopIteration) as exc:
+            _note_unreadable_memory(step, exc)
+            break
+        now = time.monotonic()
+        if available >= floor_gb:
+            print(f"[memory] {step}: {available:.1f} GB available after "
+                  f"{now - began:.0f}s", flush=True)
+            break
+        if now - noted >= _MEMORY_WAIT_NOTE_S:
+            print(f"[memory] {step}: still waiting, {available:.1f} GB "
+                  f"available after {(now - began) / 60:.0f} min", flush=True)
+            noted = now
+    return time.monotonic() - began
+
+
+def _note_unreadable_memory(step: str, exc: BaseException) -> None:
+    print(f"[memory] {step}: the available memory cannot be read "
+          f"({type(exc).__name__}); the step is not waited on", flush=True)
+
+
 def _run_case_isolated_child(
         case: Case, args) -> "tuple[CaseResult | None, str]":
     """IC19: run ONE case in a child process under an RLIMIT_AS ceiling.
@@ -8119,6 +8176,11 @@ def main():
         if case.id in done_ids:
             skipped += 1
             continue
+        # the step waits for the machine's memory before it starts. A
+        # child of the per-case isolation does not: its parent waited, and
+        # the parent's wall on the child is already running.
+        if os.environ.get("CAPYBASE_CASE_CHILD") != "1":
+            _wait_for_available_memory(f"[{i}/{len(cases)}] {case.id}")
         print(f"[{i}/{len(cases)}] {case.id} ({case.language}/{case.dataset}) ...", end=" ", flush=True)
         # TRIAL-R46 IC19: PER-CASE PROCESS ISOLATION for multi-case runs.
         # php-0059's runner phase allocated 22.5GB anon in C calls that
