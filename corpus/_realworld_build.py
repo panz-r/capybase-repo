@@ -81,7 +81,7 @@ C_BUILD_COMMANDS: dict[str, str] = {
     # compilers did not (unused-value etc), promoting clean-era code to build
     # failures — a false era-positive. Verified: -Wno-error builds the era clean.
     "jsonc-history": 'cmake --build build -- CFLAGS="-Wno-error"',
-    "sqlite-history": "./configure && make -j4",
+    "sqlite-history": "./configure && make -j1",
     "nlohmann-json-history": "cmake --build build",
     "clickhouse-history": "cmake --build build",
     # libuv-history's family is of 2011-12 to 2015-01, and no tree of it
@@ -661,7 +661,7 @@ C_TEST_COMMANDS: dict[str, str] = {
     # The command registered before ran build/test/run, which the tree does
     # not build, so the suite never ran.
     "duckdb-history": (
-        "cmake --build build --target unittest -j4 >/dev/null 2>&1 "
+        "cmake --build build --target unittest -j1 >/dev/null 2>&1 "
         "&& build/test/unittest"),
     "php-history": _php_suite_command(),
 }
@@ -1031,8 +1031,8 @@ def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
 
     R51-IC4: whatever arm decides, BOTH returned commands leave through
     :func:`clamp_build_jobs` — every arm's parallelism (the minted
-    ``make -j{jobs}`` AND the era-verified verbatim ``-j4`` entries)
-    is overridden to the harness's own jobs count.
+    ``make -j{jobs}`` and any jobs token an entry names) is overridden
+    to the harness's own jobs count.
 
     Detection order:
       1. cmake  — CMakeLists.txt present → cmake -B build ... / cmake --build build

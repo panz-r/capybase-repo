@@ -271,6 +271,18 @@ def test_jsonc_suite_follows_the_trees_build_system():
     assert "-j4" not in cmd and "-j1" in cmd
 
 
+def test_registered_commands_name_one_job_where_they_name_any():
+    """The driver rewrites every jobs token in a registered command to the
+    harness's own job count before the command runs, so a registration
+    spelling another count said something that never ran. Every entry that
+    carries a jobs token names one job, the count the harness uses unless
+    the launch names another."""
+    for table in (_B.C_BUILD_COMMANDS, _B.C_TEST_COMMANDS):
+        for family, cmd in table.items():
+            named = _B._JOBS_TOKEN_RE.findall(cmd)
+            assert set(named) <= {"-j1"}, (family, named)
+
+
 def test_jsonc_suite_is_read_from_either_summary():
     """automake's block on an autotools tree, as jsonc-history-0013 printed
     it (12 tests under valgrind). ctest's line is covered with the other
