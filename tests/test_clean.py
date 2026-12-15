@@ -166,7 +166,12 @@ def test_user_state_untouched(tmp_path):
 def test_live_candidate_worktree_removed(tmp_path):
     repo = _repo(tmp_path)
     tip = _seed_state(repo)
-    wt = tmp_path / "wt"
+    # Placed where capybase places trees (the tempdir placement, the
+    # sibling tests' convention): every ownership signal — the
+    # capybase-named branch included — counts only there; an off-root
+    # checkout on a capybase branch is the user's and survives clean.
+    import tempfile
+    wt = Path(tempfile.mkdtemp(prefix="capybase-candidate-"))
     subprocess.run(
         ["git", "worktree", "add", str(wt),
          "capybase/candidate/main@20260905-1"],

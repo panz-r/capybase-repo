@@ -13,7 +13,10 @@ everything else is scaffolding this module removes:
   three signals (branch under ``refs/heads/capybase/*``, admin entry
   name, worktree path prefix), so a crash that deleted the branch or a
   reboot that wiped the temp dir still leaves a recognizable owner;
-  stale registrations are pruned
+  stale registrations are pruned. Every signal counts only together
+  with capybase's PLACEMENT: a user's linked worktree elsewhere is
+  never removed, even when it checks out a capybase-named branch (the
+  backup branches exist to be inspected)
 - ``.rebase-agent/`` — audit bundles, sessions, journals, prompts,
   file snapshots (gitignored, but a trace nonetheless); this also
   holds the retained isolation scratch repos with every speculative
@@ -78,9 +81,10 @@ def _dir_size(path: Path) -> int:
 #: and the checked-out branch. A crash can delete any ONE (partial
 #: escalation cleanup removes the branch; a reboot wipes the temp dir;
 #: the admin entry always survives) — matching on ANY signal is what
-#: makes crashed-run cleanup safe and complete. A NAME signal (admin
-#: entry or path) counts only together with capybase's PLACEMENT
-#: (:func:`_under_capybase_root`, RR37-01).
+#: makes crashed-run cleanup safe and complete. EVERY signal (branch,
+#: admin entry, path) counts only together with capybase's PLACEMENT
+#: (:func:`_under_capybase_root`, RR37-01): a user's linked worktree
+#: outside those roots is never owned, capybase-named branch included.
 OWNED_ADMIN_PREFIXES = (
     "capybase-candidate-",
     "capybase-dryrun-",
@@ -209,7 +213,10 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
     Ownership = ANY of: the checked-out branch is under
     ``refs/heads/capybase/*``, the admin entry name
     (``.git/worktrees/<name>``) carries a capybase prefix, or the
-    worktree path carries one. The admin entries are enumerated
+    worktree path carries one — each signal counted only where capybase
+    PLACES trees (:func:`_under_capybase_root`), so a user's linked
+    worktree elsewhere never qualifies, capybase-named branch included.
+    The admin entries are enumerated
     directly (each contains a ``gitdir`` file naming the worktree path)
     because ``worktree list`` hides branchless leftovers a crash can
     leave behind. The MAIN worktree (the repo root itself) is never
@@ -230,18 +237,26 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
     owned: set[str] = set()
 
     def _is_owned(wt_path: str, branch: str, admin_name: str) -> bool:
-        if branch.startswith("refs/heads/capybase/"):
-            return True
+        # EVERY signal owns a tree only where capybase PLACES trees.
         # s27-86 + RR37-01: a capybase-shaped NAME — the admin entry, or
         # a path segment (s27-85: at a segment boundary) — owns a tree
-        # only where capybase PLACES trees. The name alone force-removed
-        # a user checkout at /home/x/capybase-candidate-experiment, the
-        # very path both laws name as protected, and the old tempdir
-        # test was a string prefix (/tmpfoo passed).
+        # only there. The name alone force-removed a user checkout at
+        # /home/x/capybase-candidate-experiment, the very path both laws
+        # name as protected, and the old tempdir test was a string
+        # prefix (/tmpfoo passed).
+        # The BRANCH signal is fenced the same way: the backup branches
+        # are recorded to be inspected, and a user who checks one out in
+        # their own linked worktree must not lose that tree — and any
+        # uncommitted work in it — to clean's double-force removal. A
+        # capybase-placed tree always satisfies the fence, so crash
+        # cleanup loses nothing.
+        placed = _under_capybase_root(wt_path, main, repo)
+        if branch.startswith("refs/heads/capybase/"):
+            return placed
         normalized = wt_path.replace("\\", "/") + "/"
         named = (admin_name.startswith(OWNED_ADMIN_PREFIXES)
                  or any(f"/{p}" in normalized for p in OWNED_ADMIN_PREFIXES))
-        return named and _under_capybase_root(wt_path, main, repo)
+        return named and placed
 
     # Signal 1: live branches via worktree list.
     out = git._run_ok(["worktree", "list", "--porcelain"],
