@@ -82,6 +82,9 @@ def main(argv: list[str] | None = None) -> int:
             "matches_golden": report.matches_golden,
             "verbatim_preserved": report.verbatim_preserved,
             "verbatim_byte_identical": report.verbatim_byte_identical,
+            # the buffers the canary could not examine, by name: the
+            # boolean alone does not say why the canary failed
+            "corrupt_artifacts": list(report.corrupt_artifacts),
             "fingerprint_violations": report.fingerprint_violations,
             "evidence_ref_violations": report.evidence_ref_violations,
             "idempotent": report.idempotent,

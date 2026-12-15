@@ -147,6 +147,37 @@ def test_canary_names_a_pair_unreadable_on_both_sides(tmp_path):
     assert "candidate_after:a_gone.txt" in names, names
 
 
+def test_the_replay_script_names_the_unreadable_in_its_json(tmp_path):
+    """The command's JSON report is what a canary parses. The markdown
+    report named the buffers the canary could not examine; the JSON
+    carried the boolean alone, so the reason for a failed canary did not
+    reach whatever read the output."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    ca = tmp_path / "flights" / "c1" / "s1" / "comment_artifacts"
+    before, after = ca / "candidate_before", ca / "candidate_after"
+    before.mkdir(parents=True)
+    after.mkdir()
+    (before / "b_ok.txt").write_text("def f():\n    return 1\n",
+                                     encoding="utf-8")
+    (after / "a_ok.txt").write_text("def f():\n    return 1\n",
+                                    encoding="utf-8")
+    os.symlink(tmp_path / "missing.bin", before / "b_gone.txt")
+    os.symlink(tmp_path / "missing.bin", after / "a_gone.txt")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "replay_jury.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), "--flights", str(tmp_path), "--json"],
+        capture_output=True, text=True, timeout=300)
+    out = json.loads(proc.stdout)
+    assert out["verbatim_byte_identical"] is False
+    names = sorted(out["corrupt_artifacts"])
+    assert "candidate_before:b_gone.txt" in names, names
+    assert "candidate_after:a_gone.txt" in names, names
+
+
 def test_run_level_resolved_event_has_its_own_name(py_repo_before_rebase):
     """The whole fallback's completion emit carries its own event name.
     The per-unit and per-file emitters share ``interactive_resolved``
