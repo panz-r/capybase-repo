@@ -1605,11 +1605,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         set_anti_reroll_feedback(
             True)
         self.verification = VerificationEngine.default(_val_cfg)
-        # S30-188: the ccs validator instance (stage-2's sibling
-        # publication channel — the set_obligations pattern)
-        self._ccs_syntax_validator = next(
-            (v for v in self.verification.validators
-             if getattr(v, "name", "") == "ccs_syntax"), None)
+        # S30-188: the validators that compose the same path's accepted
+        # siblings into their spliced buffer (stage-2's sibling
+        # publication channel — the set_obligations pattern): the C, the
+        # Rust and the Python syntax validator
+        self._sibling_composing_validators = [
+            v for v in self.verification.validators
+            if hasattr(v, "set_sibling_resolutions")]
         # M10-1: the validation-call counter — one wrap on the
         # engine's verify; every mechanism_attempt's
         # validation_calls field diffs this (observation only)
@@ -22685,14 +22687,16 @@ attach_brief_advisory(prompt, _brief, _window)
         return outcome
 
     def _publish_sibling_resolutions(self, unit) -> None:
-        """S30-188: the ccs stage-2 sibling publication (fail-open —
-        no validator found or no accepted state means the floor)."""
+        """S30-188: the stage-2 sibling publication to every validator
+        that composes the same path's accepted siblings (fail-open — no
+        such validator or no accepted state means the floor)."""
         try:
-            ccs = getattr(self, "_ccs_syntax_validator", None)
-            if ccs is None:
+            validators = getattr(self, "_sibling_composing_validators", None)
+            if not validators:
                 return
             if unit is None:
-                ccs.set_sibling_resolutions(None, None)
+                for v in validators:
+                    v.set_sibling_resolutions(None, None)
                 return
             acc = (getattr(self, "_step_accepted_by_path", {}) or {}).get(
                 unit.path) or []
@@ -22701,7 +22705,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 for u, c in acc
                 if u.marker_span is not None and u.unit_id != unit.unit_id
                 and getattr(c, "resolved_text", None) is not None}
-            ccs.set_sibling_resolutions(unit.path, sibs)
+            for v in validators:
+                v.set_sibling_resolutions(unit.path, sibs)
         except Exception:  # noqa: BLE001 — publication never blocks resolution
             pass
 

@@ -1448,18 +1448,18 @@ def test_publish_sibling_resolutions_reads_accepted_state(tmp_path):
                                model_name="m", prompt_version="v",
                                resolved_text="int token_sink();\n")
     orch._step_accepted_by_path = {"src/x.cpp": [(u0, acc0)]}
-    orch._ccs_syntax_validator = CcsSyntaxValidator()
+    orch._sibling_composing_validators = [CcsSyntaxValidator()]
     orch._publish_sibling_resolutions(u1)
-    pub = orch._ccs_syntax_validator._sibling_resolutions
+    pub = orch._sibling_composing_validators[0]._sibling_resolutions
     assert pub == {"path": "src/x.cpp",
                    "spans": {u0.marker_span: "int token_sink();\n"}}
     # self-exclusion: publishing u1's own resolution publishes nothing
     orch._publish_sibling_resolutions(u0)
-    assert orch._ccs_syntax_validator._sibling_resolutions is None
+    assert orch._sibling_composing_validators[0]._sibling_resolutions is None
     # clear
     orch._publish_sibling_resolutions(u1)
     orch._publish_sibling_resolutions(None)
-    assert orch._ccs_syntax_validator._sibling_resolutions is None
+    assert orch._sibling_composing_validators[0]._sibling_resolutions is None
 
 
 @skip_no_gxx

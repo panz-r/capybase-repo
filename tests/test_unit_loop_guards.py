@@ -11,6 +11,12 @@ from capybase.conflict_model import ConflictSide, ConflictUnit
 from capybase.orchestrator import Orchestrator
 
 
+
+def _ccs(orch):
+    """The C syntax validator among those the publication reaches."""
+    return next(v for v in orch._sibling_composing_validators
+                if v.name == "ccs_syntax")
+
 def _init_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -218,24 +224,24 @@ def test_sibling_publication_keeps_deletions_and_covers_ordered_splice(tmp_path)
 
     # Verify deletion sibling "" is published directly
     orch._publish_sibling_resolutions(u1)
-    assert orch._ccs_syntax_validator._sibling_resolutions == {
+    assert _ccs(orch)._sibling_resolutions == {
         "path": "a.c",
         "spans": {(0, 3): ""},
     }
     orch._publish_sibling_resolutions(None)
-    assert orch._ccs_syntax_validator._sibling_resolutions is None
+    assert _ccs(orch)._sibling_resolutions is None
 
     # Verify sibling publication stays live across real _resolve_unit_core into _try_ordered_splice
     seen_during_splice = []
     orch._resolve_unit_core_inner = lambda u, **kw: UnitOutcome(unit=u, escalated=True)
 
     def spy_ordered_splice(u):
-        seen_during_splice.append(orch._ccs_syntax_validator._sibling_resolutions)
+        seen_during_splice.append(_ccs(orch)._sibling_resolutions)
         return None
 
     orch._try_ordered_splice = spy_ordered_splice
     orch._resolve_unit_loop(u1)
     assert seen_during_splice == [{"path": "a.c", "spans": {(0, 3): ""}}]
-    assert orch._ccs_syntax_validator._sibling_resolutions is None
+    assert _ccs(orch)._sibling_resolutions is None
 
 

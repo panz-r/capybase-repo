@@ -6389,6 +6389,20 @@ class _StandaloneSyntaxValidator:
     def _lang_label(self) -> str:
         return self.name.replace("_syntax", "")
 
+    def set_sibling_resolutions(self, path, siblings):
+        """S30-188: publish the SAME path's already-accepted unit
+        resolutions (``{marker_span: resolved_text}``) so the spliced
+        buffer judges the candidate against the accepted composition —
+        not a world with the siblings' blocks at their current side
+        (the manufactured-starvation world, S30-187). ``None`` (or an
+        empty dict) clears; unread for single-unit files. On the base:
+        every syntax validator that builds the composed buffer takes
+        it, the C, the Rust and the Python one."""
+        if not path or not siblings:
+            self._sibling_resolutions = None
+            return
+        self._sibling_resolutions = {"path": path, "spans": dict(siblings)}
+
 
 class RustSyntaxValidator(_StandaloneSyntaxValidator):
     """Per-unit Rust syntax check (CEGIS loop hardening).
@@ -6509,18 +6523,6 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
     _languages = ("c", "cpp", "c++")
     _feature_key = "ccs_syntax_checked"
     _check_braces = True
-
-    def set_sibling_resolutions(self, path, siblings):
-        """S30-188: publish the SAME path's already-accepted unit
-        resolutions (``{marker_span: resolved_text}``) so the spliced
-        buffer judges the candidate against the accepted composition —
-        not a world with the siblings' blocks at their current side
-        (the manufactured-starvation world, S30-187). ``None`` (or an
-        empty dict) clears; unread for single-unit files."""
-        if not path or not siblings:
-            self._sibling_resolutions = None
-            return
-        self._sibling_resolutions = {"path": path, "spans": dict(siblings)}
 
     def _skip_before_compile(self, ctx: VerificationContext) -> VerificationCheckResult | None:
         # Headers CAN be syntax-checked with -fsyntax-only. The semantic-error
