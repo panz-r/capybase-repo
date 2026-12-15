@@ -124,10 +124,12 @@ def _compose(original, accepted):
 
 
 def test_detector_ignores_same_unit_and_context_calls():
-    # Same-unit def+call: the unit's own business.
+    # Same-unit def+call: the unit's own business. The name is three
+    # characters or longer on purpose: the detector skips shorter names, and
+    # a one-letter name never reached the same-unit skip this test describes.
     u0 = _unit("u:0", (4, 8), "a();\n", "b();\n")
     u1 = _unit("u:1", (12, 19), "fn x() {}\n", "fn x() {}\n")
-    both = _cand("u:0", "fn q(a, b) {}\nq(1)\n")  # def+call in ONE unit
+    both = _cand("u:0", "fn queue(a, b) {}\nqueue(1)\n")  # def+call in ONE unit
     accepted = [(u0, both), (u1, _cand("u:1", "fn z() {}\n"))]
     assert _cross_unit_arity_mismatches(_WT, accepted, _compose(_WT, accepted)) == []
     # Context call (outside every unit range): not ours.
