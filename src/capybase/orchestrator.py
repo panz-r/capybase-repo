@@ -10605,7 +10605,15 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     "run_refused",
                     {"reason": "no_compile_command", "paths": _no_command},
                     step_index=self.step)
-                self.out(self._warn(f"! {reason}"))
+                # The session ends here, as an escalation's does, and
+                # leaves the human the same review bundle (the refusal
+                # a page above writes one too).
+                bundle = write_review_bundle(self.paths, reason=reason)
+                _bundle_note = (f"\n  review bundle: {bundle}"
+                                if bundle is not None
+                                else "\n  review bundle NOT written "
+                                     "(disk or serialization failure)")
+                self.out(self._warn(f"! {reason}") + _bundle_note)
                 return StepResult(
                     step_index=self.step, escalated=True, reason=reason)
             # FU-PH15-1a: capture the unmerged index's two sides BEFORE the

@@ -411,6 +411,32 @@ def test_run_refuses_an_unmerged_c_file_with_no_compile_command(repo):
     assert "<<<<<<<" in (repo / "src" / "main.c").read_text()
 
 
+def test_the_run_refusal_ends_with_a_review_bundle(repo):
+    """The refusal ends the session the way an escalation does, and every
+    other escalation leaves a review bundle for the human. This one ended
+    with a journal line and a warning, and nothing under final/. The
+    refusal a page above it in the same function — no rebase in
+    progress — writes the bundle and names its path in the warning; the
+    compile-command refusal does the same."""
+    repo = _c_conflict_repo(repo)
+    said: list[str] = []
+    client = _CountingClient()
+    engine = ResolutionEngine(_config(repo).model, client=client)
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        out=lambda msg, *_a, **_k: said.append(str(msg)),
+    )
+    result = orch.run()
+    assert result.escalated
+    assert client.calls == 0
+    bundle = orch.paths.final / "review-bundle.md"
+    assert bundle.is_file()
+    assert "no compile command" in bundle.read_text()
+    note = next(m for m in said if "review bundle" in m)
+    assert str(bundle) in note and "src/main.c" in note
+    assert _rebase_in_progress(repo)
+
+
 def test_run_refuses_the_stop_where_the_c_file_appears(repo):
     """A rebase started outside capybase meets its files one stop at a
     time: the first stop is a Python conflict, the second a C source
