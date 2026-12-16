@@ -13544,18 +13544,29 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     continue
                             except Exception:
                                 pass
-                            # Write and validate at the whole-file level.
-                            self._write_worktree_only(
-                                path, _wf_buf, accepted=_cand_list)
-                            _wf_spans = [
-                                (u.marker_span, c.resolved_text)
-                                for u, c in _cand_list if u.marker_span
-                            ]
-                            _wf_val = self.verification.verify_file(
-                                path, language, original, _wf_spans,
-                                repo_root=str(self.git.repo),
-                                whole_text=_wf_buf,
-                            )
+                            # Write and validate at the whole-file level. The
+                            # candidate is probed on the worktree file: the
+                            # text that stood there — the composition, or a
+                            # passer kept pending the other side — goes back
+                            # on every exit that keeps this candidate, a
+                            # raise in the window included.
+                            _restore_wf_probe = self._pre_probe_capture(
+                                path, buffer)
+                            try:
+                                self._write_worktree_only(
+                                    path, _wf_buf, accepted=_cand_list)
+                                _wf_spans = [
+                                    (u.marker_span, c.resolved_text)
+                                    for u, c in _cand_list if u.marker_span
+                                ]
+                                _wf_val = self.verification.verify_file(
+                                    path, language, original, _wf_spans,
+                                    repo_root=str(self.git.repo),
+                                    whole_text=_wf_buf,
+                                )
+                            except Exception:
+                                _restore_wf_probe()
+                                raise
                             # R1 (s22): if the rung repaired the portfolio
                             # buffer, the disk copy (written pre-verify) is
                             # stale — rewrite the repaired text and carry it
@@ -13600,7 +13611,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     # Visibility: the cross-unit portfolio
                                     # used to decline silently, hiding WHY
                                     # whole-side candidates failed
-                                    # (protobuf-0043's chain).
+                                    # (protobuf-0043's chain). The refused
+                                    # side is off the worktree file first.
+                                    _restore_wf_probe()
                                     self.journal.emit(
                                         "whole_file_portfolio_candidate",
                                         {"side": _side, "declined": "verify",
@@ -13666,6 +13679,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 if _pshare is None or _pshare >= 0.5:
                                     break   # healthy (or unmeasurable) — stop
                                 continue        # union-poor: try the other side
+                            # The targeted build refused it: the candidate
+                            # is no passer's, and does not stay on disk.
+                            _restore_wf_probe()
                         if _portfolio_passers:
                             # RR58-33: the landing's wiring extracted —
                             # pick, bookkeeping and journal in ONE
