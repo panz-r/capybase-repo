@@ -36,7 +36,7 @@ def test_the_header_seats_ask_the_catalog():
     from capybase.adapters.language import is_header_path
     from capybase.orchestrator import Orchestrator, _unit_retry_budget
     from capybase.verification import (
-        _C_HEADER_SUFFIXES, _CC_HEADER_SUFFIXES, CcsSyntaxValidator)
+        _CC_HEADER_SUFFIXES, _is_compile_table_header, CcsSyntaxValidator)
 
     # the retry cap: an upper-cased suffix takes the header's budget
     assert _unit_retry_budget("inc/Foo.HPP", 3) == (True, 1)
@@ -51,8 +51,9 @@ def test_the_header_seats_ask_the_catalog():
     assert v._ccs_compile_flags(declared)[1] == ".hpp"     # a header's suffix
     v._unit_path = "src/a.cpp"
     assert v._ccs_compile_flags(declared)[1] == ".cpp"     # a source's own
-    # the narrowing set is the compile table's members
-    assert _C_HEADER_SUFFIXES == tuple(sorted(_CC_HEADER_SUFFIXES))
+    # the narrowing set is the compile table's members, read by one predicate
+    assert {_is_compile_table_header("x" + s) for s in _CC_HEADER_SUFFIXES} == {True}
+    assert _is_compile_table_header("src/a.cpp") is False
     # the gate's per-file build: the template narrows a source, never a header
     orch = object.__new__(Orchestrator)
     orch.config = NS(validation=NS(cc_build_target_template="make {stem}.o"))
@@ -74,3 +75,31 @@ def test_the_preflight_narrows_no_header_the_tables_compile(tmp_path):
     git = NS(repo=str(tmp_path))
     assert sources_without_compile_command(
         git, config, ["src/a.c", "inc/foo.inl"]) == ["inc/foo.inl"]
+
+
+def test_the_build_narrowing_folds_the_suffix_case(tmp_path):
+    """A per-file build template narrows a source to its translation unit
+    and never a header — a header is not compiled to an object. The
+    narrowing read the suffix case-sensitively, where the catalog and
+    the compile tables' attribution seats fold it: `inc/Foo.HPP` was a
+    header to both and a source to the narrowing, so it was narrowed to
+    a target no Makefile carries and the rebase preflight called it
+    covered. The suffix folds at the narrowing too."""
+    from types import SimpleNamespace as NS
+
+    from capybase.preflight import sources_without_compile_command
+    from capybase.verification import _template_build_command
+
+    template = "make {stem}.o"
+    for header in ("inc/Foo.HPP", "inc/foo.h", "x.INL", "y.Tcc"):
+        assert _template_build_command(template, header) is None, header
+    # a source narrows whatever its case
+    assert _template_build_command(template, "src/Main.CPP") == "make Main.o"
+    assert _template_build_command(template, "src/a.c") == "make a.o"
+    # the preflight: an upper-cased header with only a template is uncovered
+    config = NS(validation=NS(cc_build_command="",
+                             cc_build_target_template=template),
+                tests=NS(pre_continue=""))
+    assert sources_without_compile_command(
+        NS(repo=str(tmp_path)), config,
+        ["src/Main.CPP", "inc/Foo.HPP"]) == ["inc/Foo.HPP"]

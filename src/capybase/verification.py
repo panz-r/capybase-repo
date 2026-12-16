@@ -8419,7 +8419,14 @@ def _is_ccache_failure(stderr: str) -> bool:
 #: compiled to an object, so the gate never narrows a header to the
 #: template — it needs the full build command or a compile database entry.
 _CC_HEADER_SUFFIXES = frozenset({".h", ".hh", ".hpp", ".hxx", ".inl", ".tcc"})
-_C_HEADER_SUFFIXES = tuple(sorted(_CC_HEADER_SUFFIXES))
+
+
+def _is_compile_table_header(path: str) -> bool:
+    """Whether ``path`` carries one of the compile tables' header
+    suffixes — a file no build compiles to an object of its own. The
+    suffix folds before the test, as the catalog's keys do: ``Foo.HPP``
+    is a header to the language map and to the build-narrowing here."""
+    return Path(path).suffix.lower() in _CC_HEADER_SUFFIXES
 
 # Compile_commands.json cache: parsed once per repo, keyed by repo_root path.
 # Values map lookup key (relative path, plus basename when UNAMBIGUOUS
@@ -8746,7 +8753,7 @@ def _template_build_command(template: str, path: str) -> "str | None":
     the file's stem. One derivation for the whole-file gate's narrowing,
     the rebase preflight's coverage check and the run's per-file build:
     a rule spelled at one seat could pass a run another refuses."""
-    if not template or path.endswith(_C_HEADER_SUFFIXES):
+    if not template or _is_compile_table_header(path):
         return None
     try:
         return template.format(stem=Path(path).stem)
@@ -10013,7 +10020,7 @@ def _cc_error_includes_header(
     it). Closes the header-conflict blind spot where ``ext/session/session.c``
     failing on a dropped field in ``ext/session/php_session.h`` was excused as
     ``sibling_only`` because their stems differ (php-history-0055)."""
-    if Path(conflict_path).suffix.lower() not in _CC_HEADER_SUFFIXES:
+    if not _is_compile_table_header(conflict_path):
         return False
     if _include_chain_names_header(msg, conflict_path, build_output):
         return True
@@ -10034,7 +10041,7 @@ def _attribute_to_merged_header(
     includes, or None if zero or multiple merged headers match."""
     matches = [
         mp for mp in merged_paths
-        if Path(mp).suffix.lower() in _CC_HEADER_SUFFIXES
+        if _is_compile_table_header(mp)
         and _cc_attribution(
             msg, mp, repo_root=repo_root, build_output=build_output
         ) == "conflict"
@@ -10154,7 +10161,7 @@ def _cc_attribution(
             msg, fp, conflict_path, repo_root=repo_root, build_output=build_output
     ):
         return "conflict"
-    if (Path(fp).suffix.lower() in _CC_HEADER_SUFFIXES
+    if (_is_compile_table_header(fp)
             and _cc_context_names_file(msg, conflict_path, build_output)):
         return "conflict"
     return "sibling"
