@@ -15991,8 +15991,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                             return False
                         texts[p] = text
                     for p, text in texts.items():
-                        (repo / p).write_bytes(
-                            text.encode("utf-8", "surrogateescape"))
+                        # the trial text takes the restore's own write:
+                        # atomic, so a failed one leaves the merged file
+                        # standing instead of truncated
+                        self.git.write_worktree_file(
+                            p, text.encode("utf-8", "surrogateescape"))
                     _ok, out = self._run_raw_test(cmd)
                     side_errs |= _norm_err_lines((out or "").splitlines())
             finally:

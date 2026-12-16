@@ -793,3 +793,55 @@ def test_a_failed_restore_in_the_waiver_names_the_file(tmp_path, monkeypatch):
     assert events, "the failed restore is not journaled"
     assert events[0]["path"] == "src/vdbe.c"
     assert events[0]["error"] == "OSError: [Errno 28] No space left on device"
+
+
+def test_a_full_disk_at_the_side_write_leaves_the_merged_file_whole(
+        tmp_path, monkeypatch):
+    """The side-text probe writes its trial text through the backend's
+    atomic write, as the restore beside it does. The forward write was the
+    module's last in-place one: on a full disk the write-open truncated
+    the merged file before the write failed, and the restore that follows
+    can fail on the same full disk — the merged path then stood truncated.
+    With the atomic write a failed probe write leaves the merged bytes
+    standing; the waiver is declined and the failed restore journaled
+    either way."""
+    import builtins
+    import io
+    import os
+    from pathlib import Path
+
+    from capybase.git_backend import GitBackend
+
+    orch = _ci_stub(tmp_path)
+    backend = GitBackend.__new__(GitBackend)       # the real write, no git
+    backend.repo = tmp_path
+    orch.git = backend
+    merged = b"int vdbe_merged;\n"
+    shared = "src/vdbe.c:640:2: error: 'iMeta' undeclared here (not in a function)\n"
+    orch, _calls = _ci_attach(
+        orch, _run(f"{_ERA_ERR}\n"), [shared, shared],
+        {"current": "int vdbe_old;\n", "replayed": "int vdbe_new;\n"},
+        merged, "src/vdbe.c")
+    real_open = builtins.open
+
+    def _full_disk(file, mode="r", *args, **kwargs):
+        # what a full disk does to a write-open under the repo: the
+        # truncate lands, then the write has no room
+        under_repo = (isinstance(file, os.PathLike)
+                      and tmp_path in Path(os.fspath(file)).parents)
+        if ("w" in mode or "a" in mode) and under_repo:
+            handle = real_open(file, mode, *args, **kwargs)
+            handle.close()
+            raise OSError(28, "No space left on device")
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", _full_disk)
+    monkeypatch.setattr(io, "open", _full_disk)
+    ok = orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
+    assert ok is False
+    assert orch._last_tests_compiler_indictment is True   # fail closed
+    assert (tmp_path / "src/vdbe.c").read_bytes() == merged
+    events = [p for e, p in orch.journal.events
+              if e == "indictment_waiver_restore_failed"]
+    assert events, "the failed restore is not journaled"
+    assert events[0]["path"] == "src/vdbe.c"
