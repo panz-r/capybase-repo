@@ -1526,6 +1526,26 @@ def test_rf23_projection_helper_is_the_one_law():
     assert 're.fullmatch(r"[A-Za-z_]\\w*", o2)' not in orch_src
 
 
+def test_obligations_accounting_projects_within_the_operation_s_scope():
+    """The obligations accounting hands the projection the operation's
+    changed lines, mapped into the edit's after-text by the guard's own
+    mapping. It called the projection with no scope: a rename confined to
+    its stale lines left the edit's other lines standing in the applied
+    text, the unscoped projection rewrote them too, and the preserved
+    obligation counted as regressed — into the progress key."""
+    import inspect
+    from capybase import cluster_repair, orchestrator
+
+    loop = inspect.getsource(orchestrator.Orchestrator._try_causal_repair)
+    seat = loop.split("obl_preserved = obl_regressed = 0", 1)[1][:3000]
+    call = seat.index("project_expected_after_rewrites(")
+    window = seat[call:call + 400]
+    assert "target_lines=changed_lines_in_after(" in window
+    assert "changed_lines" in window          # the operation's own scope
+    guard = inspect.getsource(cluster_repair.repair_erases_edits)
+    assert "changed_lines_in_after(" in guard      # one mapping, two readers
+
+
 def test_rr17_43_the_obligation_slots_reach_the_third_round_gate():
     """RR17-43 (fails pre-fix): delta_progress_key never fed
     unsatisfied_obligations/unresolved_residuals — both slots

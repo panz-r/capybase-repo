@@ -441,6 +441,91 @@ def test_guard_call_rewrites_transform_too():
     assert repair_erases_edits(app, [edit]) == []
 
 
+def test_guard_scoped_call_rewrite_leaves_the_unscoped_call_standing():
+    """The call-text twin of the scoped rename: the applier rewrote the
+    call on ONE line — the same call shape must survive elsewhere — and
+    the edit's own lines carry it verbatim. The substring leg replaced
+    every occurrence in the after-text regardless of the scope, the
+    projected fragment matched nothing, and the correct scoped repair was
+    declined as an erasure that did not happen."""
+    from capybase.cluster_repair import repair_erases_edits
+    from capybase.repair_graph import CandidateEdit
+
+    after = "        conn = open()\n        conn.close()"
+    edit = CandidateEdit(
+        id="region.py:4-5", file="region.py", span=(4, 5),
+        before="        conn = connect()\n        conn.close()", after=after,
+        provenance="resolver")
+    app = RepairApplication(
+        file="region.py",
+        new_text="class Region:\n"
+                 "    def setup(self):\n"
+                 "        self.path = 'r'\n"
+                 + after + "\n"
+                 "\n"
+                 "    def teardown(self):\n"
+                 "        conn = self.take()\n"
+                 "        conn.close(timeout=5)\n",
+        mechanism="typed_UPDATE_CALL", evidence=(), changed_lines=(10,),
+        rewrites=(("conn.close()", "conn.close(timeout=5)"),))
+    assert repair_erases_edits(app, [edit]) == []
+
+
+def test_the_projection_scopes_a_call_rewrite_occurrence_wise():
+    """The projection's own law for call texts: an occurrence rewrites
+    when its line span touches a scoped line, as the applier rewrites it;
+    a scope of None rewrites every occurrence; a multi-line occurrence is
+    one unit."""
+    from capybase.cluster_repair import project_expected_after_rewrites as P
+
+    after = "conn.close()\nother = 1\nconn.close()\n"
+    pair = [("conn.close()", "conn.close(timeout=5)")]
+    assert P(after, pair, target_lines={3}) == (
+        "conn.close()\nother = 1\nconn.close(timeout=5)\n")
+    assert P(after, pair, target_lines=set()) == after
+    assert P(after, pair) == (
+        "conn.close(timeout=5)\nother = 1\nconn.close(timeout=5)\n")
+    two = "g()\nf(\n    1)\n"
+    assert P(two, [("f(\n    1)", "h(\n    2)")],
+             target_lines={2}) == "g()\nh(\n    2)\n"
+    assert P(two, [("f(\n    1)", "h(\n    2)")],
+             target_lines={4}) == two
+
+
+def test_guard_maps_the_scope_into_the_stripped_after_text():
+    """The edit's after-text opens with a blank line. The guard judges the
+    stripped text, so the fragment's second line is the first one the
+    projection sees; the mapping took the fragment's line for the
+    stripped text's, aimed the scope one line low, and declined a correct
+    scoped repair as an erasure."""
+    from capybase.cluster_repair import (
+        changed_lines_in_after, repair_erases_edits)
+    from capybase.repair_graph import CandidateEdit
+
+    after = ("\n    dflt = CurrentDefaultDatabase()\n"
+             "    keep = CurrentDefaultDatabase()")
+    edit = CandidateEdit(
+        id="manager.py:2-4", file="manager.py", span=(2, 4),
+        before="\n    dflt = None\n    keep = None", after=after,
+        provenance="resolver")
+    app = RepairApplication(
+        file="manager.py",
+        new_text="class DatabaseManager:\n"
+                 "\n"
+                 "    dflt = GetDefaultDatabase()\n"
+                 "    keep = CurrentDefaultDatabase()\n",
+        mechanism="typed_REPLACE_SYMBOL", evidence=(), changed_lines=(3,),
+        rewrites=(("CurrentDefaultDatabase", "GetDefaultDatabase"),))
+    assert repair_erases_edits(app, [edit]) == []
+    # the mapping itself: one stripped opening line shifts it by one
+    assert changed_lines_in_after(edit, {3}) == {1}
+    plain = CandidateEdit(
+        id="manager.py:2-4", file="manager.py", span=(2, 4),
+        before="x", after=after.lstrip(), provenance="resolver")
+    assert changed_lines_in_after(plain, {2, 3}) == {1, 2}
+    assert changed_lines_in_after(plain, None) is None
+
+
 def test_guard_ignores_other_files():
     from capybase.cluster_repair import repair_erases_edits
     from capybase.repair_graph import CandidateEdit

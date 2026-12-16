@@ -31202,13 +31202,21 @@ attach_brief_advisory(prompt, _brief, _window)
                             # threaded — this projection was the one
                             # bare caller (rust lifetimes judged by
                             # the non-rust mask; obl_regressed
-                            # miscounted into the progress key)
+                            # miscounted into the progress key). The
+                            # operation's own line scope goes in too, by
+                            # the erasure guard's mapping: a rewrite the
+                            # applier confined leaves its other lines
+                            # standing, and the projection must not
+                            # rewrite them.
                             from capybase.cluster_repair import (
-                                language_for,
+                                changed_lines_in_after, language_for,
                                 project_expected_after_rewrites)
                             _expected = \
                                 project_expected_after_rewrites(
                                     _expected, op.rewrites,
+                                    target_lines=changed_lines_in_after(
+                                        e, getattr(op, "changed_lines",
+                                                   None)),
                                     language=language_for(op.file))
                         # same-file semantics (repair_erases_edits'
                         # contract): the edit's after-content belongs

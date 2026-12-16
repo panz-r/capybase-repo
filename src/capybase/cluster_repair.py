@@ -215,6 +215,30 @@ def _rewrite_identifier(text: str, old: str, new: str,
     return "".join(lines_out), changed
 
 
+def _rewrite_substring(text: str, old: str, new: str,
+                       target_lines: "set[int] | None" = None) -> str:
+    """Exact-substring rewrite, occurrence-wise: an occurrence rewrites
+    when its line span touches a line the scope names — the applier's
+    own rule for call texts (a multi-line occurrence is one unit). A
+    ``None`` scope rewrites every occurrence, as ``str.replace`` does.
+    Lines are the text's own, 1-based."""
+    if target_lines is None:
+        return text.replace(old, new)
+    parts: list[str] = []
+    last = 0
+    pos = text.find(old)
+    while pos != -1:
+        start_line = text.count("\n", 0, pos) + 1
+        end_line = start_line + old.count("\n")
+        if any(ln in target_lines for ln in range(start_line, end_line + 1)):
+            parts.append(text[last:pos])
+            parts.append(new)
+            last = pos + len(old)
+        pos = text.find(old, pos + len(old))
+    parts.append(text[last:])
+    return "".join(parts)
+
+
 def _substitution_candidates(cluster: RepairCluster, graph,
                              diagnostics: list, old: str, relations=()) \
         -> list[tuple[str, list[str], "set[tuple[str, int]] | None"]]:
@@ -775,10 +799,12 @@ def project_expected_after_rewrites(
     scopes the identifier leg the way the applier was scoped: a
     rewrite the applier confined to explicit lines leaves the old
     name standing on every line the scope never named, and the
-    projection must not rewrite those occurrences either. The
-    substring leg stays whole-fragment (a region preimage occurring
-    twice inside one fragment needs the same coordinate mapping —
-    noted, not modeled here)."""
+    projection must not rewrite those occurrences either. The substring
+    leg takes the same scope, occurrence-wise: an occurrence rewrites
+    when its line span touches a scoped line, as the applier rewrites a
+    call text — a scope confined because the same call shape must
+    survive elsewhere leaves the other occurrences standing, and the
+    projection must too."""
     expected = after_text
     for old, new in rewrites or ():
         if not old:
@@ -788,8 +814,25 @@ def project_expected_after_rewrites(
                                            target_lines=target_lines,
                                            language=language)[0]
         elif old in expected:
-            expected = expected.replace(old, new)
+            expected = _rewrite_substring(expected, old, new, target_lines)
     return expected
+
+
+def changed_lines_in_after(edit, changed) -> "set[int] | None":
+    """The applier's changed file lines in the coordinates of the edit's
+    after-text as the guards judge it — stripped. The edit's span is the
+    fragment's file lines (fragment line i is file line span[0] + i - 1),
+    and the strip drops the blank lines that opened the fragment: each
+    shifts the mapping by one. None when no span or no declared changed
+    lines is at hand: the scope cannot be mapped, and a projection given
+    None judges the whole after-text."""
+    span = getattr(edit, "span", None)
+    if not span or changed is None:
+        return None
+    raw = edit.after or ""
+    lead = raw[:len(raw) - len(raw.lstrip())].count("\n")
+    return {ln - span[0] + 1 - lead for ln in changed
+            if span[0] + lead <= ln <= span[1]}
 
 
 def repair_erases_edits(application, edits) -> list[str]:
@@ -808,19 +851,15 @@ def repair_erases_edits(application, edits) -> list[str]:
         after = (e.after or "").strip()
         if not after:
             continue
-        # the applier's own line scope, mapped into the fragment's
-        # coordinates (fragment line i is file line span[0] + i - 1):
-        # a scoped rewrite leaves the old name standing on lines its
-        # scope never named, so the projection must judge by the same
-        # scope — rewriting every occurrence would decline a repair
-        # whose confined lines stand verbatim. Without a span or
+        # the applier's own line scope, mapped into the after-text's
+        # coordinates: a scoped rewrite leaves the old name standing on
+        # lines its scope never named, so the projection must judge by
+        # the same scope — rewriting every occurrence would decline a
+        # repair whose confined lines stand verbatim. Without a span or
         # declared changed lines the scope cannot be mapped; the
         # whole-fragment projection of before stands.
-        span = getattr(e, "span", None)
-        changed = getattr(application, "changed_lines", None)
-        scoped = ({ln - span[0] + 1 for ln in changed
-                   if span[0] <= ln <= span[1]}
-                  if span and changed is not None else None)
+        scoped = changed_lines_in_after(
+            e, getattr(application, "changed_lines", None))
         expected = project_expected_after_rewrites(
             after, application.rewrites, target_lines=scoped,
             language=language_for(application.file))
