@@ -451,6 +451,36 @@ def _category_seq_to_tokens(cats: str) -> list[str] | None:
     # the individual tokens.
     return _tokenize_for_pattern(cats)
 
+#: The tokens two texts are compared by when the question is whether they
+#: are the same code: a string literal is ONE token (the space inside it is
+#: the literal's own), and the whitespace between tokens is no token.
+_SAME_CODE_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+    r'|[A-Za-z_]\w*|[0-9]+|\s+|[^\sA-Za-z0-9\'"]+')
+
+
+def _code_tokens(text: str) -> list[str]:
+    return [t for t in _SAME_CODE_RE.findall(text or "")
+            if not t.isspace()]
+
+
+def _side_that_holds(instantiated: str, *sides: str) -> "str | None":
+    """The first of ``sides`` that is the same code as ``instantiated``
+    (the same tokens, however they are spaced), or None when none is.
+
+    A sibling's edit is a unit's own edit only when the result is a text
+    one of the unit's sides holds: the candidate is the base with the
+    sibling's change, and a unit whose sides carry another change would
+    have it written over. The answer is that side's text, as the side
+    spaced it."""
+    want = _code_tokens(instantiated)
+    if not want:
+        return None
+    for side in sides:
+        if side and _code_tokens(side) == want:
+            return side
+    return None
+
 def _strip_boundary_echo(
     resolved_text: str,
     original: str,

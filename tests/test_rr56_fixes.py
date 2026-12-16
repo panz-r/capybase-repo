@@ -101,14 +101,59 @@ def test_rr56_01_reuse_arms_run_the_acceptance_protocol():
     assert out.accepted is not None
     assert [(a.decision, a.mechanism) for a in out.resolution_attempts] == \
         [("accept", "step_shape_reuse")]
+    # the pattern arm takes a unit whose own side holds the sibling's
+    # edit: the reused edit is the unit's only when its result is a text
+    # one of its sides holds
+    up = ConflictUnit(
+        session_id="s", step_index=0, path="f.py", unit_id="u2",
+        language="python", base=ConflictSide(label="BASE", text="x = 1;"),
+        current=ConflictSide(label="BASE", text="x = 1;"),
+        replayed=ConflictSide(label="BASE", text="x = 1{};"),
+        original_worktree_text="x = 1;")
     o4 = _bare_orch(None)
     o4._step_shape_cache = {}
-    o4._step_pattern_cache = {f"{shape_for_unit(u)}:{u.path}": pat}
-    out2 = o4._try_step_pattern_reuse(u)
+    o4._step_pattern_cache = {f"{shape_for_unit(up)}:{up.path}": pat}
+    out2 = o4._try_step_pattern_reuse(up)
     assert out2 is not None and out2.accepted is not None
     assert [(a.decision, a.mechanism)
             for a in out2.resolution_attempts] == \
         [("accept", "step_pattern_reuse")]
+
+
+def test_step_pattern_reuse_needs_a_side_that_holds_the_edit():
+    """A sibling's edit is this unit's edit only when one of the unit's own
+    sides holds the result. The candidate is the base with the sibling's
+    change; a unit whose sides carry another change had that change written
+    over, and a text neither side ever held was accepted (two declarations
+    got ``{}`` whose own edit was a type rename)."""
+    from capybase.edit_patterns import _extract_edit_pattern
+    from capybase.memory.shape import shape_for_unit
+
+    s = lambda t: ConflictSide(label="BASE", text=t)
+    pat = _extract_edit_pattern("Widget b;", "Widget b{};")
+    renamed = ConflictUnit(
+        session_id="s", step_index=0, path="f.cpp", unit_id="c",
+        language="cpp", base=s("Widget a;"), current=s("Gadget a;"),
+        replayed=s("Widget a;"), original_worktree_text="Widget a;")
+    orch = _bare_orch(None)
+    orch._step_pattern_cache = {
+        f"{shape_for_unit(renamed)}:{renamed.path}": pat}
+    assert orch._try_step_pattern_reuse(renamed) is None
+    # where a side holds the edit, that side's own text ships, as it spaced it
+    held = ConflictUnit(
+        session_id="s", step_index=0, path="f.cpp", unit_id="h",
+        language="cpp", base=s("Widget a;"), current=s("Widget a;"),
+        replayed=s("Widget a {};"), original_worktree_text="Widget a;")
+    orch2 = _bare_orch(None)
+    orch2._step_pattern_cache = {f"{shape_for_unit(held)}:{held.path}": pat}
+    out = orch2._try_step_pattern_reuse(held)
+    assert out is not None and out.accepted is not None
+    assert out.accepted.resolved_text == "Widget a {};"
+    # the identity: the same tokens however spaced, a literal's own space kept
+    from capybase.edit_patterns import _side_that_holds
+    assert _side_that_holds('f("a b");', 'f( "a b" );') == 'f( "a b" );'
+    assert _side_that_holds('f("a b");', 'f("ab");') is None
+    assert _side_that_holds("x = 1;", "", "x = 2;") is None
 
 
 # ---------------------------------------------------------------------------

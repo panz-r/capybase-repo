@@ -303,6 +303,7 @@ from capybase.edit_patterns import (  # noqa: F401 — compat surface
     _is_statement_line,
     _overlap_is_actionable,
     _same_statement_head,
+    _side_that_holds,
     _strip_boundary_echo,
     _tokenize_for_pattern,
     _try_boundary_echo_strip,
@@ -2185,7 +2186,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         base text. Only fires for literal-substitution patterns (punctuation/
         keyword changes like ``;`` → ``{};``, ``and`` → ``&&``) — patterns
         involving identifier renames are declined (can't recover the specific
-        identifier from the category-normalized pattern).
+        identifier from the category-normalized pattern). The reused edit is
+        the unit's own only when its result is a text one of the unit's sides
+        holds; where the sides carry another change the rung declines.
 
         Same safety model as ``_try_step_shape_reuse``: the instantiated
         candidate runs ``verify(fast_verify=True)`` and falls through on failure.
@@ -2207,6 +2210,20 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         instantiated = _instantiate_pattern(base, pattern)
         if instantiated is None:
             return None
+        # A sibling's edit is this unit's edit only when the result is a
+        # text one of the unit's own sides holds. The candidate is the base
+        # with the sibling's change: where the unit's sides carry another
+        # change, it would write that change over and accept a text neither
+        # side ever held (two declarations got ``{}`` whose own edit was a
+        # type rename). What ships is the side's own text, as it spaced it.
+        held = _side_that_holds(
+            instantiated, unit.current.text or "", unit.replayed.text or "")
+        if held is None:
+            self._record_decline(
+                unit, mechanism="step_pattern_reuse",
+                reason="no side of the unit holds the sibling's edit")
+            return None
+        instantiated = held
         # Defense-in-depth: reject when the instantiated text is many lines
         # but the unit's sides are 1-2 lines (the pattern produced garbage).
         _unit_lines = max(
