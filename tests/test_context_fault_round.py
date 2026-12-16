@@ -32,9 +32,11 @@ class _Engine:
         self.error = error
         self.config = type("C", (), {"max_tokens": 1024})()
         self.prompts = []
+        self.asks: list = []        # the budget each ask carried
 
     def raw_complete(self, prompt, **kw):
         self.prompts.append(prompt)
+        self.asks.append(kw.get("max_tokens"))
         if self.error:
             raise self.error
         return type("R", (), {"text": self.response})()
@@ -524,3 +526,40 @@ def test_parse_failure_line_ignores_foreign_file_coordinates():
     regions, _ = MergeContextBuilder().window_lines(
         buf, [(150, 155)], [hdr_only], k=3, path="redis.c")
     assert all(s > 100 for s, _e in regions), f"foreign line windowed: {regions}"
+
+
+def _window(fake, window, model_max):
+    fake.engine.config = type("C", (), {"max_tokens": model_max,
+                                        "context_window": window})()
+
+
+def test_the_rounds_ask_stays_inside_the_window():
+    """The round's ask spelled its budget as the greater of 2048 and the
+    configured maximum with no term for the window. On a server that
+    refuses a budget above the window the ask died whatever the prompt's
+    size, and the round declined as a failed call. The budget is capped
+    by what the window leaves, as the adjudication asks' are."""
+    from capybase.conflict_model import estimate_tokens
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+    _window(fake, 8192, 60000)
+    assert _round(fake) is True
+    asked, = fake.engine.asks
+    assert 2048 <= asked <= 8192 - estimate_tokens(fake.engine.prompts[0])
+
+
+def test_an_over_window_prompt_declines_before_the_call():
+    """A prompt that cannot stand beside the floor reply in the window
+    makes no call: the round declines by name, with the estimates, where
+    the doomed call came back as a transport failure."""
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+    _window(fake, 1024, 1024)
+    assert _round(fake) is False
+    assert fake.engine.prompts == []          # the doomed call never ran
+    assert fake.gate_calls == 0
+    last = _ev(fake)[-1]
+    assert last["outcome"] == "prompt_over_window"
+    assert last["window"] == 1024 and last["output_tokens~"] == 2048
+    assert last["prompt_tokens~"] + 2048 > 1024 - 256
+    assert last["estimator"]

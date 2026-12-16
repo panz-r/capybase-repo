@@ -386,6 +386,47 @@ def round_complete(orch, prompt: str, *, key, attempt: int = 0,
     return resp
 
 
+def window_ask(orch, prompt: str, *, seat: str,
+               path: "str | None" = None, output_tokens: int = 2048,
+               decline=None, preflight: bool = True) -> "int | None":
+    """The completion budget for one ask at ``seat``, or None when the
+    prompt is not to be asked.
+
+    The budget is the larger of the seat's output estimate and the
+    model's configured maximum, capped by what the window leaves and
+    never under 256. The estimate is a floor for the budget, never a
+    ceiling on the reply: a fitting prompt is asked with whatever the
+    window leaves. A server that holds a budget to the window refuses
+    the uncapped configured maximum, and the ask fails whatever the
+    prompt's size.
+
+    With ``preflight`` (the default) a prompt that cannot stand beside
+    ``output_tokens`` inside the window, less the 256-token drift
+    margin, makes no call: a call that cannot fit is refused by that
+    server, and its failure reads as the seat's. The estimates are
+    journaled as ``<seat>_prompt_over_window``, or handed to
+    ``decline`` — a seat that keeps its own decline record. A seat that
+    fits its prompt by a budget law of its own passes ``preflight=False``
+    and takes the cap alone.
+    """
+    _mc = getattr(getattr(orch, "resolution_engine", None), "config", None)
+    _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+    _model_max = int(getattr(_mc, "max_tokens", 0) or 0) or 2048
+    _ptok = estimate_tokens(prompt)
+    if preflight and _ptok + output_tokens > _window - 256:
+        _record = {"prompt_tokens~": _ptok, "output_tokens~": output_tokens,
+                   "window": _window, "estimator": ESTIMATOR_CLASS}
+        if decline is not None:
+            decline(_record)
+        else:
+            _where: dict = {"step_index": orch.step}
+            if path is not None:
+                _where["path"] = path
+            orch.journal.emit(f"{seat}_prompt_over_window", _record, **_where)
+        return None
+    return max(256, min(_window - _ptok, max(output_tokens, _model_max)))
+
+
 def _file_retry_knees(n_units: int) -> int | None:
     """The unit-count-aware per-file retry budget — ONE law for both
     phases (RR-N-31): >40 units → 0 retries (the 78-unit class; with
@@ -11503,12 +11544,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                     pass
             _cm_seed = next((u for u, _c in (accepted or [])
                              if getattr(u, "path", "") == path), None)
+            # The ask's budget is capped by what the window leaves
+            # (``window_ask``). The prompt's fit is the seat's own budget
+            # law's, above, so no second pre-flight stands here.
+            _cm_ask = window_ask(self, prompt, seat="context_merge",
+                                 path=path, output_tokens=4096,
+                                 preflight=False)
             resp = round_complete(
                 self, prompt,
                 key=getattr(_cm_seed, "unit_id", "") or path,
-                json_mode=True,
-                max_tokens=max(
-                    4096, self.resolution_engine.config.max_tokens))
+                json_mode=True, max_tokens=_cm_ask)
             merged = (resp.text if hasattr(resp, "text") else str(resp)
                       ).strip()
             # A reply the server CUT is never spliced: a region cut
@@ -16218,12 +16263,17 @@ attach_brief_advisory(prompt, _brief, _budget)
               '{"edits": [{"search": "<verbatim lines from the file>", '
               '"replace": "<replacement lines>"}]}'
         )
+        # The ask honors the window (``window_ask``): a prompt that
+        # cannot fit beside the floor reply makes no call, and the budget
+        # is capped by what the window leaves.
+        _ask = window_ask(
+            self, prompt, seat="context_fault", path=path,
+            decline=lambda record: _decline("prompt_over_window", **record))
+        if _ask is None:
+            return False
         try:
             resp = round_complete(self, prompt, key=path, json_mode=True,
-                                  max_tokens=max(
-                                      2048,
-                                      self.resolution_engine.config
-                                      .max_tokens))
+                                  max_tokens=_ask)
             raw = resp.text if hasattr(resp, "text") else str(resp)
             from capybase.adapters.parsers import parse_micro_json
             _parsed = parse_micro_json(raw)
@@ -16646,13 +16696,23 @@ attach_brief_advisory(
                                     "context_window", 0) or 0))
                 except Exception:  # noqa: BLE001 — advisory, never fatal
                     pass
+            # The ask honors the window (``window_ask``): a prompt that
+            # cannot fit beside the floor reply makes no call, and the
+            # budget is capped by what the window leaves.
+            _ask = window_ask(
+                self, prompt, seat="micro_patch", path=path,
+                decline=lambda record: self.journal.emit(
+                    "micro_cegis_patch_failed",
+                    {"symbol": symbol,
+                     "reason": "prompt_over_window", **record},
+                    step_index=self.step, path=path))
+            if _ask is None:
+                continue
             try:
                 resp = round_complete(
                     self, prompt,
                     key=getattr(_u_mc, "unit_id", "") or path,
-                    json_mode=True,
-                    max_tokens=max(
-                        2048, self.resolution_engine.config.max_tokens))
+                    json_mode=True, max_tokens=_ask)
                 raw = resp.text if hasattr(resp, "text") else str(resp)
                 from capybase.adapters.parsers import parse_micro_json
                 parsed = parse_micro_json(raw)
@@ -21395,30 +21455,15 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             # no unit is in scope — several callers share this ask —
             # so the round stores under the seat's stem.
-            # The ask honors the window (the subsumption adjudicator's
-            # law): max(2048, config.max_tokens) uncapped asks past the
-            # window on the server that refuses an over-window
-            # max_tokens, and every caller of this shared seat declines
-            # as a generic failure where a capped ask returns a verdict.
-            # A prompt that cannot fit even beside the floor reply is
-            # declined BEFORE the call, the estimates journaled — the
-            # mid-band adjudicator's pre-flight, at this seat too.
-            _mc = getattr(self.resolution_engine, "config", None)
-            _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-            _ptok = estimate_tokens(prompt)
-            if _ptok + 2048 > _window - 256:
-                self.journal.emit(
-                    "adjudication_prompt_over_window",
-                    {"prompt_tokens~": _ptok, "output_tokens~": 2048,
-                     "window": _window, "estimator": ESTIMATOR_CLASS},
-                    step_index=self.step)
+            # The ask honors the window, as every ask does
+            # (``window_ask``): its budget is capped by what the window
+            # leaves, and a prompt that cannot fit even beside the floor
+            # reply is declined before the call, the estimates journaled.
+            _ask = window_ask(self, prompt, seat="adjudication")
+            if _ask is None:
                 return None
-            _ask = min(_window - _ptok,
-                       max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
-                           or 2048))
             resp = round_complete(self, prompt, key="adjudication",
-                                  json_mode=True,
-                                  max_tokens=max(256, _ask))
+                                  json_mode=True, max_tokens=_ask)
             raw = resp.text if hasattr(resp, "text") else str(resp)
             # the fence-shape replies RR39-65 recorded (local backends
             # wrap structured output even under json_mode) ride the
@@ -21457,30 +21502,18 @@ attach_brief_advisory(prompt, _brief, _window)
             f"CURRENT (upstream):\n{fence}{lang}\n{cur_bodies}\n{fence}\n\n"
             f"REPLAYED (the commit being applied):\n{fence}{lang}\n"
             f"{rep_bodies}\n{fence}")
-        # The ask honors the window, as the adjudication asks do: an
-        # uncapped max_tokens is refused by the server that holds it to
-        # the window, and a refused ask skips the component — a merge a
-        # capped ask would have produced is lost. A prompt that cannot
-        # fit even beside the floor reply is declined BEFORE the call,
-        # the estimates journaled (the mid-band adjudicator's
-        # pre-flight); the component takes the route it takes on any
-        # declined merge.
-        _mc = getattr(self.resolution_engine, "config", None)
-        _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-        _ptok = estimate_tokens(prompt)
-        if _ptok + 2048 > _window - 256:
-            self.journal.emit(
-                "component_merge_prompt_over_window",
-                {"prompt_tokens~": _ptok, "output_tokens~": 2048,
-                 "window": _window, "estimator": ESTIMATOR_CLASS},
-                step_index=self.step, path=unit.path)
+        # The ask honors the window (``window_ask``): its budget is capped
+        # by what the window leaves — an uncapped one is refused by the
+        # server that holds it to the window, and a refused ask skips
+        # the component — and a prompt that cannot fit even beside the
+        # floor reply is declined before the call; the component takes
+        # the route it takes on any declined merge.
+        _ask = window_ask(self, prompt, seat="component_merge",
+                          path=unit.path)
+        if _ask is None:
             return None
-        _ask = min(_window - _ptok,
-                   max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
-                       or 2048))
         resp = round_complete(self, prompt, key=unit.unit_id,
-                              json_mode=False,
-                              max_tokens=max(256, _ask))
+                              json_mode=False, max_tokens=_ask)
         # RR57-40 (the truncation face): a reply cut mid-merge leaves
         # the ECHOED-INPUT fence as the last complete one — the parse
         # would return an input side's body verbatim, reassemble would
@@ -29863,29 +29896,16 @@ attach_brief_advisory(prompt, _brief, _window)
             prompt = f1_tier2_prompt(
                 path, base_text,
                 sides.get("current", ""), sides.get("replayed", ""))
-            # The ask honors the window (the subsumption adjudicator's
-            # law): max(2048, config.max_tokens) uncapped asks past the
-            # window on the server that refuses an over-window
-            # max_tokens, and the ballot declines as a generic failure
-            # where a capped ask returns a verdict. A prompt that cannot
-            # fit even beside the floor reply is declined BEFORE the
-            # call, the estimates journaled (the mid-band adjudicator's
-            # pre-flight).
-            _mc = getattr(self.resolution_engine, "config", None)
-            _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-            _ptok = estimate_tokens(prompt)
-            if _ptok + 2048 > _window - 256:
-                self.journal.emit(
-                    "f1_tier2_adjudication_prompt_over_window",
-                    {"prompt_tokens~": _ptok, "output_tokens~": 2048,
-                     "window": _window, "estimator": ESTIMATOR_CLASS},
-                    step_index=self.step, path=path)
+            # The ask honors the window (``window_ask``), as every ask
+            # does: its budget is capped by what the window leaves, and a
+            # prompt that cannot fit even beside the floor reply is
+            # declined before the call, the estimates journaled.
+            _ask = window_ask(self, prompt, seat="f1_tier2_adjudication",
+                              path=path)
+            if _ask is None:
                 return None
-            _ask = min(_window - _ptok,
-                       max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
-                           or 2048))
             resp = round_complete(self, prompt, key=path, json_mode=True,
-                                  max_tokens=max(256, _ask))
+                                  max_tokens=_ask)
             raw = resp.text if hasattr(resp, "text") else str(resp)
             parsed = parse_f1_tier2_response(raw)
             if parsed is None:
@@ -29949,32 +29969,17 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             prompt = _whole_side_adjudication_prompt(
                 path, language, base_text, sides)
-            # The ask honors the window (the subsumption adjudicator's
-            # law): max(2048, config.max_tokens) uncapped asks past the
-            # window on the server that refuses an over-window
-            # max_tokens — the whole side texts are exactly the band
-            # where the prompt plus the ask crosses it — and the
-            # adjudication falls to the churn heuristic where a capped
-            # ask returns a verdict. A prompt that cannot fit even
-            # beside the floor reply never makes the call: the estimates
-            # are journaled (the mid-band adjudicator's pre-flight) and
-            # the seat takes its heuristic, as on any failed ask.
-            _mc = getattr(self.resolution_engine, "config", None)
-            _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-            _ptok = estimate_tokens(prompt)
-            if _ptok + 2048 > _window - 256:
-                self.journal.emit(
-                    "whole_side_adjudication_prompt_over_window",
-                    {"prompt_tokens~": _ptok, "output_tokens~": 2048,
-                     "window": _window, "estimator": ESTIMATOR_CLASS},
-                    step_index=self.step, path=path)
-            else:
-                _ask = min(_window - _ptok,
-                           max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
-                               or 2048))
+            # The ask honors the window (``window_ask``), as every ask
+            # does: its budget is capped by what the window leaves, and a
+            # prompt that cannot fit even beside the floor reply makes
+            # no call — the whole side texts are exactly the band where
+            # the prompt plus the ask crosses the window. The seat takes
+            # its churn heuristic then, as on any failed ask.
+            _ask = window_ask(self, prompt, seat="whole_side_adjudication",
+                              path=path)
+            if _ask is not None:
                 resp = round_complete(self, prompt, key=path,
-                                      json_mode=True,
-                                      max_tokens=max(256, _ask))
+                                      json_mode=True, max_tokens=_ask)
                 raw = resp.text if hasattr(resp, "text") else str(resp)
                 from capybase.adapters.parsers import parse_micro_json
                 parsed = parse_micro_json(raw)
@@ -30065,39 +30070,24 @@ attach_brief_advisory(prompt, _brief, _window)
             prompt = _subsumption_adjudication_prompt(
                 path, language, base_text, winner,
                 sides.get(winner, ""), sides.get(loser, ""), delta=_delta)
-            # R75-IC2 (duckdb-0061): the v2 route's window pre-flight
-            # at this seat too — a whole-side subsumption prompt over a
-            # generated multi-hundred-KB header is many times the
-            # window; the doomed call died as a raw HTTP 400
+            # R75-IC2 (duckdb-0061): the window pre-flight at this seat
+            # — a whole-side subsumption prompt over a generated
+            # multi-hundred-KB header is many times the window; the
+            # doomed call died as a raw HTTP 400
             # (midband_subsumption_adjudication_failed, the accept arm
             # failing open) instead of declining cleanly with the
             # estimates journaled. Same downstream outcome (None — the
-            # caller's accept/fail-open law untouched), one fewer
-            # dead round trip. The output estimate is SIZED to the
-            # reply (a one-sentence JSON verdict — the sample ask's
-            # own 2048 floor, NOT config.max_tokens, which can exceed
-            # the window and make the guard unsatisfiable); the 256
-            # drift margin is the v2 guard's own.
-            _mc = getattr(self.resolution_engine, "config", None)
-            _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-            _ptok = estimate_tokens(prompt)
-            _otok = 2048
-            if _ptok + _otok > _window - 256:
-                self.journal.emit(
-                    "midband_subsumption_prompt_over_window",
-                    {"prompt_tokens~": _ptok, "output_tokens~": _otok,
-                     "window": _window, "estimator": ESTIMATOR_CLASS},
-                    step_index=self.step, path=path)
+            # caller's accept/fail-open law untouched), one fewer dead
+            # round trip. The ask's budget is capped by the window the
+            # pre-flight cleared. Both are ``window_ask``'s, the one
+            # spelling every ask reads; the output estimate there is
+            # the sample ask's own 2048 floor, NOT config.max_tokens,
+            # which can exceed the window and make the guard
+            # unsatisfiable.
+            _ask = window_ask(self, prompt, seat="midband_subsumption",
+                              path=path)
+            if _ask is None:
                 return None
-            # The ask honors the guard's own window (the v2 route's law):
-            # max(2048, config.max_tokens) uncapped asks out of the window
-            # the pre-flight just cleared — on the band where the prompt
-            # fits but config.max_tokens does not, every draw dies on the
-            # server class that refuses an over-window max_tokens and the
-            # seat declines as a generic failure where a capped ask would
-            # have returned a verdict.
-            _model_max = int(getattr(_mc, "max_tokens", 0) or 0) or 2048
-            _ask = min(_window - _ptok, max(_otok, _model_max))
             # Decision prompts bill a large hidden pre-fill against the
             # completion budget on the local server (742-802 tokens measured
             # for a one-sentence JSON on a 5K-char prompt, scaling up with
@@ -30107,7 +30097,7 @@ attach_brief_advisory(prompt, _brief, _window)
             samples: list[dict] = []
             for _ in range(_DRAWS):
                 resp = round_complete(self, prompt, key=path, json_mode=True,
-                                      max_tokens=max(256, _ask))
+                                      max_tokens=_ask)
                 raw = resp.text if hasattr(resp, "text") else str(resp)
                 if not (raw or "").strip():
                     continue

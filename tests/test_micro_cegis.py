@@ -471,3 +471,57 @@ def test_rf06_review_micro_trio_and_linker_pair_unicode_quotes():
     # control: the RR3-13 plural-English refusal still holds
     assert _LINKER_UNDEF_RE.search(
         "no undefined references to 'x' were found") is None
+
+
+class _RecEngine(_FakeEngine):
+    """The fake engine with a record of what each ask carried."""
+
+    def __init__(self, payload, *, max_tokens=1024, context_window=8192):
+        super().__init__(payload)
+        self.config = SimpleNamespace(max_tokens=max_tokens,
+                                      context_window=context_window)
+        self.asks: list = []
+        self.prompts: list = []
+
+    def raw_complete(self, prompt, **kw):
+        self.prompts.append(prompt)
+        self.asks.append(kw.get("max_tokens"))
+        return SimpleNamespace(text=self._payload)
+
+
+_MICRO_EDITS = ('{"edits": [{"search": "void f() { tokenizer_.Next(); }", '
+                '"replace": "Tokenizer tokenizer_;\\n'
+                'void f() { tokenizer_.Next(); }"}]}')
+
+_MICRO_PATHS = ["src/text_format.cc"]
+
+
+def test_the_micro_patch_ask_stays_inside_the_window(tmp_path):
+    """The missing-symbol patch's ask spelled its budget as the greater
+    of 2048 and the configured maximum with no term for the window — on
+    a server that refuses a budget above the window it died whatever the
+    prompt's size. The budget is capped by what the window leaves."""
+    from capybase.conflict_model import estimate_tokens
+    engine = _RecEngine(_MICRO_EDITS, max_tokens=60000)
+    orch, result, written, staged = _micro_orch(tmp_path, engine=engine)
+    orch._micro_patched_paths = []
+    assert orch._micro_patch_missing_symbols(_MICRO_PATHS, [_ERR]) is True
+    asked, = engine.asks
+    assert 2048 <= asked <= 8192 - estimate_tokens(engine.prompts[0])
+
+
+def test_an_over_window_micro_patch_prompt_declines_before_the_call(tmp_path):
+    """A prompt that cannot stand beside the floor reply in the window
+    makes no call: the patch declines by name, with the estimates, and
+    nothing is written."""
+    engine = _RecEngine(_MICRO_EDITS, max_tokens=1024, context_window=1024)
+    orch, result, written, staged = _micro_orch(tmp_path, engine=engine)
+    orch._micro_patched_paths = []
+    assert orch._micro_patch_missing_symbols(_MICRO_PATHS, [_ERR]) is False
+    assert engine.asks == []                 # the doomed call never ran
+    assert written == {}
+    failed = [p for e, p in orch.journal.events
+              if e == "micro_cegis_patch_failed"]
+    assert failed and failed[-1]["reason"] == "prompt_over_window"
+    assert failed[-1]["window"] == 1024 and failed[-1]["output_tokens~"] == 2048
+    assert failed[-1]["prompt_tokens~"] + 2048 > 1024 - 256

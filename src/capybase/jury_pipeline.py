@@ -414,16 +414,19 @@ class JuryPipelineMixin:
 
         budget = getattr(self.config.policy, "comment_reconciliation_retries", 1)
         conv_threshold = getattr(self.config.policy, "cegis_convergence_threshold", 2)
-        from capybase.orchestrator import round_complete
+        from capybase.orchestrator import round_complete, window_ask
 
         def _propose(prompt: str) -> str:
             # S28-23 prong 3: big pre-fill starves an inherited output cap
             # (raw_complete's docstring: decision callers pass an explicit
             # floor or finish_reason=length truncates mid-plan). The plan
-            # asks share one seat stem in the round store.
+            # asks share one seat stem in the round store. The budget is
+            # the 2048 floor or the configured maximum, whichever is
+            # larger, capped by what the window leaves (``window_ask``).
             resp = round_complete(
                 self, prompt, key="comment_cegis", json_mode=True,
-                max_tokens=max(2048, self.resolution_engine.config.max_tokens))
+                max_tokens=window_ask(self, prompt, seat="comment_cegis",
+                                      path=path, preflight=False))
             # raw_complete returns an LLMResponse object; the comment pass
             # expects a str (the raw model output text).
             return resp.text if hasattr(resp, "text") else str(resp)
@@ -646,7 +649,7 @@ class JuryPipelineMixin:
                 _jury_block(self, path)
             return []
         # The LLM complete callable (reuses the resolution engine).
-        from capybase.orchestrator import round_complete
+        from capybase.orchestrator import round_complete, window_ask
 
         def _complete(prompt: str) -> str:
             # RR30-17: the S28-23 floor its _propose sibling carries
@@ -655,11 +658,13 @@ class JuryPipelineMixin:
             # calibrated cap truncated the atomize JSON mid-object,
             # which the lenient parser turned into [] (RR30-01's
             # silent-skip path). The jury's asks share one seat stem
-            # in the round store.
+            # in the round store. The budget is the floor or the
+            # configured maximum, whichever is larger, capped by what
+            # the window leaves (``window_ask``).
             resp = round_complete(
                 self, prompt, key="jury",
-                max_tokens=max(
-                    2048, self.resolution_engine.config.max_tokens))
+                max_tokens=window_ask(self, prompt, seat="jury", path=path,
+                                      preflight=False))
             return resp.text if hasattr(resp, "text") else str(resp)
         # Re-build the ledger to get the source variants for provenance.
         # RR38-78: WITH the entity lists — the comment pass's own call

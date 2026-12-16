@@ -170,3 +170,81 @@ def test_component_merge_asks_a_fitting_prompt():
     assert merged is not None and "log('start')" in merged
     assert len(o.calls) == 1 and o.calls[0] >= 2048
     assert not _over(o.events, "component_merge_prompt_over_window")
+
+
+def test_no_ask_spells_a_budget_the_window_does_not_cap():
+    """One law for every ask's budget. An ask that passed the greater
+    of a fixed floor and the configured maximum, with no term for the
+    window, died on the server that holds a budget to the window
+    whatever the prompt's size — the shape the adjudication asks, the
+    component merge, the context merge, the two context repairs, the
+    comment pass and the jury each spelled on their own. No call in the
+    package passes that spelling, and no ask through the round store
+    passes the configured maximum alone; the seats that keep a window
+    arithmetic of their own cap by it. (The calibration probes pass the
+    configured maximum by design — they measure it — and are not asks
+    through the store.)"""
+    import ast
+    from pathlib import Path
+
+    import capybase
+
+    offenders = []
+    for source in sorted(Path(capybase.__file__).parent.rglob("*.py")):
+        for node in ast.walk(ast.parse(source.read_text())):
+            if not isinstance(node, ast.Call):
+                continue
+            for value in (kw.value for kw in node.keywords
+                          if kw.arg == "max_tokens"):
+                reads_the_maximum = (
+                    isinstance(value, ast.Attribute)
+                    and value.attr == "max_tokens")
+                uncapped = (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Name)
+                    and value.func.id == "max"
+                    and any(isinstance(a, ast.Attribute)
+                            and a.attr == "max_tokens"
+                            for a in value.args))
+                through_the_store = (
+                    isinstance(node.func, ast.Name)
+                    and node.func.id == "round_complete")
+                if uncapped or (reads_the_maximum and through_the_store):
+                    offenders.append(f"{source.name}:{value.lineno}")
+    assert offenders == []
+
+
+def test_window_ask_floors_the_budget_and_caps_it_by_the_window():
+    """The helper's own arithmetic: the larger of the seat's output
+    estimate and the configured maximum, capped by what the window
+    leaves and never under 256; a seat that fits its prompt by a budget
+    law of its own takes the cap alone."""
+    from types import SimpleNamespace as NS
+
+    from capybase.orchestrator import window_ask
+
+    def _orch(window, model_max):
+        return NS(resolution_engine=NS(config=NS(
+            context_window=window, max_tokens=model_max)),
+            journal=NS(emit=lambda *a, **k: None), step=1)
+
+    prompt = "x" * 4000
+    ptok = estimate_tokens(prompt)
+    assert ptok + 2048 <= 8192 - 256       # the prompt fits beside the floor
+    # the configured maximum is the budget, the window leaves room for it
+    assert window_ask(_orch(8192, 60000), prompt, seat="s") == 8192 - ptok
+    # a small configured maximum does not shrink the seat's floor
+    assert window_ask(_orch(8192, 100), prompt, seat="s") == 2048
+    # a seat's larger output estimate holds
+    assert window_ask(_orch(8192, 100), prompt, seat="s",
+                      output_tokens=4096) == 4096
+    # no second pre-flight for a seat with a budget law of its own: the
+    # cap alone — what the window leaves, and 256 at the floor
+    assert window_ask(_orch(2048, 100), prompt, seat="s",
+                      preflight=False) == 2048 - ptok
+    assert window_ask(_orch(1500, 100), prompt, seat="s",
+                      preflight=False) == 256
+    # a zero or absent window reads as 8192
+    assert window_ask(_orch(0, 60000), prompt, seat="s") == 8192 - ptok
+    assert window_ask(NS(resolution_engine=NS(config=NS()), journal=None,
+                         step=1), prompt, seat="s") == 2048

@@ -407,6 +407,35 @@ def _cm_orch(tmp_path, *, merged_text, verify_passes,
     return orch, calls
 
 
+def test_the_context_merge_ask_stays_inside_the_window(tmp_path):
+    """The context merge fits its prompt by the model's budget law and
+    then asked for the greater of 4096 and the configured maximum with
+    no term for the window — on a server that refuses a budget above the
+    window the ask died whatever the fitted prompt's size. The budget is
+    capped by what the window leaves; the prompt's own fit stands."""
+    from capybase.conflict_model import estimate_tokens
+    merged = "int a;\nint cur();\nint rep();"
+    orch, calls = _cm_orch(tmp_path, merged_text=merged, verify_passes=True)
+    asks: list = []
+    real = orch.resolution_engine.raw_complete
+
+    def _recording(prompt, json_mode=False, max_tokens=None):
+        asks.append((prompt, max_tokens))
+        return real(prompt, json_mode=json_mode, max_tokens=max_tokens)
+
+    orch.resolution_engine.raw_complete = _recording
+    orch.resolution_engine.config = SimpleNamespace(max_tokens=60000,
+                                                    context_window=8192)
+    fv = SimpleNamespace(
+        passed=False,
+        hard_failures=[SimpleNamespace(message="f.c:9:1: error: boom")])
+    out = orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "buffer", fv)
+    assert out is not None
+    (prompt, asked), = asks
+    assert 4096 <= asked <= 8192 - estimate_tokens(prompt)
+
+
 def test_context_merge_lands_on_build_pass(tmp_path):
     """A context-owned failure: ONE file-scope model merge whose output
     passes the full verify_file lands as a whole-file unit with

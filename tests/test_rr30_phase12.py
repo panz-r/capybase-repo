@@ -191,9 +191,12 @@ def test_rr30_12_16_17_19_pipeline_laws():
     assert '"degraded": True' in src
     i16 = src.index("RR30-16")
     assert "jury_enforce_decision" in src[i16:i16 + 900]
-    # 17: the complete floor
+    # 17: the complete floor — the budget comes through window_ask (the
+    # 2048 floor or the configured maximum, capped by what the window
+    # leaves); the spelling that passed the maximum uncapped is gone
     i17 = src.index("RR30-17")
-    assert "max_tokens=max(" in src[i17:i17 + 700]
+    assert "max_tokens=window_ask(" in src[i17:i17 + 700]
+    assert "max_tokens=max(" not in src
     # 19: the bridge comment states the config twin is live
     vsrc = (REPO / "src/capybase/verification.py").read_text()
     assert "the config twin is the LIVE flag" in vsrc
