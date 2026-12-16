@@ -516,6 +516,34 @@ def test_no_suite_configured_leaves_the_gate_as_it_was(tmp_path):
     assert ok is False and events == []
 
 
+def test_a_required_gate_with_no_command_names_no_build_that_ran(tmp_path):
+    """`tests.required` is set and the label's command is not: the stage
+    has no verdict and returns False. It wrote nothing, so the words an
+    earlier gate's stage left stood as this gate's build words, and a
+    suite failure here was relabelled as a build failure first — the
+    reopen rungs enter on the suite's reason alone and declined, and the
+    side probe showed the model another step's words as the reason the
+    side failed."""
+    repo = _counting_repo(tmp_path)
+    orch = _orch(repo, pre_continue="false")          # no suite at this gate
+    first = StepResult(step_index=1)
+    assert orch._run_tests("pre_continue", first) is False
+    assert orch._last_test_verdict                   # the build's own words
+    # the later gate: required, no build command, a suite that fails
+    orch.config.tests.required = True
+    orch.config.tests.pre_continue = None
+    orch.config.tests.suite = "printf 'not ok 1 - a_test\\n'; exit 1"
+    orch.config.tests.suite_ok = OK_LINE
+    second = StepResult(step_index=2)
+    first.tests_passed = False
+    assert orch._run_tests("pre_continue", second) is False
+    assert orch._last_gate_reason == "suite gate failed: test failed: a_test"
+    events = [e.payload for e in orch.journal.read_events()
+              if e.event_type == "suite_gate"]
+    assert [e["outcome"] for e in events] == ["fail"]
+    assert second.tests_passed is False       # the suite's verdict, this gate's
+
+
 def _merging_repo(tmp_path: Path) -> Path:
     """A repo whose build compiles one file; the file in the worktree
     does not compile, and it is the file the step resolved."""

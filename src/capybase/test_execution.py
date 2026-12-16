@@ -200,6 +200,11 @@ class TestExecutionMixin:
         (``_build_failure_first``)."""
         self._last_gate_reason = None
         self._last_tests_compiler_indictment = False
+        # The stage's words go with them: a stage that runs writes its own,
+        # and one that returns with no verdict — a required gate with no
+        # command — would leave an earlier gate's standing as this gate's
+        # build words.
+        self._last_test_verdict = None
         ok = self._run_command_stage(label, result,
                                      causal_decides=causal_decides)
         # The build stage as it stands, read before the suite stage writes
@@ -224,7 +229,12 @@ class TestExecutionMixin:
         suite_ok = self._run_suite_stage(
             result, cmd=str(suite),
             merged_paths=self._step_merged_paths(result))
-        self._build_failure_first(build_words)
+        if getattr(tests, label, None):
+            # A build ran and did not pass: its failure is named first. Where
+            # no command stood — a required gate with none configured — the
+            # stage ran nothing, and there is no build failure to name: the
+            # suite's reason stands as the gate's.
+            self._build_failure_first(build_words)
         return ok and suite_ok
 
     def _build_failure_first(self, build_words) -> None:
@@ -493,6 +503,9 @@ class TestExecutionMixin:
                     f"configured; cannot run the required test gate. Set "
                     f"[tests] {label} to your suite's command."
                 )
+                # No command ran here, so this stage has no verdict for the
+                # step either.
+                result.tests_passed = None
                 return False
             # No command, no verdict: clear what a previous gate's suite
             # stage left on the step, or a re-gate reads that stale False
