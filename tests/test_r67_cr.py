@@ -74,3 +74,42 @@ def test_narrowed_rungs_strip_the_whole_freeform_paragraph():
     whole = build_repair_prompt(cluster, diag)
     assert "Use FREEFORM only when" in whole
     assert "DECLINED when it changes more than" in whole
+
+
+def test_a_narrowed_prompt_names_no_freeform_anywhere():
+    """The narrowing strips the FREEFORM paragraph; the JSON contract's
+    own field line stayed — ``"code": "<only for FREEFORM: the complete
+    repaired file>"`` — so a narrowed rung's prompt still offered the
+    model a field only the kind the rung declines would use. The line
+    goes with the paragraph."""
+    from capybase.causal_validation import Diagnostic
+    from capybase.repair_graph import (
+        CandidateEdit,
+        build_repair_graph,
+        extract_repair_cluster,
+    )
+    from capybase.repair_task import build_repair_prompt
+
+    candidate = "def calc(v):\n    return v * 2\n"
+    target = "def calc(v):\n    return v * 3\n"
+    edit = CandidateEdit(
+        id="m.py:2-2", file="m.py", span=(2, 2),
+        before="    return v * 2", after="    return v * 3",
+        provenance="resolver")
+    diag = Diagnostic(tool="gcc", symbol="calc", path="m.py", line=2,
+                      message="calc returned the stale factor")
+    g = build_repair_graph(candidate_texts={"m.py": candidate},
+                           target_texts={"m.py": target},
+                           edits=[edit], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:m.py:calc",
+                                     candidate_texts={"m.py": candidate})
+    narrow = build_repair_prompt(cluster, diag,
+                                 allowed_kinds=("REPLACE_SYMBOL",))
+    assert "FREEFORM" not in narrow
+    assert '"code"' not in narrow
+    # the fields the allowed kinds use stay, and the object still closes
+    assert '"replacement": "<identifier>"' in narrow
+    assert '"rationale": "<one line>"}' in narrow
+    whole = build_repair_prompt(cluster, diag)
+    assert ('"code": "<only for FREEFORM: the complete repaired file>"'
+            in whole)

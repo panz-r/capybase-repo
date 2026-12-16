@@ -274,6 +274,11 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
                 r"repair\.\nA FREEFORM rewrite is DECLINED when it "
                 r"changes more than \d+ lines — narrow it or use a "
                 r"typed kind\.\n?", "", header)
+            # ...and the JSON contract's field line, the one advertisement
+            # left: a field only the declined kind reads
+            header = header.replace(
+                ' "code": "<only for FREEFORM: the complete repaired '
+                'file>",\n', "")
     parts = [header]
 
     parts.append("## The replay obligation this repair must preserve")
