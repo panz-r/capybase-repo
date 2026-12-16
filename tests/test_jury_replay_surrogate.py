@@ -1,8 +1,9 @@
 """The replay harness's surrogate-bearing frozen-code artifact.
 
-Kept OUTSIDE test_jury_replay.py whose module-level skipif (no flights
-corpus on disk) would skip it: the synthetic-corpus harness needs no
-corpus.
+Kept OUTSIDE test_jury_replay.py, whose module-level skipif (no flights
+corpus on disk) used to skip it: the synthetic-corpus harness needs no
+corpus. That skip now sits on the tests that read the recorded flights,
+and the pin holding it there lives at this file's tail.
 
 Flight artifacts are written with ``surrogateescape`` precisely so
 non-UTF-8 file content survives the round trip; a reader that decodes
@@ -205,3 +206,22 @@ def test_a_mismatch_does_not_end_the_walk_before_a_later_dropping_session(
     assert _check_verbatim_byte_identical(flights, drops) is False
     assert sorted(drops) == ["candidate_after:two.txt",
                              "candidate_before:two.txt"]
+
+
+def test_the_replay_module_does_not_skip_itself_whole():
+    """The pins that read the recorded flights carry their own skip; none
+    is left to a module-level mark. One silenced the whole file off the
+    canary environment: the two route-decoder pins and the multiset pin
+    at the tail need no corpus and never ran there."""
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).with_name("test_jury_replay.py").read_text()
+    whole_file_marks = [
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "pytestmark"
+                for t in node.targets)]
+    assert whole_file_marks == [], (
+        "a module-level pytestmark is back in test_jury_replay.py: it "
+        "silences every pin in the file where the corpus is absent")

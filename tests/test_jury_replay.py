@@ -12,9 +12,13 @@ artifacts and assert:
   comment phase; the jury must not run; high oracle similarity must not weaken
   the syntax gate).
 
-The flights root defaults to the brief's path. Tests skip (not fail) when the
-artifacts are absent, so the suite is runnable in environments without the
-recorded corpus — but in the canary environment they MUST run and pass.
+The flights root defaults to the brief's path. The tests that read the
+recorded artifacts skip (not fail) when those are absent, so the suite is
+runnable in environments without the recorded corpus — but in the canary
+environment they MUST run and pass. The skip sits on each of those tests,
+not on the module: a module-level mark silenced the pins that need no
+corpus too, off the canary environment — the route-decoder pins here, and
+a multiset pin appended at the tail that never ran there.
 """
 
 from __future__ import annotations
@@ -38,7 +42,8 @@ def _flights_available() -> bool:
     return (FLIGHTS_ROOT / "manifest.json").is_file()
 
 
-pytestmark = pytest.mark.skipif(
+#: On every test that reads the recorded flights, and on those alone.
+needs_flights = pytest.mark.skipif(
     not _flights_available(),
     reason=f"shadow corpus not present at {FLIGHTS_ROOT} (canary env only)",
 )
@@ -49,6 +54,7 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 
+@needs_flights
 class TestGoldenReproduction:
     #: The documented conservative delta from the recorded shadow golden
     #: (12/6/4/0). Fix D (routing-matrix hardening: an inherited claim the
@@ -119,6 +125,7 @@ class TestGoldenReproduction:
 # ---------------------------------------------------------------------------
 
 
+@needs_flights
 class TestReplayInvariants:
     def test_verbatim_comments_byte_identical(self):
         """All verbatim-preserved comments remain byte-for-byte unchanged: the
@@ -155,6 +162,7 @@ class TestReplayInvariants:
 # ---------------------------------------------------------------------------
 
 
+@needs_flights
 class TestIdempotency:
     def test_replay_is_idempotent(self):
         report = replay_corpus(FLIGHTS_ROOT)
@@ -176,6 +184,7 @@ class TestIdempotency:
 # ---------------------------------------------------------------------------
 
 
+@needs_flights
 class TestWrongCaseBoundaries:
     """The brief: the two WRONG cases are boundary tests. They must fail BEFORE
     entering the comment phase; the jury must not run; no comment or jury
@@ -262,6 +271,7 @@ class TestReplayHelpers:
         assert _golden_route_for({"route": "bogus", "reason": "x"}) == "human_review"
         assert _golden_route_for({}) == "human_review"
 
+    @needs_flights
     def test_format_report_includes_all_sections(self):
         report = replay_corpus(FLIGHTS_ROOT)
         text = format_report(report)
