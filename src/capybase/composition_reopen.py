@@ -695,6 +695,20 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
                           or {}).get(path))
     ordered = located_first(accepted, in_file_order, path, evidence, judged)
 
+    def _regrid():
+        """Read the file the suite judged and the units' places in it
+        again, on the tree the rung stands on. A keep moves that tree on:
+        the asks that follow were numbering lines and marking the suite's
+        in the file as it stood before."""
+        nonlocal judged, starts
+        judged = judged_text(
+            entered.snapshot,
+            (getattr(orch, "_seam_entry_file_shas", None) or {}).get(path))
+        try:
+            starts = placements(original, accepted, judged)
+        except Exception:  # noqa: BLE001 — nothing placed is nothing marked
+            starts = {}
+
     def _ids(items):
         return [u.unit_id for _o, u, _c in items]
 
@@ -786,6 +800,7 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
         if landed == "kept":
             # the next mirror is spliced with this one standing in the file
             accepted = _accepted_in(result, path)
+            _regrid()
             continue
         _restore()
 
@@ -906,6 +921,7 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
         if landed == "kept":
             # the next pose is spliced with this answer standing in it
             accepted = _accepted_in(result, path)
+            _regrid()
             continue
         _restore()
     _restore()

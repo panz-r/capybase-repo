@@ -1944,3 +1944,41 @@ def test_nothing_lands_when_the_model_refuses_the_repose(tmp_path):
     events = _report_events(report)
     assert not [e for e in events if e["event_type"] == REOPENED]
     assert not promote_candidate(repo, approve=True).promoted
+
+
+def test_a_kept_pose_moves_the_frame_the_next_ask_numbers_lines_in(tmp_path):
+    """A pose the gate keeps changes the file, and the tree the rung
+    stands on is no longer the file the suite judged. The next pose's
+    prompt kept the file as it stood before the keep: it numbered the
+    resolution's lines in that frame and marked the suite's line in it —
+    a frame that no longer exists. Read again after the keep, the file is
+    not at hand: no line is marked and the resolution is numbered from
+    its own first line, as for any file that has moved on."""
+    from capybase.composition_reopen import KEPT, MARK, try_reopen_composed
+    # the second block's second line, in the file as the suite judged it
+    located = "lib.py:7:10: error: undefined name"
+    orch, posed, also = _two_posed(
+        tmp_path, gate=[False, True],
+        gate_lines=[["test failed: other_check"], []],
+        evidence=("test failed: other_check", located))
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1((tmp_path / PATH).read_bytes()).hexdigest()}
+    # the kept answer is one line longer than the union it replaces, so
+    # the second resolution moves down a line in the kept file
+    replies = [json.dumps({"resolved_text": MERGED + "    pass\n"}),
+               json.dumps({"resolved_text": FIXED})]
+
+    def _complete(prompt, *, json_mode=False, max_tokens=None, **kw):
+        orch.resolution_engine.asks.append(prompt)
+        return LLMResponse(text=replies.pop(0), finish_reason="stop")
+
+    orch.resolution_engine.raw_complete = _complete
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert len([1 for e, _p in orch.journal.events if e == KEPT]) == 1
+    assert len(orch.resolution_engine.asks) == 2
+    _, block = _asked(orch, 1)
+    assert MARK not in block and "no line is marked" in block
+    assert located in block                       # the suite's words stand
+    assert _row("C", 1, "    if not label:") in block
+    assert _row("C", 6, "    if not label:") not in block
+    assert _row("C", 7, "    if not label:") not in block
