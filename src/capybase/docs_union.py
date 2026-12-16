@@ -46,6 +46,18 @@ _MD_HEADING = re.compile(r"^#{1,6}\s+\S")
 _ENTRY_LINE = re.compile(r"^\s*(?:[-*+]\s+\S|\d+\.\s+\S|\.\. \S)")
 
 
+def _opens_section(rep_lines: list[str], rep_norm: list[str], j: int) -> bool:
+    """Whether line ``j`` of the replayed file opens a section: a markdown
+    heading, or the text line of an RST heading — its underline stands on
+    the next line. The one heading test for the run builder's underline
+    clause and the block's anchor."""
+    if not rep_norm[j]:
+        return False
+    return bool(_MD_HEADING.match(rep_lines[j])
+                or (j + 1 < len(rep_lines)
+                    and _RST_UNDERLINE.match(rep_lines[j + 1])))
+
+
 def is_changelog_path(path: str) -> bool:
     """True when the path names a changelog-ish docs file.
 
@@ -189,10 +201,13 @@ def propose_docs_union(
     # entries — the heading's own run held no entry line and was
     # skipped, and the entries' run anchored above the new section
     # and filed it under the old one. The underline rides when the
-    # line directly above it is a heading ONLY the replayed side
-    # added: a heading cur carries too drops from the block (one
-    # section, not two), and its underline must not travel alone.
-    # Every other base-identical structural line still splits a run.
+    # line directly above it opens a section the replayed side
+    # added — one cur carries too: the section is then both
+    # sides', its heading and underline drop from the block, and
+    # the entries anchor on the heading the output carries (a
+    # heading-only run was skipped, and the entries' run was
+    # filed under the previous section). Every other
+    # base-identical structural line still splits a run.
     runs: list[list[int]] = []
     for i in added_idx:
         if runs and all(
@@ -202,9 +217,8 @@ def propose_docs_union(
                 or (rep_norm[j] in base_set
                     and _RST_UNDERLINE.match(rep_lines[j])
                     and j > 0
-                    and rep_norm[j - 1]
                     and rep_norm[j - 1] not in base_set
-                    and rep_norm[j - 1] not in cur_set)
+                    and _opens_section(rep_lines, rep_norm, j - 1))
                 for j in range(runs[-1][-1] + 1, i)):
             runs[-1].extend(range(runs[-1][-1] + 1, i + 1))
         else:
@@ -251,20 +265,45 @@ def propose_docs_union(
             continue            # every entry already present
         # lines already present in the output ride OUT of the block
         # (both sides added the same section heading — one section,
-        # not two); blanks always ride; an underline always rides (it
-        # dedups against nothing — see above); a block-leading blank
-        # drops when the output already ends in one (no doubled
-        # separators).
-        block = [l for l in raw_block
-                 if not _norm(l) or _RST_UNDERLINE.match(l)
-                 or _norm(l) not in cur_add_norms]
-        # Anchor: nearest preceding UNAMBIGUOUS base line in rep.
+        # not two); blanks always ride; an underline rides with the
+        # heading it adorns (it dedups against nothing — see above)
+        # and drops with it when the heading is one cur carried too:
+        # the output already holds the adornment under its own copy,
+        # and an underline alone is a transition at best; a
+        # block-leading blank drops when the output already ends in one
+        # (no doubled separators).
+        block = []
+        _dropped_heading = False     # the nearest non-blank line above
+        for i, l in zip(run, raw_block):
+            _n = _norm(l)
+            if not _n:
+                block.append(l)
+                continue
+            if _RST_UNDERLINE.match(l):
+                if not _dropped_heading:
+                    block.append(l)
+                continue
+            if _n not in cur_add_norms:
+                block.append(l)
+                _dropped_heading = False
+            else:
+                _dropped_heading = _opens_section(rep_lines, rep_norm, i)
+        # Anchor: nearest preceding UNAMBIGUOUS base line in rep —
+        # unless the run opens a section BOTH sides added: the heading
+        # dropped from the block and the entries belong under it, where
+        # the output carries it.
         anchor = None
-        for j in range(run[0] - 1, -1, -1):
-            _n = rep_norm[j]
-            if _n and _n in base_set and rep_norm_count[_n] == 1:
-                anchor = _n
-                break
+        first = next((i for i in run if rep_norm[i]), None)
+        if (first is not None and rep_norm[first] not in base_set
+                and rep_norm[first] in cur_add_norms
+                and _opens_section(rep_lines, rep_norm, first)):
+            anchor = rep_norm[first]
+        else:
+            for j in range(run[0] - 1, -1, -1):
+                _n = rep_norm[j]
+                if _n and _n in base_set and rep_norm_count[_n] == 1:
+                    anchor = _n
+                    break
         if anchor is not None and anchor in out_norm:
             # Insert after the LAST occurrence of the anchor, extended
             # past any contiguous non-base lines already following it

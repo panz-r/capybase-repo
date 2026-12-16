@@ -417,3 +417,40 @@ def test_rr24_26_entry_counts_count_entries():
     # the merged text itself rides unchanged (both bullets present)
     assert "- Add feat B" in res.text and "- Add feat C" in res.text
     assert "- Fix bug A" in res.text
+
+
+def test_an_entry_under_a_section_both_sides_added_lands_under_it():
+    """Both sides added the same section, each with an entry of its own.
+    The run builder's underline clause admitted an underline only under
+    a heading the REPLAYED side alone added, so the shared heading's
+    underline split the heading from its entries; the heading's run
+    held no entry and was skipped, the entries' run took the base line
+    above the section for an anchor, and the replayed entry was filed
+    under the PREVIOUS section. The block filter beside it already let
+    every underline ride. One heading test serves both seats: the
+    underline rides the run, and in the block it rides only with a
+    heading that rides — a shared heading drops, its underline with
+    it, and its entries anchor on the heading the output carries."""
+    from capybase.docs_union import propose_docs_union as P
+    base = "Changelog\n=========\n\n2.2.0\n-----\n- base entry\n"
+    cur = base + "\n2.3.0\n-----\n- cur new entry\n"
+    rep = base + "\n2.3.0\n-----\n- rep new entry\n"
+    out = P("CHANGELOG.rst", base, cur, rep).text
+    lines = out.splitlines()
+    assert lines.count("2.3.0") == 1, out
+    assert lines.count("-----") == 2, out          # no underline alone
+    h = lines.index("2.3.0")
+    assert lines.index("2.2.0") < h, out
+    assert h < lines.index("- cur new entry"), out
+    assert h < lines.index("- rep new entry"), out
+    # the markdown form: the shared heading is a '#' line
+    base_m = "# Changelog\n\n## 2.2.0\n- base entry\n"
+    cur_m = base_m + "\n## 2.3.0\n- cur new entry\n"
+    rep_m = base_m + "\n## 2.3.0\n- rep new entry\n"
+    out_m = P("CHANGELOG.md", base_m, cur_m, rep_m).text
+    lm = out_m.splitlines()
+    assert lm.count("## 2.3.0") == 1, out_m
+    hm = lm.index("## 2.3.0")
+    assert lm.index("## 2.2.0") < hm, out_m
+    assert hm < lm.index("- cur new entry"), out_m
+    assert hm < lm.index("- rep new entry"), out_m
