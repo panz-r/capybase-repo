@@ -373,31 +373,28 @@ def test_convergence_hatch_accept_emits_candidate_accepted():
     assert outcome.retry_count == 1, outcome.retry_count
 
 
-def test_header_stray_char_repair_accept_emits_candidate_accepted():
-    """The header-cap stray-character repair's accept carries the
-    event."""
+def _stray_at_the_cap(resolved_text, messages):
+    """Drive a header unit's loop to its retry cap on a candidate gcc
+    refuses with ``messages[0]`` until its code line carries no stray
+    ``@``. The unit's text starts at the marker's first line (3), so the
+    candidate's second line is the compiled file's line 4."""
     from capybase.conflict_model import CandidateResolution
     cand = CandidateResolution(
         candidate_id="stray", unit_id="u", model_name="fake",
-        prompt_version="v",
-        resolved_text="int f() {\n    @\n#\n    return 1;\n}\n")
+        prompt_version="v", resolved_text=resolved_text)
 
     def _propose(u, ctx, **k):
         return [cand]
 
-    strays = ["loss.hpp:11:5: error: stray '@' in program",
-              "In function 'int f()':\nloss.hpp:22:5: error: "
-              "stray '@' in program",
-              "stray '@' in program"]
     calls = {"n": 0}
 
     def _verify(u, c, **k):
         text = c.resolved_text or ""
-        if "@" not in text:
+        if "//@" not in text:
             return NS(passed=True, hard_failures=[], warnings=[])
         calls["n"] += 1
         fail = NS(validator="gcc", severity="error",
-                  message=strays[(calls["n"] - 1) % 3])
+                  message=messages[(calls["n"] - 1) % len(messages)])
         return NS(passed=False, hard_failures=[fail], warnings=[])
 
     journal = _RecJournal()
@@ -411,10 +408,46 @@ def test_header_stray_char_repair_accept_emits_candidate_accepted():
         orch, unit, seed_failures=[NS(validator="gcc", severity="error",
                                       message="seed: error")],
         wall_deadline=None, max_retries=3)
+    return outcome, journal
+
+
+def test_header_stray_char_repair_accept_emits_candidate_accepted():
+    """The header-cap stray-character repair's accept carries the
+    event. gcc names the line, with and without its preamble."""
+    strays = ["loss.hpp:4:5: error: stray '@' in program",
+              "In function 'int f()':\nloss.hpp:4:5: error: "
+              "stray '@' in program"]
+    outcome, journal = _stray_at_the_cap(
+        "int f() {\n    //@\n#\n    return 1;\n}\n", strays)
     assert outcome.accepted is not None
     assert outcome.reason.startswith("deterministic header repair")
+    assert outcome.accepted.resolved_text == (
+        "int f() {\n    //\n#\n    return 1;\n}\n")
     kinds = [e[0] for e in journal.events]
     assert "candidate_accepted" in kinds, kinds
+
+
+def test_header_stray_repair_leaves_the_other_occurrences_alone():
+    """A header at its retry cap: the candidate carries a stray '@' on
+    one line and the same character in a comment on another. The repair
+    removed every copy from the whole text — annotations, doc tags and
+    comments went with the flagged one; the re-verify passed, because the
+    damage is in what the compiler does not read; and the accept recorded
+    a repair. It removes the first occurrence on the line gcc named, as
+    the deterministic repair rung does."""
+    outcome, _journal = _stray_at_the_cap(
+        "int f() {\n"
+        "    return 1;//@\n"
+        "}\n"
+        "/* write to ops@example.com */\n",
+        ["loss.hpp:4:5: error: stray '@' in program"])
+    assert outcome.accepted is not None
+    assert outcome.reason.startswith("deterministic header repair")
+    assert outcome.accepted.resolved_text == (
+        "int f() {\n"
+        "    return 1;//\n"
+        "}\n"
+        "/* write to ops@example.com */\n")
 
 
 def test_shatter_rescue_accept_emits_event_and_attempt_record():

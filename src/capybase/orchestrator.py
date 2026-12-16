@@ -785,6 +785,48 @@ def _strip_expected(ln: str, num: int) -> str:
     return _m.group(1) + ln[_m.end():]
 
 
+def _strip_stray_character(text: str, message: str, *,
+                           first_line: int = 1) -> "str | None":
+    """Remove the character a compiler flagged as stray — the FIRST
+    occurrence on the line it named. The line is the compiled file's;
+    ``first_line`` is the file line ``text``'s own first line stands at
+    (a marker unit's text stands lower in the file than a whole file's).
+    The text back, or None when the message names no stray character, the
+    line is not the text's, or the line does not carry it.
+
+    The character recurs in annotations, doc tags and comments the
+    compiler does not read. A replacement over the whole text removed
+    those too; the re-verify passed, and the accept recorded a repair.
+    The deterministic repair rung removes the one occurrence; this is
+    the same rule for the header-cap ladder."""
+    from capybase.verification import _parse_cc_error_line
+    norm = message.replace("\u2018", "'").replace("\u2019", "'")
+    _m = re.search(r"stray '(.+?)' in program", norm)
+    if not _m:
+        return None
+    raw = _m.group(1)
+    if raw.startswith("\\") and len(raw) == 4:
+        # gcc writes a non-printable byte as an octal escape
+        try:
+            stray = chr(int(raw[1:], 8))
+        except ValueError:
+            return None
+    else:
+        stray = raw
+    line_no = _parse_cc_error_line(norm)
+    if len(stray) != 1 or not line_no:
+        return None
+    lines = text.split("\n")
+    idx = line_no - first_line
+    if not 0 <= idx < len(lines):
+        return None
+    pos = lines[idx].find(stray)
+    if pos < 0:
+        return None
+    lines[idx] = lines[idx][:pos] + lines[idx][pos + 1:]
+    return "\n".join(lines)
+
+
 #: RR43-03 (RF-889): the ALLOWLIST — the C/C++ build drivers that can
 #: be verify_file's whole-tree oracle (compilers, build drivers, and
 #: the shells that wrap them). IC2's blocklist enumerated the non-C
@@ -24553,22 +24595,19 @@ attach_brief_advisory(prompt, _brief, _window)
                 if validation and validation.hard_failures and cand.resolved_text:
                     _repaired_text = cand.resolved_text
                     _repaired = False
+                    # The compiler's line is the spliced file's: a marker
+                    # unit's text stands at the span's first line.
+                    _span = getattr(unit, "marker_span", None)
+                    _first_line = _span[0] if _span else 1
                     for f in validation.hard_failures:
-                        msg = getattr(f, "message", "") or ""
-                        _msg_norm = msg.replace("\u2018", "'").replace("\u2019", "'")
-                        _m = re.search(r"stray '(.+?)' in program", _msg_norm)
-                        if _m:
-                            _raw = _m.group(1)
-                            if _raw.startswith("\\") and len(_raw) == 4:
-                                try:
-                                    _sc = chr(int(_raw[1:], 8))
-                                except ValueError:
-                                    continue
-                            else:
-                                _sc = _raw
-                            if len(_sc) == 1 and _sc in _repaired_text:
-                                _repaired_text = _repaired_text.replace(_sc, "")
-                                _repaired = True
+                        # the targeted repair — the first occurrence on
+                        # the line gcc named, never every copy in the text
+                        _fixed = _strip_stray_character(
+                            _repaired_text, getattr(f, "message", "") or "",
+                            first_line=_first_line)
+                        if _fixed is not None:
+                            _repaired_text = _fixed
+                            _repaired = True
                     if _repaired:
                         _rc = cand.model_copy(update={"resolved_text": _repaired_text})
                         _rv = self.verification.verify(unit, _rc)

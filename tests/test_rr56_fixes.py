@@ -546,3 +546,51 @@ def test_rf960_identical_units_convey_no_side_preference():
                  mk("same", "same", "same")]
     out2 = _try_majority_side_rescue(accepted2, [esc_o])
     assert out2 is not None, out2
+
+
+def _header_text() -> str:
+    """A header's candidate: a stray '@' on one line, the same character
+    in a doc tag on another."""
+    return ("/// @brief the cache\n"        # a doc tag the compiler skips
+            "int cache@;\n"                 # the stray character
+            "int load(void);\n")
+
+
+def test_header_stray_repair_removes_the_flagged_occurrence_only():
+    """The header-cap ladder's repair removes the character gcc flagged
+    as stray — the FIRST occurrence on the line it named, as the rung it
+    was extracted from does. Its own spelling replaced the character over
+    the whole text: an '@' in an annotation, a doc tag or a comment went
+    with it, the re-verify passed because the damage is in what the
+    compiler does not read, and the accept recorded a repair."""
+    from capybase.orchestrator import _strip_stray_character
+
+    text = _header_text()
+    fixed = _strip_stray_character(
+        text, "inc/cache.h:2:9: error: stray '@' in program")
+    assert fixed == "/// @brief the cache\nint cache;\nint load(void);\n"
+    # a marker unit's text stands lower in the file: the compiler's line
+    # is the file's, and the text's first line is named
+    assert _strip_stray_character(
+        text, "inc/cache.h:41:9: error: stray '@' in program",
+        first_line=40) == fixed
+    # nothing to remove: a line outside the text, a line without the
+    # character, a message that names no stray character
+    assert _strip_stray_character(
+        text, "inc/cache.h:7:1: error: stray '@' in program") is None
+    assert _strip_stray_character(
+        text, "inc/cache.h:3:1: error: stray '@' in program") is None
+    assert _strip_stray_character(
+        text, "inc/cache.h:2:9: error: expected ';' before 'cache'") is None
+
+
+def test_header_cap_ladder_uses_the_targeted_stray_repair():
+    """The wiring: the header-cap ladder's stray-character arm hands each
+    failure to the targeted repair and holds no whole-text replacement of
+    its own."""
+    tree = ast.parse((_SRC / "orchestrator.py").read_text())
+    inner = ast.unparse(_fn_source(tree, "_resolve_unit_core_inner"))
+    i_hdr = inner.index("deterministic_header_repair")
+    arm = inner[i_hdr - 2500:i_hdr]
+    assert "_strip_stray_character(" in arm
+    assert ".replace(_sc, '')" not in arm and '.replace(_sc, "")' not in arm
