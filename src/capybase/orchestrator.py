@@ -29661,23 +29661,14 @@ attach_brief_advisory(prompt, _brief, _window)
         # last ACCEPTED content — the repair beam validates via temp files
         # and never wrote it. Restore the pre-probe disk state on decline,
         # never the buffer (the wsr rung's restore contract is mid-loop and
-        # does not transfer here).
-        try:
-            _pre_probe_text = (Path(self.git.repo) / path).read_text(
-                encoding="utf-8", errors="surrogateescape")
-        except Exception:  # noqa: BLE001 — restore fallback only
-            _pre_probe_text = buffer
+        # does not transfer here). The capture and its closure are the
+        # helper's: the disk text, the buffer only as a failed read's
+        # fallback. The worktree is left holding what it held before the
+        # probes, so the caller's remaining exhaustion arms and the
+        # end-of-step write operate on it.
+        _restore_pre_probe = self._pre_probe_capture(path, buffer)
         outcomes: dict[str, tuple[bool, object]] = {}
         import time as _probe_time
-
-        def _restore_spliced() -> None:
-            # Leave the worktree holding what it held before the probes
-            # (the last accepted content), so the caller's remaining
-            # exhaustion arms and the end-of-step write operate on it.
-            try:
-                self._write_worktree_only(path, _pre_probe_text, accepted=None)
-            except Exception:  # noqa: BLE001
-                pass
 
         for side, text in sides.items():
             # RR30-42: RR29-08's restore contract on EXCEPTION exits
@@ -29704,14 +29695,14 @@ attach_brief_advisory(prompt, _brief, _window)
                     val = None
                 outcomes[side] = (bool(val and val.passed), val)
             except Exception:
-                _restore_spliced()
+                _restore_pre_probe()
                 raise
 
         try:
             ok_sides = [s for s, (ok, _) in outcomes.items() if ok]
             if not ok_sides:
                 _decline_restored(
-                    _restore_spliced, self.journal,
+                    _restore_pre_probe, self.journal,
                     "side_takeover_rescue_declined",
                     {"reason": "no_side_verifies"}, self.step, path)
                 return None
@@ -29762,7 +29753,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     self, path, side, text, sides, base_text,
                     "side_takeover_rescue"):
                 _decline_restored(
-                    _restore_spliced, self.journal,
+                    _restore_pre_probe, self.journal,
                     "side_takeover_rescue_declined",
                     {"reason": "take_resurrects_deleted_content",
                      "side": side, "blocks": len(_res),
@@ -29806,7 +29797,7 @@ attach_brief_advisory(prompt, _brief, _window)
             )
             return [(unit, cand)], text, val
         except Exception:
-            _restore_spliced()
+            _restore_pre_probe()
             raise
 
     def _f1_tier2_adjudicate(

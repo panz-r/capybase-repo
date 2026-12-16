@@ -294,3 +294,17 @@ def test_the_tier2_other_side_probe_puts_the_pre_probe_bytes_back():
     assert src[landing:raised].count("_restore_pre_probe()") == 2
     body = src[raised:raised + 200]
     assert body.index("if not _ot_kept:") < body.index("_restore_pre_probe()")
+
+
+def test_the_pre_probe_capture_is_spelled_once():
+    """The capture and its restore closure have one home, the helper the
+    probe seats call. The side-takeover rescue kept a copy of both — a
+    disk read with a fallback and a restore closure under its own names —
+    and the copies agreed only by review: the contract has a member for
+    each exit, and a hand copy can drop one at a time."""
+    src = Path(inspect.getsourcefile(Orchestrator)).read_text()
+    assert src.count("_pre_probe = _pre_path.read_text(") == 1   # the helper's
+    rescue = inspect.getsource(Orchestrator._try_side_takeover_rescue)
+    assert "self._pre_probe_capture(" in rescue, "the rescue captures by hand"
+    assert "_pre_probe_text" not in rescue
+    assert "def _restore_spliced" not in rescue
