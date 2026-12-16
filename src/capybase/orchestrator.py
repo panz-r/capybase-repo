@@ -1932,11 +1932,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             reason = "no rebase in progress; nothing to inspect"
             self.journal.emit("escalated", {"reason": reason})
             bundle = write_review_bundle(self.paths, reason=reason)
-            _bundle_note = (f"\n  review bundle: {bundle}"
-                            if bundle is not None
-                            else "\n  review bundle NOT written "
-                                 "(disk or serialization failure)")
-            self.out(self._warn(f"! {reason}") + _bundle_note)
+            self.out(self._warn(f"! {reason}") + "\n"
+                     + self._bundle_note(bundle))
             return StepResult(step_index=self.step, escalated=True, reason=reason)
         self.journal.emit("preflight_passed", {})
         result = self._gather_step()
@@ -10579,11 +10576,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             reason = "no rebase in progress; start your rebase, then run capybase when it stops on a conflict"
             self.journal.emit("escalated", {"reason": reason})
             bundle = write_review_bundle(self.paths, reason=reason)
-            _bundle_note = (f"\n  review bundle: {bundle}"
-                            if bundle is not None
-                            else "\n  review bundle NOT written "
-                                 "(disk or serialization failure)")
-            self.out(self._warn(f"! {reason}") + _bundle_note)
+            self.out(self._warn(f"! {reason}") + "\n"
+                     + self._bundle_note(bundle))
             return StepResult(step_index=self.step, escalated=True, reason=reason)
         self.journal.emit("preflight_passed", {})
         # S29-129: the bisect snapshot - the tikv-0038 class showed a
@@ -10646,11 +10640,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # leaves the human the same review bundle (the refusal
                 # a page above writes one too).
                 bundle = write_review_bundle(self.paths, reason=reason)
-                _bundle_note = (f"\n  review bundle: {bundle}"
-                                if bundle is not None
-                                else "\n  review bundle NOT written "
-                                     "(disk or serialization failure)")
-                self.out(self._warn(f"! {reason}") + _bundle_note)
+                self.out(self._warn(f"! {reason}") + "\n"
+                         + self._bundle_note(bundle))
                 return StepResult(
                     step_index=self.step, escalated=True, reason=reason)
             # FU-PH15-1a: capture the unmerged index's two sides BEFORE the

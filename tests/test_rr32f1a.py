@@ -77,7 +77,23 @@ def test_rr32_07_the_helper_faces_and_the_wiring():
         (REPO / f"src/capybase/{m}.py").read_text()
         for m in ("orchestrator", "test_execution", "reporting",
                   "interactive"))
-    # four call sites (menu, abort summary, resurrection stop, +
-    # RR35-23's warn arm — the fourth dangling pointer, now fixed)
-    assert src.count("self._bundle_note(") == 4
+    # seven call sites: the menu, the abort summary, the resurrection
+    # stop and the warn arm beside it, and — since the by-hand spellings
+    # were folded in — inspect's refusal and the run entry's two
+    assert src.count("self._bundle_note(") == 7
     assert "review bundle: {self.paths" not in src
+
+
+def test_the_entry_refusals_read_the_bundle_note_helper():
+    """The run entry's two refusals — no rebase in progress, no compile
+    command for an unmerged file — and inspect's own refusal each
+    spelled the bundle note beside the helper, by hand: the path on a
+    write, the failure note otherwise. They read _bundle_note now, as
+    the menu's, the abort summary's and the resurrection stop's prints
+    do; no spelling of the note survives outside the helper."""
+    src = "".join(
+        (REPO / f"src/capybase/{m}.py").read_text()
+        for m in ("orchestrator", "test_execution", "reporting",
+                  "interactive", "escalation"))
+    assert "review bundle: {bundle}" not in src
+    assert src.count("\\n  review bundle") == 0, "a note spelled by hand"
