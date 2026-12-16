@@ -47,9 +47,10 @@ def test_the_header_seats_ask_the_catalog():
     v = CcsSyntaxValidator.__new__(CcsSyntaxValidator)
     v._unit_path = "inc/Foo.HPP"
     v._lang_is_cpp = True
-    assert v._ccs_compile_flags(NS())[1] == ".hpp"       # a header's suffix
+    declared = NS(c_std="c11", cpp_std="c++17")      # the declared fields
+    assert v._ccs_compile_flags(declared)[1] == ".hpp"     # a header's suffix
     v._unit_path = "src/a.cpp"
-    assert v._ccs_compile_flags(NS())[1] == ".cpp"       # a source's own
+    assert v._ccs_compile_flags(declared)[1] == ".cpp"     # a source's own
     # the narrowing set is the compile table's members
     assert _C_HEADER_SUFFIXES == tuple(sorted(_CC_HEADER_SUFFIXES))
     # the gate's per-file build: the template narrows a source, never a header

@@ -63,6 +63,19 @@ FOREIGN_RECEIVERS = {
 }
 
 
+def _field_names(node: ast.expr) -> set[str]:
+    """The field names a getattr's second argument can name: a constant,
+    or both arms of a conditional. A name the census cannot choose
+    between is still named — two seats read a mirror field through a
+    conditional name and stood outside the census that exists for
+    exactly them."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, ast.IfExp):
+        return _field_names(node.body) | _field_names(node.orelse)
+    return set()
+
+
 def _violations() -> list[str]:
     """Every getattr-with-fallback on a declared field, as file:line text."""
     out: list[str] = []
@@ -73,17 +86,20 @@ def _violations() -> list[str]:
             if not (isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Name)
                     and node.func.id == "getattr"
-                    and len(node.args) >= 3
-                    and isinstance(node.args[1], ast.Constant)
-                    and node.args[1].value in DECLARED_FIELDS):
+                    and len(node.args) >= 3):
+                continue
+            named = sorted(_field_names(node.args[1]) & DECLARED_FIELDS)
+            if not named:
                 continue
             receiver = ast.unparse(node.args[0])
             rel = path.relative_to(_ROOT).as_posix()
-            if (rel, receiver, node.args[1].value) in FOREIGN_RECEIVERS:
+            if all((rel, receiver, name) in FOREIGN_RECEIVERS
+                   for name in named):
                 continue
             out.append(
                 f"{rel}:{node.lineno}: getattr({receiver}, "
-                f"{node.args[1].value!r}, ...) — the field is declared")
+                f"{'|'.join(repr(n) for n in named)}, ...) — the field "
+                f"is declared")
     return out
 
 

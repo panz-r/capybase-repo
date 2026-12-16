@@ -6546,8 +6546,10 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
         # which matters: the base resolves the compiler first, so a stash
         # inside _compile would read the default (C) for every unit
         _cpp_lang = self._is_cpp
-        cc_default = "g++" if _cpp_lang else "gcc"
-        return _resolve_tool(getattr(cfg, "cxx_path" if _cpp_lang else "cc_path", cc_default))
+        # the declared fields are read as such: a getattr fallback would
+        # be a second spelling of each declaration's default
+        return _resolve_tool(
+            cfg.cxx_path if _cpp_lang else cfg.cc_path)
 
     @property
     def _is_cpp(self) -> bool:
@@ -6665,7 +6667,7 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
         gate (``_compile``) and the excuse's baseline compile so both run
         the exact same tool invocation."""
         _cpp_lang = self._is_cpp
-        std = getattr(cfg, "cpp_std" if _cpp_lang else "c_std", "c++17" if _cpp_lang else "c11")
+        std = cfg.cpp_std if _cpp_lang else cfg.c_std
         # Use the header suffix when the unit is a header file — gcc infers
         # the language from the suffix, and header suffixes produce more
         # accurate diagnostics than .c/.cpp for header content.
