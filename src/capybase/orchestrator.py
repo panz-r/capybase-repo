@@ -13076,12 +13076,17 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # build counts its errors
                         _severity = _BetterBufferTracker.severity(file_validation)
                         _carry = _better_wf.observe(
-                            buffer, _severity, accepted, file_validation)
+                            buffer, _severity, accepted, file_validation,
+                            path=path)
                         if _carry is not None:
                             self.journal.emit(
                                 "wf_repair_reverted_worse",
                                 {"best_failures": _better_wf.best_count,
                                  "this_failures": _severity,
+                                 "best_fails_in_file": _better_wf.best_in_file,
+                                 "this_fails_in_file":
+                                     _BetterBufferTracker.fails_in_file(
+                                         file_validation, path),
                                  "wf_retry": wf_retries},
                                 step_index=self.step, path=path,
                             )

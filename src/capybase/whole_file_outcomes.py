@@ -16,6 +16,30 @@ import tempfile
 from capybase.unit_outcomes import UnitOutcome
 from capybase.whole_file_sides import FRAGMENT_GUARD_FLOOR, _fragment_share
 
+#: A ``file:line`` or ``file:line:col`` coordinate in a compiler's line, by
+#: the repository's path or by the worktree's.
+_LOCATION = re.compile(
+    r"(?<![\w.])((?:\.{1,2}/)?(?:[\w.\-@]+/)*[\w.\-]+\.[A-Za-z][\w.\-]{0,5})"
+    r":(\d+)(?::\d+)?")
+
+
+def _build_error_lines(failure) -> "list[str]":
+    """A build failure's own text and the error lines its detail carries."""
+    detail = getattr(failure, "detail", None)
+    lines = [str(getattr(failure, "message", "") or "")]
+    if isinstance(detail, dict):
+        lines.extend(
+            text for value in detail.values() if isinstance(value, list)
+            for text in value if isinstance(text, str))
+    return lines
+
+
+def _located_files(text: str) -> "set[str]":
+    """The files a text's coordinates name."""
+    return {m.group(1).replace("\\", "/")
+            for m in _LOCATION.finditer(text or "")}
+
+
 class _BetterBufferTracker:
     """FU-RR45R-c (keep-the-better-buffer): the whole-file repair loop's
     anti-worsening guard. A repair round can leave the file WORSE than
@@ -37,11 +61,18 @@ class _BetterBufferTracker:
 
     A round fails harder when the gate found more faults in it
     (:meth:`severity`): the build's errors count, not the one failure the
-    gate reports a failed build as (php-history-0028 again, 15:51)."""
+    gate reports a failed build as (php-history-0028 again, 15:51) —
+    among rounds that fail alike in the resolved file itself. A round
+    whose resolved file is clean stands past every round whose file
+    still fails, whatever either count says (:meth:`fails_in_file`):
+    the count of a file the compiler stopped in is what it reached, not
+    what the text has."""
 
     def __init__(self) -> None:
         self.best_buffer: str | None = None
         self.best_count: int = 0
+        self.best_rank: tuple[bool, int] = (True, 0)
+        self.best_in_file: bool = True
         self.best_accepted = None
         self.best_validation = None
         self._discarded = None
@@ -73,20 +104,73 @@ class _BetterBufferTracker:
             count += errors or len(builds)
         return count
 
+    @staticmethod
+    def fails_in_file(file_validation, path: "str | None" = None) -> bool:
+        """Whether the resolved file itself is among a failing round's
+        failures.
+
+        A failure of the flow's own validators judges that file, so it is
+        the file's. A build's failure is read by where the compiler located
+        its errors: the file's when one of them locates there, another
+        file's when every one locates elsewhere. An error that locates
+        nowhere the reader can tell, and a file the caller does not name,
+        are not known to be another's, and count as the file's.
+
+        libuv-history-0082 (2026-12-17): a header carrying a stray
+        backslash reported one error — the compiler's stop in that header.
+        The repair removed it, and one defect of the same header, two
+        entries of a macro numbered alike, was reported four times by the
+        four switches that read it. Four against one put the broken header
+        back, and the step shipped the text it had already repaired."""
+        failures = getattr(file_validation, "hard_failures", None) or []
+        builds = [
+            failure for failure in failures
+            if isinstance(getattr(failure, "detail", None), dict)
+            and failure.detail.get("source") == "whole_file_build"]
+        if len(failures) > len(builds):
+            return True
+        want = (path or "").replace("\\", "/").strip()
+        if not want:
+            return True
+        located: set[str] = set()
+        for failure in builds:
+            for text in _build_error_lines(failure):
+                located.update(_located_files(text))
+        if not located:
+            return True
+        return any(
+            named == want or named.endswith("/" + want)
+            for named in located)
+
+    @staticmethod
+    def rank(fail_count: int, file_validation,
+             path: "str | None" = None) -> "tuple[bool, int]":
+        """How hard a failing round fails: the resolved file's own failure
+        first, the count among rounds that fail alike there. A clean file
+        ranks below a failing one, so False sorts before True."""
+        return (_BetterBufferTracker.fails_in_file(file_validation, path),
+                fail_count)
+
     def observe(self, buffer: str, fail_count: int, accepted=None,
-                file_validation=None) -> str | None:
+                file_validation=None, path: "str | None" = None) -> "str | None":
         """Feed one FAILING round; returns the buffer to CARRY (None =
-        keep the given one). A strictly-better count adopts the given
-        buffer; a strictly-worse count returns the remembered best.
-        ``fail_count`` is the round's :meth:`severity`."""
+        keep the given one). A strictly-better round adopts the given
+        buffer; a strictly-worse one returns the remembered best.
+        ``fail_count`` is the round's :meth:`severity`; with
+        ``file_validation`` and ``path`` the round is weighed by
+        :meth:`rank`, by the count alone without them."""
         self._discarded = None
-        if self.best_buffer is None or fail_count < self.best_count:
+        rank = (self.rank(fail_count, file_validation, path)
+                if file_validation is not None else (True, fail_count))
+        if self.best_buffer is None or rank < self.best_rank:
             self.best_buffer = buffer
             self.best_count = fail_count
+            self.best_rank = rank
+            self.best_in_file = rank[0]
             self.best_accepted = accepted
             self.best_validation = file_validation
             return None
-        if fail_count > self.best_count and buffer != self.best_buffer:
+        if rank > self.best_rank and buffer != self.best_buffer:
             self._discarded = (accepted, file_validation)
             return self.best_buffer
         return None

@@ -109,6 +109,80 @@ def test_a_round_is_weighed_by_the_build_s_errors():
                      [("u", "seven")], seven) == "two"
 
 
+def _in_the_build(errors: list[str]):
+    return _build_failing(errors)
+
+
+def test_a_repair_that_clears_the_resolved_file_is_kept_for_having_cleared_it():
+    """The resolved file's own failure outranks any count of the compiler's.
+
+    A text that still fails in the resolved file reports the errors the
+    compiler reached before it stopped there; that number is a lower bound.
+    The repair that clears the file lets the compiler go on, and what it
+    finds behind — other files reading the same defect — is reported once
+    per reader. libuv-history-0082 (2026-12-17): one stray backslash against
+    four reports of two macro entries numbered alike put the broken header
+    back, and the step shipped the text it had already repaired."""
+    from capybase.orchestrator import _BetterBufferTracker
+    header = "include/uv.h"
+    switches = (97, 109, 121, 133)
+    stray = _in_the_build([header + ":125:35: error: stray '\\' in program"])
+    revealed = _in_the_build(
+        [f"src/uv-common.c:{ln}:39: error: duplicate case value"
+         for ln in switches])
+    t = _BetterBufferTracker()
+    assert t.observe("stray", 1, [("u", "stray")], stray, path=header) is None
+    # the file is clean now: the four are not a regression over the one
+    assert t.observe("revealed", 4, [("u", "revealed")], revealed,
+                     path=header) is None
+    assert t.best_buffer == "revealed"
+    # among texts whose own file is clean, the count still decides
+    more = _in_the_build(
+        [f"src/uv-common.c:{ln}:39: error: duplicate case value"
+         for ln in switches + (145, 157)])
+    assert t.observe("more", 6, [("u", "more")], more, path=header) == "revealed"
+    # and a round that breaks the resolved file again goes back, for one error
+    again = _in_the_build([header + ":130:1: error: expected declaration"])
+    assert t.observe("again", 1, [("u", "again")], again, path=header) == "revealed"
+    assert t.best_buffer == "revealed"
+    # two texts that both fail in the resolved file are weighed by count alone
+    three = _in_the_build([f"{header}:{n}:1: error: three" for n in (1, 2, 3)])
+    four = _in_the_build([f"{header}:{n}:1: error: four" for n in (1, 2, 3, 4)])
+    t2 = _BetterBufferTracker()
+    assert t2.observe("three", 3, [("u", "three")], three, path=header) is None
+    assert t2.observe("four", 4, [("u", "four")], four, path=header) == "three"
+
+
+def test_where_a_round_fails_is_read_from_the_locations_its_errors_name():
+    """A failure of the flow's own validators is the resolved file's. A
+    build's is the file's when one of its errors locates there, by the
+    repository's path or by the worktree's; it is elsewhere's when every
+    error locates in another file; and an error that locates nowhere the
+    reader can tell is not known to be the file's fault or another's, so it
+    counts as the file's."""
+    from capybase.orchestrator import _BetterBufferTracker
+    header = "include/uv.h"
+    elsewhere = ["src/uv-common.c:97:39: error: duplicate case value"]
+    assert _BetterBufferTracker.fails_in_file(
+        _in_the_build(elsewhere), header) is False
+    assert _BetterBufferTracker.fails_in_file(
+        _in_the_build(elsewhere + [header + ":3:1: error: here too"]), header) is True
+    assert _BetterBufferTracker.fails_in_file(
+        _in_the_build(["/var/tmp/w/r/" + header + ":125:35: error: stray"]), header) is True
+    assert _BetterBufferTracker.fails_in_file(
+        _in_the_build(["make: *** [all] Error 2"]), header) is True
+    assert _BetterBufferTracker.fails_in_file(_failing([_ONE]), header) is True
+    # a path the caller does not name leaves the build's errors unread
+    assert _BetterBufferTracker.fails_in_file(_in_the_build(elsewhere), None) is True
+
+
+def test_the_loop_hands_the_tracker_the_file_it_repaired():
+    import capybase.orchestrator as orch
+    src = Path(orch.__file__).read_text()
+    at = src.index("_better_wf.observe(")
+    assert "path=path" in src[at:at + 160]
+
+
 def _conflicted(tmp_path: Path) -> Path:
     repo = tmp_path / "r"
     repo.mkdir()
