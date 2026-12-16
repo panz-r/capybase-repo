@@ -93,3 +93,24 @@ def test_the_accept_record_carries_the_patched_texts_verdict(repo, monkeypatch):
     # record pairs it with that verdict, not with the one before the splice
     assert calls == [("x = 1\n", False), ("y = 2\n", False)]
     assert outcome.validation.passed is True
+
+
+def test_the_strictness_gate_judges_the_patched_text_too(repo, monkeypatch):
+    """The strictness gate stood before the splice: it passed the text
+    the deterministic rule produced and was not asked about the text the
+    core's answer went into — a model's answer, which the gate exists to
+    judge. The accept record then paired a mode decision with a verdict
+    it never saw. The gate is asked again on the re-verified text, and a
+    block declines the candidate as the first one does."""
+    orch = _orch(repo)
+    asked: list[str] = []
+
+    def gate(unit, cand, validation, via):
+        asked.append(cand.resolved_text)
+        return "the patched text is refused" if cand.resolved_text == "y = 2\n" else ""
+
+    monkeypatch.setattr(orch, "_strictness_blocks_pre_llm", gate)
+    outcome, calls = _resolve(orch, monkeypatch, "y = 2\n")
+    assert calls == [("x = 1\n", False), ("y = 2\n", False)]
+    assert asked == ["x = 1\n", "y = 2\n"]      # once per text it judges
+    assert outcome is None                      # the second ask blocks

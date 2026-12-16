@@ -2627,6 +2627,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                         validation=validation,
                         reason="deferred core patch failed validation")
                     return None
+                # The strictness gate judged the text before the splice;
+                # the accept pairs a mode decision with this verdict, so
+                # it is asked again about the text being accepted.
+                if self._strictness_blocks_pre_llm(
+                        unit, cand, validation, "structural"):
+                    self._record_decline(
+                        unit, mechanism="structural", candidate=cand,
+                        validation=validation,
+                        reason="strictness declined the patched text")
+                    return None
             else:
                 # The contested core could not be resolved. Accepting the
                 # placeholder (core_cur — current's version of lines the
