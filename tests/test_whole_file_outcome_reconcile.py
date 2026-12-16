@@ -258,9 +258,12 @@ def test_a_repaired_buffer_is_recorded_as_one_whole_file_pair():
             in src[k - 200:k])
     # the signature-injection application: the injected text is the file's
     # resolution, not the composition the gate refused just before
-    m = src.index("buffer = _inj_buf")
-    assert ("_repaired_buffer_pairs(" in src[m:m + 900]
-            and "deterministic_signature_injection" in src[m:m + 900])
+    m = src.index("if _sig_val.passed:")
+    assert ("_repaired_buffer_pairs(" in src[m:m + 1400]
+            and "deterministic_signature_injection" in src[m:m + 1400])
+    # ...and it is the gate's text that ships: a repaired copy, when the
+    # gate judged one, not the buffer written before the verdict
+    assert '_sig_val, "resolved_text",' in src[m:m + 900]
     # the final deterministic repair's ride-out: a recheck the coherence
     # rung repaired adopts the repaired text, and the map says so
     o = src.index("buffer = _det_val.resolved_text")
@@ -278,3 +281,68 @@ def test_the_repaired_buffer_mint_takes_no_pre_repair_pairs():
 
     assert list(inspect.signature(_repaired_buffer_pairs).parameters) == [
         "path", "units", "original", "buffer", "provenance", "model_name"]
+
+
+def test_the_injection_ships_the_text_the_gate_judged(tmp_path, monkeypatch):
+    """The signature-injection probe writes the injected buffer, lets the
+    whole-file gate judge it, and on a pass ships it. The gate can judge a
+    REPAIRED copy — its coherence rung repairs the candidate before the
+    verdict — and the probe shipped the text it wrote, not the one that
+    passed: the dedup and coherence seats beside it carry the gate's
+    repaired text into the buffer (R1: write what was validated). The
+    injection seat does the same now; the whole-file pair it records
+    carries the repaired text."""
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    from capybase.verification import VerificationResult
+    from tests.test_probe_restore_belt import (
+        _GAP, _INJECTED, _PATH, _TakesCurrent, _conflicted, _failing)
+
+    #: the gate's repaired copy of the injected buffer
+    _REPAIRED = _INJECTED + "int b;\n"
+    repo = _conflicted(tmp_path)
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.policy.max_whole_file_repair_retries = 2
+    orch = Orchestrator(
+        cfg, repo=str(repo),
+        resolution_engine=ResolutionEngine(cfg.model, client=_TakesCurrent()),
+        out=lambda *_a, **_k: None)
+    orch._step_seeded_files = set()
+
+    def verify_file(*args, **kwargs):
+        if kwargs.get("whole_is_pristine_side"):
+            return _failing(["a pristine side that does not build"])
+        if kwargs.get("whole_text") == _INJECTED:
+            # the gate repaired the candidate before it passed
+            return VerificationResult(
+                candidate_id="f.c:file", unit_id="f.c:file", passed=True,
+                hard_failures=[],
+                features={"coherence_repair_applied": True},
+                resolved_text=_REPAIRED)
+        return _failing([_GAP])
+
+    monkeypatch.setattr(orch.verification, "verify_file", verify_file)
+    monkeypatch.setattr(
+        orch.verification, "verify",
+        lambda unit, cand, **kw: VerificationResult(
+            candidate_id=cand.candidate_id, unit_id=unit.unit_id,
+            passed=True, hard_failures=[], features={}))
+    monkeypatch.setattr(orch, "_guarded_whole_file_repair",
+                        lambda *a, **k: None)
+    for door in ("_try_true_side_portfolio", "_try_side_takeover_rescue",
+                 "_try_zero_resolution_round",
+                 "_try_context_fault_round", "_try_artifact_regeneration",
+                 "_f1_tier2_adjudicate", "_try_context_merge"):
+        monkeypatch.setattr(orch, door, lambda *a, **k: None)
+    result = orch._resolve_step()
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "signature_injection_applied" in kinds
+    # the repaired text is what ships, on disk and on the record
+    assert (repo / _PATH).read_text() == _REPAIRED
+    standing = [o for o in result.outcomes
+                if o.accepted is not None and not o.superseded]
+    assert [o.accepted.resolved_text for o in standing] == [_REPAIRED]
+    assert standing[0].accepted.provenance == "deterministic_signature_injection"

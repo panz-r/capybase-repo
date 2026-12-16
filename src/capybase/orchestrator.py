@@ -13962,8 +13962,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 _restore_sig()
                                 raise
                             if _sig_val.passed:
-                                buffer = _inj_buf
-                                # The injected text is what ships; the
+                                # R1: the gate may have judged a REPAIRED
+                                # copy of the injected buffer (its
+                                # coherence rung). That text is what
+                                # ships, as at the dedup and coherence
+                                # seats — the text written here before
+                                # the verdict is not.
+                                buffer = (getattr(_sig_val, "resolved_text",
+                                                  None) or _inj_buf)
+                                # The text that passed is what ships; the
                                 # pairs still describe the composition the
                                 # gate refused. Record it as the file's
                                 # resolution, as the dedup and coherence
