@@ -150,6 +150,24 @@ def _rest_definition_evidence(name_lines: dict[str, str]) -> set[str]:
         out.add(n)
     return out
 
+#: Statement heads a definition's return-type prefix never ends with. The
+#: expression characters below refuse most control statements; a paren-less
+#: one — Go's and Rust's ``if f(x) > 0 {`` — carries none of them.
+_STATEMENT_HEADS = frozenset({
+    "if", "else", "elif", "for", "while", "switch", "case", "do", "return",
+    "catch", "except", "with", "go", "defer", "await", "yield", "new"})
+
+
+def _control_or_expression_prefix(prefix: str) -> bool:
+    """Does the text before a name on its line bind a control statement or
+    an expression rather than a definition? It holds one of ``=(,?+-/!|&``,
+    or its last word is a statement head. One test for the removal arm
+    and the note's definition finder, which spelled it separately."""
+    if any(ch in prefix for ch in "=(,?+-/!|&"):
+        return True
+    return prefix.split()[-1] in _STATEMENT_HEADS
+
+
 def _remove_duplicate_function_blocks(
     text: str, fn_names: set[str],
 ) -> str | None:
@@ -193,11 +211,11 @@ def _remove_duplicate_function_blocks(
             # Require a return-type prefix before the name (not a bare call).
             idx = m.start()
             prefix = ln[:idx].strip()
-            # character test: a prefix holding =(,?+-/!|& binds a
-            # control statement (`if (x(1)) {`) or an expression, not a
-            # definition — the excision then walked braces from the
-            # control statement's opener and removed the whole if block
-            if prefix and any(ch in prefix for ch in "=(,?+-/!|&"):
+            # a prefix that binds a control statement (`if (x(1)) {`,
+            # `if x(1) > 0 {`) or an expression, not a definition — the
+            # excision then walked braces from the control statement's
+            # opener and removed the whole if block
+            if prefix and _control_or_expression_prefix(prefix):
                 continue
             if not prefix:
                 # Multi-line signature: return type on the previous line,
@@ -407,12 +425,12 @@ def _find_def_context(
             # the start of the line, e.g. ``log_error(msg);``).
             if not ln[:idx].strip():
                 continue
-            # The removal arm's character test: a prefix holding
-            # =(,?+-/!|& binds a control statement (``while (f(x) > 0) {``)
-            # or an expression, not a definition — the note then named the
-            # loop as the existing definition and showed the loop body as
-            # the code the model must not re-state.
-            if any(ch in ln[:idx].strip() for ch in "=(,?+-/!|&"):
+            # The removal arm's test: a prefix that binds a control
+            # statement (``while (f(x) > 0) {``, ``if f(x) > 0 {``) or an
+            # expression is not a definition's return type — the note
+            # then named the loop as the existing definition and showed
+            # the loop body as the code the model must not re-state.
+            if _control_or_expression_prefix(ln[:idx].strip()):
                 continue
             # Confirm a definition body: '{' on the same line after the closing
             # ')', or the next non-blank line starts with '{'.

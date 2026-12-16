@@ -81,6 +81,37 @@ def test_dupdef_note_cites_the_definition_not_a_preceding_loop_call():
     assert int(m.group(1)) == 11, m.group(1)
 
 
+_IF_FIRST_ORIG = (
+    "<<<<<<<\n"
+    "=======\n"
+    ">>>>>>>\n"
+    "\n"
+    "if collector(tick) > 0 {\n"
+    "    drain()\n"
+    "}\n"
+    "func collector(tick int) int {\n"
+    "    return 1\n"
+    "}\n"
+)
+
+
+def test_dupdef_note_cites_the_definition_not_a_paren_less_control_line():
+    # The same shape without parentheses (Go, Rust): ``if collector(tick)
+    # > 0 {``. Its prefix is the bare word ``if``, which holds none of
+    # =(,?+-/!|&, so the character test let the control statement bind
+    # as the definition and the note named the if line. The note's
+    # definition finder is asked directly: the rest of the file, the
+    # name, and the line it answers.
+    from capybase.dup_definition_evidence import _find_def_context
+    rest = _IF_FIRST_ORIG.split("\n")[3:]      # the region excised
+    hit = _find_def_context(rest, "collector")
+    assert hit is not None
+    # line 5 of the rest is the real definition (8 in the file); the if
+    # line sits at line 2
+    assert hit[0] == 5, hit[0]
+    assert "func collector(tick int) int {" in hit[1]
+
+
 class _GitPatch:
     # stand-in for the git accessor: nonconflicting_commit_hunks reads
     # exactly one raw diff through it
