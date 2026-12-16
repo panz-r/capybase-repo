@@ -30,13 +30,15 @@ def test_rr43_07_shell_exported_run_starts():
     the SHARED constant, the quoted literals, and the export-form scan;
     the R42 CONSUST typo class stays refused. The profile-path and
     api-key-env exports left the emitter later — nothing read those two
-    names back — so they are no longer asserted; the systemone key-env
-    name still rides the export."""
+    names back — so they are no longer asserted, and the systemone
+    key-env mapping left the emitter for the same reason."""
     m = _load_harness()
     known = m._known_env_names()
-    for name in ("CAPYBASE_SYSTEMONE_API_KEY_ENV", "CAPYBASE_PROVIDER",
-                 "CAPYBASE_BASE_URL", "CAPYBASE_SYSTEMONE_BASE_URL"):
+    for name in ("CAPYBASE_PROVIDER", "CAPYBASE_BASE_URL",
+                 "CAPYBASE_SYSTEMONE_BASE_URL"):
         assert name in known, name
+    # no emitter and no reader: the name is no one's vocabulary
+    assert "CAPYBASE_SYSTEMONE_API_KEY_ENV" not in known
     # the typo class the gate exists for stays refused
     assert "CAPYBASE_INTENT_CONTRADICTION_CONSUST" not in known
     assert not [n for n in known if n.endswith("CONSUST")]

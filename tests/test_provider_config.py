@@ -368,12 +368,12 @@ def test_rr21_28_shell_exports_the_env_mappings_not_empty_keys(
         pc.providers_dir = old_dir
     assert rc == 0
     out = buf.getvalue()
-    # the api_key_env mapping no longer rides: nothing read the name
+    # neither api_key_env mapping rides: nothing read either name
     # back (no reader in src/, scripts/, docs/ or hooks/), so the
-    # export promised a fact no consumer consumed; the systemone
-    # mapping below still rides
+    # export promised a fact no consumer consumed — the resolver reads
+    # the provider's own value, never the exported name
     assert "CAPYBASE_API_KEY_ENV" not in out
-    assert "CAPYBASE_SYSTEMONE_API_KEY_ENV=SYSTEMONE_TOKEN" in out
+    assert "CAPYBASE_SYSTEMONE_API_KEY_ENV" not in out
     # never an empty-string key export (the doctrine law)
     assert "CAPYBASE_SYSTEMONE_API_KEY=''" not in out
     assert "CAPYBASE_API_KEY=''" not in out

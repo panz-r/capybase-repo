@@ -1538,11 +1538,6 @@ def _run_provider(args) -> int:
                 "export CAPYBASE_SYSTEMONE_API_KEY="
                 + shlex.quote(p.systemone_api_key)
             )
-        if p.systemone_api_key_env:
-            lines.append(
-                "export CAPYBASE_SYSTEMONE_API_KEY_ENV="
-                + shlex.quote(p.systemone_api_key_env)
-            )
         # RR43-07 (RF-890): the emitted vocabulary is the SHARED
         # constant — the live harness's unknown-env gate consumes the
         # same tuple (the gate's scan cannot see interpolated export
