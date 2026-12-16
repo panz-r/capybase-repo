@@ -13,7 +13,10 @@ beside it is its own. The answer is kept for the step. A whole-file gate
 that refuses the restored buffer sends it to the repair doors, as any
 failed buffer goes; when the gate still fails on what the doors leave,
 the run loop's first rung gives the answer its turn through the same
-gate. Of the two lines, the first to pass is the one that stands.
+gate. When the doors are the file gate's own and every one declines,
+the answer has its turn there, before the step escalates — no run loop
+runs for a step that escalates at the file gate. Of the two lines, the
+first to pass is the one that stands.
 """
 from __future__ import annotations
 
@@ -256,6 +259,90 @@ def test_the_answer_line_is_the_ladders_first_rung():
     assert i < src.index("self._try_reopen_composed(result):")
     # the gate-failure ladder alone calls it
     assert src.count("self._try_answer_line(result)") == 1
+
+
+def _at_the_file_gate(orch, result):
+    """The file gate's seat, asked for the file's standing pair."""
+    ou, = result.outcomes
+    return orch._answer_line_at_file_gate(
+        result, "f.cpp", [(ou.unit, ou.accepted)], _BASE)
+
+
+def test_the_answers_get_their_turn_at_the_file_gates_last_door(tmp_path):
+    """Every repair door of the file gate declined the restored buffer.
+    The answer is composed and judged by the same whole-file gauntlet,
+    from disk. A pass comes back as the pairs, the buffer, the spans and
+    the validation for the caller to carry on with, the answer left
+    written and the outcome standing with it and its own validation. No
+    gate runs here: the test gate judges the step once staged, as it
+    does any file's."""
+    orch, result, events = _line(tmp_path)
+    got = _at_the_file_gate(orch, result)
+    assert got is not None
+    landed, buffer, spans, val = got
+    ou, = result.outcomes
+    assert landed == [(ou.unit, ou.accepted)]
+    assert ou.accepted.resolved_text == _ANSWER and ou.validation == "answer"
+    assert (buffer, spans) == (_ANSWER, [((0, 3), _ANSWER)])
+    assert val.passed is True and val.mark == "wf"
+    assert (tmp_path / "f.cpp").read_text() == _ANSWER
+    assert orch.records == [("f:1:0", "accept")]
+    assert orch._restorations == {} and orch.gates == [True]
+    landed_ev, = _events_of(events, "answer_line_landed")
+    assert (landed_ev[1]["stage"], landed_ev[1]["units"]) == (
+        "file_gate", ["f:1:0"])
+    assert _events_of(events, "answer_line_declined") == []
+
+
+def test_an_answer_the_file_gate_refuses_leaves_the_restored_line_standing(
+        tmp_path):
+    """The gauntlet refuses the answer's buffer from disk and the file goes
+    back: the restored line stands for the escalation, the outcome keeps
+    the restoration and its validation, and the refusal is journaled by
+    its stage. The answer is not asked about again."""
+    orch, result, events = _line(tmp_path, verify=[False])
+    ou, = result.outcomes
+    restored = ou.accepted
+    assert _at_the_file_gate(orch, result) is None
+    assert ou.accepted is restored and ou.validation == "restored"
+    assert (tmp_path / "f.cpp").read_text() == _RESTORED
+    assert orch.records == [] and orch._restorations == {}
+    declined, = _events_of(events, "answer_line_declined")
+    assert (declined[1]["stage"], declined[1]["reason"]) == (
+        "verify", "unbalanced")
+    assert _at_the_file_gate(orch, result) is None        # once
+    assert len(_events_of(events, "answer_line_declined")) == 1
+
+
+def test_a_replaced_unit_is_not_asked_about_at_the_file_gate(tmp_path):
+    """The unit's standing candidate is a later mechanism's: its stash
+    entry is stale, goes, and nothing is composed or journaled."""
+    orch, result, events = _line(tmp_path)
+    ou, = result.outcomes
+    later = _candidate(_ANSWER, provenance="deterministic_structural")
+    assert orch._answer_line_at_file_gate(
+        result, "f.cpp", [(ou.unit, later)], _BASE) is None
+    assert events == [] and orch._restorations == {}
+    assert (tmp_path / "f.cpp").read_text() == _RESTORED
+    # and with no restoration on the step there is no line at all
+    orch, result, events = _line(tmp_path)
+    orch._restorations = {}
+    assert _at_the_file_gate(orch, result) is None and events == []
+
+
+def test_the_answer_line_holds_at_the_file_gates_last_door_too():
+    """The wiring: the seat is asked once, at the file gate's escalation
+    exit — after the ship gate's final probe re-judged the shipped buffer
+    — and a pass carries the file on: the pairs, the escalation lifted."""
+    src = (REPO / "src/capybase/orchestrator.py").read_text()
+    assert src.count("self._answer_line_at_file_gate(") == 1
+    k = src.index("_answer = self._answer_line_at_file_gate(")
+    assert src.index('"ship_gate_final_probe"') < k
+    exit_i = src.index("# s27-71 (fifth-pass A3): same as the Phase-1")
+    assert k < exit_i
+    between = src[k:exit_i]
+    assert "accepted_by_path[path] = accepted" in between
+    assert "result.escalated = False" in between
 
 
 def test_every_accept_seat_records_the_pair():

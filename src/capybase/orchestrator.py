@@ -5710,6 +5710,122 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             _decline("gate", "the gate still fails")
         return landed
 
+    def _answer_line_at_file_gate(self, result, path, accepted, original):
+        """The model's own answers, back for the units that stand with a
+        restoration — at the file gate's last door.
+
+        ``_try_answer_line`` is the run loop's first rung, and the run
+        loop begins once the step is staged. A restored buffer the
+        whole-file gauntlet refuses goes through the file gate's repair
+        doors first, as it should; when every one of them declines, the
+        step escalated with the answer never judged as a file, and no
+        line said whether it would have passed (libuv-history-0082: it
+        would not have, and the record could only infer it). Here, before
+        the escalation is finalized, the answers are composed as that
+        rung composes them — each restored unit's answer in the marker
+        text, the file's other units as they stand — and judged by the
+        same whole-file gauntlet, from disk. No model call.
+
+        ``accepted`` are the file's standing pairs. A pass re-points each
+        restored unit's outcome to its answer with the answer's own
+        validation, records the accept, leaves the answer written, and
+        returns ``(accepted, buffer, spans, validation)`` for the caller
+        to carry on with: the test gate then judges the step as it does
+        any other. A refusal puts the file back and returns None, the
+        decline journaled by its stage. Each answer is asked about once.
+
+        A unit is asked about when its standing candidate is the
+        restoration — by the provenance the repair stamps, as the run
+        loop's rung reads it. A unit a later mechanism replaced is not."""
+        from capybase.adapters.parsers import splice_all_resolutions
+        from capybase.reopen_common import CandidateFile, emit
+
+        stash = getattr(self, "_restorations", None) or {}
+        accepted = list(accepted or ())
+        landings = []
+        for unit, cand in accepted:
+            entry = stash.get(unit.unit_id)
+            if entry is None:
+                continue
+            if (unit.marker_span is None or not str(
+                    getattr(cand, "provenance", "") or "").endswith(
+                        "+intent_coverage")):
+                stash.pop(unit.unit_id, None)    # the unit moved on
+                continue
+            landings.append((unit, entry))       # asked about once
+            stash.pop(unit.unit_id, None)
+        if not landings:
+            return None
+        ids = [unit.unit_id for unit, _entry in landings][:8]
+
+        def _decline(stage: str, why: str) -> None:
+            emit(self, "answer_line_declined", path=path, candidate="answer",
+                 stage=stage, reason=why[:160], units=ids)
+
+        if not (original or "").strip():
+            _decline("entry", "no marker text to compose the answers in")
+            return None
+        entry_by_id = {unit.unit_id: entry for unit, entry in landings}
+        answers = {uid: entry["candidate"] for uid, entry in entry_by_id.items()}
+        spans = [
+            (unit.marker_span,
+             answers[unit.unit_id].resolved_text
+             if unit.unit_id in answers else cand.resolved_text)
+            for unit, cand in accepted]
+        target = Path(str(self.git.repo)) / path
+        try:
+            entered = CandidateFile(self, target)
+        except OSError as exc:
+            _decline("snapshot", f"{type(exc).__name__}: {exc}")
+            return None
+        try:
+            buffer = splice_all_resolutions(original, spans)
+        except Exception as exc:  # noqa: BLE001 — the line declines by name
+            _decline("splice", f"{type(exc).__name__}: {exc}")
+            return None
+        first = landings[0][0]
+        pristine = None
+        try:
+            sides = self._stall_stage_sides(path) or {}
+            pristine = [t for t in sides.values() if (t or "").strip()] or None
+        except Exception:  # noqa: BLE001 — the sides are advisory evidence
+            pristine = None
+        # the gauntlet writes the candidate for its own judgment and puts
+        # the file back when it has judged
+        val = entered.verify(
+            path=path, language=first.language, original=original,
+            pristine=pristine)(spans, buffer)
+        if not val.passed:
+            _decline("verify", _first_failure(val) or "verify failed")
+            return None
+        validated = getattr(val, "resolved_text", None)
+        write_buf = validated if isinstance(validated, str) and validated else buffer
+        try:
+            self.git.write_worktree_file(
+                path, write_buf.encode("utf-8", "surrogateescape"))
+        except Exception as exc:  # noqa: BLE001 — nothing stands on a write
+            # that failed; the file goes back and the answer is declined
+            entered.restore()
+            _decline("write", f"{type(exc).__name__}: {exc}")
+            return None
+        landed = [(unit, answers.get(unit.unit_id, cand))
+                  for unit, cand in accepted]
+        for ou in getattr(result, "outcomes", None) or ():
+            if (getattr(ou, "superseded", False)
+                    or ou.unit.path != path
+                    or ou.unit.unit_id not in answers):
+                continue
+            ou.accepted = answers[ou.unit.unit_id]
+            # the answer lands with its own validation beside it
+            ou.validation = entry_by_id[ou.unit.unit_id]["validation"]
+            self._record_resolution_attempt(
+                ou, mechanism="answer_line", candidate=ou.accepted,
+                decision="accept",
+                reason="the answers pass the whole-file gauntlet")
+        emit(self, "answer_line_landed", path=path, candidate="answer",
+             stage="file_gate", units=ids)
+        return landed, write_buf, spans, val
+
     def _clear_history_caches(self) -> None:
         """Clear the per-unit history caches (called per step in _resolve_step).
 
@@ -11835,9 +11951,10 @@ attach_brief_advisory(prompt, _brief, _budget)
         # _resolve_unit wrapper when the unit would otherwise escalate.
         self._step_preservation_stash: dict[str, dict] = {}
         # Per step, keyed by unit_id: the model's own answer a restoration
-        # replaced, with its validation — the run loop gives it its turn
-        # when the gate still fails on the restored line
-        # (orchestrator._try_answer_line).
+        # replaced, with its validation — the file gate's last door gives
+        # it its turn when every repair door declines the restored buffer
+        # (orchestrator._answer_line_at_file_gate), and the run loop when
+        # the gate still fails on it (orchestrator._try_answer_line).
         self._restorations: dict[str, dict] = {}
 
         # ---- Phase 1: resolve + write all files (no staging, no cargo) ----
@@ -14943,6 +15060,32 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # index and continue_rebase failed against it. A
                         # non-escalated result now falls through to Phase 3
                         # and _write_and_stage like every healthy file.
+                        if result.escalated:
+                            # The answer's turn at the file gate's last
+                            # door (the run loop's first rung is
+                            # ``_try_answer_line``, and no run loop runs
+                            # for a step that escalates here): the model's
+                            # own answers for the units that stand with a
+                            # restoration, judged by the same gauntlet the
+                            # restored buffer failed. A pass carries the
+                            # file on to Phase 3 and the test gate.
+                            _answer = None
+                            try:
+                                _answer = self._answer_line_at_file_gate(
+                                    result, path, accepted, original)
+                            except Exception as exc:  # noqa: BLE001 —
+                                # never breaks the escalate
+                                self._note_swallowed("answer_line_file_gate",
+                                                     exc, path)
+                            if _answer is not None:
+                                (accepted, buffer, spans_and_texts,
+                                 file_validation) = _answer
+                                accepted_by_path[path] = accepted
+                                result.escalated = False
+                                result.reason = (
+                                    f"the answers pass the file gate for "
+                                    f"{path} where the restored buffer did "
+                                    f"not (the repair doors declined)")
                         if result.escalated:
                             # s27-71 (fifth-pass A3): same as the Phase-1
                             # exit — reconcile before recording
