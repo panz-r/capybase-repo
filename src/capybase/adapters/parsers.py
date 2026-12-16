@@ -1292,6 +1292,27 @@ def fence_closes(open_token: str, line: str) -> bool:
     return not stripped[run:].strip()
 
 
+def fence_run_for(*cargo: str, minimum: int = 3) -> str:
+    """The backtick run that fences ``cargo`` as one arm: one tick longer
+    than the longest backtick run the cargo carries (``minimum`` at the
+    floor), so every fence inside it is content under :func:`fence_closes`.
+
+    For the arms a model copies its answer from — a merge's source.
+    Rewriting the interior fences, as the prompt-side sanitizer does for
+    arms that are only evidence for a verdict, would put the rewritten
+    line in the copied answer, and the resolved file would ship it. The
+    run grows instead; the cargo rides byte-identical.
+    """
+    longest = 0
+    for text in cargo:
+        run = best = 0
+        for ch in text or "":
+            run = run + 1 if ch == "`" else 0
+            best = max(best, run)
+        longest = max(longest, best)
+    return "`" * max(minimum, longest + 1)
+
+
 def _extract_fenced(raw: str) -> str | None:
     """Return the contents of the last ```json / ~~~json or bare fenced
     block, or None."""

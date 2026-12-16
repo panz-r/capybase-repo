@@ -590,18 +590,24 @@ class MergeContextBuilder:
             composed_buffer, regions, failures)
 
         def _render(decls: str) -> str:
+            # The buffer and the declarations are what the model copies
+            # each region's final text from: their fence is a run longer
+            # than any they carry, so a quoted markdown fence rides
+            # byte-identical inside the arm instead of closing it there.
+            from capybase.adapters.parsers import fence_run_for
+            fence = fence_run_for(windowed, decls)
             decls_sec = (
                 f"\nReferenced declarations in this file (read-only — do not edit):\n"
-                f"```{lang}\n{decls}\n```\n"
+                f"{fence}{lang}\n{decls}\n{fence}\n"
                 if decls else "")
             return f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.
 
 The merged buffer below FAILS to build: git's auto-merge placed some of the replayed commit's changes into the context (outside the old markers) and those lines are wrong for the correct merge. The buffer is shown WINDOWED: every region that may need edits is shown in full; runs marked "elided — unchanged" are verified-untouched scaffold you must NOT alter.
 
 The merged buffer (region-windowed):
-```{lang}
+{fence}{lang}
 {windowed}
-```
+{fence}
 {decls_sec}
 The original conflict blocks (the two sides of each contested region):
 {hunks_s}

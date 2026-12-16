@@ -210,3 +210,115 @@ def test_block_capture_prompt_keeper_window_is_fence_safe():
     assert p_bad.count("```") == p_ok.count("```"), (
         p_bad.count("```"), p_ok.count("```"))
     assert "\u00b4\u00b4\u00b4" in p_bad
+
+
+def _fenced_arms(prompt: str) -> tuple[list[str], list[bool], list[tuple[int, int]]]:
+    """The prompt's fenced blocks by the fence grammar's own law (an opener
+    of N ticks closes only on a run of N or more with no info string):
+    the bodies, whether each closed, and each block's line span."""
+    from capybase.adapters.parsers import fence_closes, fence_opens
+    lines = prompt.split("\n")
+    bodies: list[str] = []
+    closed: list[bool] = []
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].strip()
+        tok = fence_opens(stripped)
+        if not tok:
+            i += 1
+            continue
+        run = len(stripped) - len(stripped.lstrip(tok[0]))
+        j = i + 1
+        while j < len(lines) and not fence_closes(tok[0] * run, lines[j]):
+            j += 1
+        shut = j < len(lines)
+        bodies.append("\n".join(lines[i + 1:j]))
+        closed.append(shut)
+        spans.append((i, j if shut else len(lines)))
+        i = j + 1
+    return bodies, closed, spans
+
+
+def _ask_orch(asks: list[str]):
+    """A bare orchestrator whose one ask records its prompt and answers
+    with no fenced block (every builder then declines after the ask)."""
+    from types import SimpleNamespace as NS
+    from capybase.adapters.llm_openai import LLMResponse
+    from capybase.orchestrator import Orchestrator
+
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.config = NS(journal=NS(enabled=False, store_prompts=False))
+    orch.journal = NS(emit=lambda *_a, **_k: None)
+    orch.resolution_engine = NS(
+        config=NS(context_window=8192, max_tokens=2048),
+        raw_complete=lambda prompt, **_kw: (
+            asks.append(prompt),
+            LLMResponse(text="nothing", finish_reason="stop"))[1])
+    orch.step = 0
+    return orch
+
+
+#: a docstring quoting a markdown fence — a bare ``` line inside the arm
+_DOC_FENCE = ('def f():\n    """Doc.\n\n'
+              '    ```\n    example\n    ```\n    """\n')
+
+
+def _assert_source_arms(prompt: str, arms: list[str]):
+    """Each arm rides byte-identical inside its own closed block, nothing
+    else in the prompt is fenced, and no fence was rewritten: the arms
+    are the text the model copies its answer from."""
+    bodies, closed, spans = _fenced_arms(prompt)
+    assert bodies == [t if t.endswith("\n") else t + "\n" for t in arms], bodies
+    assert closed == [True] * len(arms), (closed, spans)
+    assert "\u00b4" not in prompt
+
+
+def test_component_merge_ask_arms_are_fence_safe():
+    # The component-scoped merge ask embeds both bodies RAW inside
+    # ```{lang} arms and asks for the merged code back: a body carrying
+    # its own fence (a docstring quoting markdown) closes the arm there,
+    # and the other side's arm reads as fenced content.
+    asks: list[str] = []
+    _ask_orch(asks)._component_merge_ask(
+        NS(unit_id="m.py:1:0", path="m.py", language="python"), "f",
+        _DOC_FENCE, "def f():\n    x = 1\n")
+    _assert_source_arms(asks[0], [_DOC_FENCE, "def f():\n    x = 1\n"])
+
+
+def test_both_rewrite_merge_arms_are_fence_safe():
+    # The region-scoped merge over a both-rewrite file embeds each
+    # region's base and two arms the same way, and the merged regions
+    # come from copying their lines.
+    asks: list[str] = []
+    orch = _ask_orch(asks)
+    rep = "def f():\n    x = 1\n"
+    unit = _cunit(_DOC_FENCE, rep, lang="python", path="m.py")
+    assert orch._both_rewrite_model_merge(
+        "m.py", "python", "x\n", {"current": _DOC_FENCE, "replayed": rep},
+        _DOC_FENCE, "current", {}, [(unit, None)], _DOC_FENCE) is None
+    _assert_source_arms(asks[0], ["x\n", _DOC_FENCE, rep])
+
+
+def test_context_merge_prompt_arms_are_fence_safe():
+    # The file-level context-merge ask shows the windowed merged buffer
+    # and the referenced declarations inside ```{lang} arms and asks for
+    # each region's complete final text — copied from what is shown.
+    from capybase.context_builder import MergeContextBuilder
+    mb = MergeContextBuilder()
+    decls = "int helper(void);\n/* doc\n```\nexample\n```\n*/\n"
+    mb.referenced_declarations = lambda *_a, **_k: decls
+    base = "int a;\n<<<<<<< H\nint cur();\n=======\nint rep();\n>>>>>>> R\nint z;\n"
+    buffer = "int a;\n/*\n```\nexample\n```\n*/\nint z;\n"
+    p = mb.build_prompt(
+        "f.c", "c", base, buffer,
+        [NS(message="f.c:4:1: error: boom")])
+    bodies, closed, spans = _fenced_arms(p)
+    assert len(bodies) == 2 and closed == [True, True], (bodies, closed)
+    assert "```\nexample\n```\n" in bodies[0]       # the buffer, verbatim
+    assert bodies[1] == decls
+    assert "\u00b4" not in p
+    # the answer contract stands outside every block
+    contract = next(i for i, ln in enumerate(p.split("\n"))
+                    if ln.startswith("Respond with ONLY a JSON object"))
+    assert all(end < contract for _start, end in spans), spans

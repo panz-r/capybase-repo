@@ -21369,15 +21369,21 @@ attach_brief_advisory(prompt, _brief, _window)
         merged body out (a fenced code block; the LONGEST fence,
         content-bound to both sides — RR57-01/40/58-04's laws)."""
         lang = unit.language or ""
+        # The arms are the merge's source — the merged body is copied
+        # from them — so their fence is a run longer than any the bodies
+        # carry: a body quoting a markdown fence rides byte-identical
+        # inside one arm instead of closing it there.
+        from capybase.adapters.parsers import fence_run_for
+        fence = fence_run_for(cur_bodies, rep_bodies)
         prompt = (
             f"You are merging ONE component of a larger conflicted "
             f"file (`{unit.path}`, component: {key}). Merge the two "
             "versions below into ONE correct version that preserves "
             "BOTH sides' changes. Output ONLY the merged code in a "
             f"fenced ```{lang} block.\n\n"
-            f"CURRENT (upstream):\n```{lang}\n{cur_bodies}\n```\n\n"
-            f"REPLAYED (the commit being applied):\n```{lang}\n"
-            f"{rep_bodies}\n```")
+            f"CURRENT (upstream):\n{fence}{lang}\n{cur_bodies}\n{fence}\n\n"
+            f"REPLAYED (the commit being applied):\n{fence}{lang}\n"
+            f"{rep_bodies}\n{fence}")
         # The ask honors the window, as the adjudication asks do: an
         # uncapped max_tokens is refused by the server that holds it to
         # the window, and a refused ask skips the component — a merge a
@@ -28341,16 +28347,22 @@ attach_brief_advisory(prompt, _brief, _window)
                 (estimate_tokens(base_a) if base_a is not None else 0)
                 + estimate_tokens(cur_a)
                 + estimate_tokens(rep_a))
+            # The arms are the merge's source — the merged region copies
+            # their lines — so the fence is a run longer than any the
+            # arms carry: a docstring quoting a markdown fence rides
+            # byte-identical inside its arm instead of closing it there.
+            from capybase.adapters.parsers import fence_run_for
+            fence = fence_run_for(base_a or "", cur_a, rep_a)
             base_sec = (
                 f"BASE (the region's common ancestor):\n"
-                f"```{lang}\n{base_a}\n```\n"
+                f"{fence}{lang}\n{base_a}\n{fence}\n"
                 if base_a is not None else "")
             parts.append(
                 f"\n--- REGION {i} ({u.unit_id}) ---\n"
                 f"{base_sec}"
-                f"CURRENT (upstream):\n```{lang}\n{cur_a}\n```\n"
+                f"CURRENT (upstream):\n{fence}{lang}\n{cur_a}\n{fence}\n"
                 f"REPLAYED (the commit being applied):\n"
-                f"```{lang}\n{rep_a}\n```")
+                f"{fence}{lang}\n{rep_a}\n{fence}")
         prompt = "\n".join(parts) + (
             f"\n\nOutput exactly {len(units)} fenced ```{lang} "
             "block(s), region 1 first.")
