@@ -794,7 +794,18 @@ def populate(repo, links, *, cache_dir, watch=None,
     if gitdir is None:
         res.declined = [(lk.path, "not a git repository") for lk in links]
         return res
-    before = _snapshot(repo, watch)
+    # The tripwire's two snapshots run local git, which raises on a wall.
+    # Unguarded, one hung `git status` raised out of populate and the
+    # harness's blanket net replaced the module's whole outcome — no
+    # rebuild, no per-link reasons. A snapshot that fails is no verdict on
+    # the tree: the writes still run, and the tripwire says it could not
+    # run.
+    unreadable = ""
+    try:
+        before = _snapshot(repo, watch)
+    except (OSError, subprocess.SubprocessError) as exc:
+        before = None
+        unreadable = f"{type(exc).__name__}: {str(exc)[:120]}"
     plan = []
     for lk in links:
         why = _target_refusal(repo, lk.path)
@@ -824,6 +835,7 @@ def populate(repo, links, *, cache_dir, watch=None,
         with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(plan)))) as pool:
             for lk, got in zip(plan, pool.map(_get, plan)):
                 fetched[lk.path] = got
+    written = []       # paths whose content this run put on disk
     for lk in plan:
         cache, why = fetched[lk.path]
         if cache is None:
@@ -836,6 +848,12 @@ def populate(repo, links, *, cache_dir, watch=None,
             res.declined.append(
                 (lk.path, "low disk at the tree — below the free-space floor"))
             continue
+        # What a failure below is a failure OF: the write, until the
+        # content is recorded, and then the scan of the links nested
+        # inside it.
+        stage = "write failed"
+        hid = False
+        landed = False
         try:
             # the write leg is the fetch leg's failure class (a disk
             # that fills between the free-space check and the write,
@@ -859,14 +877,32 @@ def populate(repo, links, *, cache_dir, watch=None,
                     _unhide(gitdir, lk.path)
                 res.declined.append((lk.path, err))
                 continue
+            landed = True
+            written.append(lk.path)
             _record(gitdir, lk.path, lk.sha)
+            # The nested scan runs before the link counts as populated:
+            # a failure there declines the link once, under its own
+            # reason — not as a write that failed, and not in both lists.
+            stage = "nested links unreadable"
+            nested = _nested(cache, lk.sha, lk.path, lk.url)
             res.populated.append(lk.path)
-            res.nested.extend(_nested(cache, lk.sha, lk.path, lk.url))
+            res.nested.extend(nested)
         except (OSError, subprocess.SubprocessError) as exc:
+            if hid and not landed:
+                # A raise before the content landed (a mkdir refused by
+                # the parent's mode): the rule _hide appended goes with
+                # the content that never came, as it does above.
+                _unhide(gitdir, lk.path)
             res.declined.append(
-                (lk.path, f"write failed: {type(exc).__name__}: "
-                          f"{str(exc)[:120]}"))
-    res.tripwire = _tripwire(before, _snapshot(repo, watch), res.populated)
+                (lk.path, f"{stage}: {type(exc).__name__}: {str(exc)[:120]}"))
+    if before is None:
+        res.tripwire = f"tripwire could not run: {unreadable}"
+    else:
+        try:
+            res.tripwire = _tripwire(before, _snapshot(repo, watch), written)
+        except (OSError, subprocess.SubprocessError) as exc:
+            res.tripwire = (f"tripwire could not run: "
+                            f"{type(exc).__name__}: {str(exc)[:120]}")
     res.wall_s = round(time.monotonic() - t0, 1)
     return res
 

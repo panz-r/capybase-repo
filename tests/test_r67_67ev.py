@@ -175,3 +175,94 @@ def test_a_write_leg_failure_declines_the_link_and_keeps_the_round(
     assert [p for p, _why in res.declined] == ["ext/alpha"]
     assert "OSError" in dict(res.declined)["ext/alpha"]
     assert res.populated == ["ext/beta"]   # the later link still ran
+
+
+def _populate_one(tmp_path, repo):
+    """Populate one link, `ext/lib`, over a bare 'remote' under ``tmp_path``."""
+    bare, sha = _remote(tmp_path, "lib", {"README.md": "lib\n"})
+    return bare, sha, sc.populate(
+        repo, [sc.Gitlink("ext/lib", sha, str(bare))],
+        cache_dir=tmp_path / "cache", min_free_bytes=0,
+        allow_local_urls=True)
+
+
+def test_a_raised_write_leg_takes_its_exclude_rule_down(tmp_path):
+    """The target is absent and its parent is read-only: the exclude rule
+    is appended before the write, and then the extraction's mkdir raises.
+    The except declined the link and left the rule in info/exclude for the
+    life of the case repository — content later created under the path was
+    invisible to `git status` and skipped by `git add`, with no error
+    anywhere. The rule goes down when the content never landed; a write
+    whose content did land keeps its rule."""
+    repo = _case_repo(tmp_path, declared={})
+    (repo / "ext").mkdir()
+    (repo / "ext").chmod(0o500)        # the parent: mkdir will be refused
+    exclude = _exclude_path(repo)
+    try:
+        _bare, _sha, res = _populate_one(tmp_path, repo)
+        why = dict(res.declined)["ext/lib"]
+    finally:
+        (repo / "ext").chmod(0o700)    # the wall was only for the write
+    assert res.populated == []
+    assert why.startswith("write failed: PermissionError"), why
+    assert not exclude.exists() or b"/ext/lib/" not in exclude.read_bytes(), (
+        "a declined write left its hide line behind")
+    (repo / "ext" / "lib").mkdir()     # later work under the same path
+    (repo / "ext" / "lib" / "late.txt").write_text("later work\n")
+    st = _git(repo, "status", "--porcelain=v1", "--untracked-files=all")
+    assert "?? ext/lib/late.txt" in st.stdout
+
+
+def test_a_hung_tripwire_snapshot_answers_that_it_cannot_run(
+        tmp_path, monkeypatch):
+    """The tripwire snapshots the tree before and after the writes through
+    local git. Both calls stood outside every guard: one hung `git status`
+    raised out of populate, the harness's blanket net replaced the module's
+    whole outcome — no rebuild, no per-link reasons — and a fetch that had
+    succeeded counted for nothing. A snapshot that fails leaves the writes'
+    outcome standing; the tripwire says it could not run."""
+    repo = _case_repo(tmp_path, declared={"ext/lib"})
+    hung = subprocess.TimeoutExpired(["git", "status"], timeout=1)
+
+    def _before(repo, links):
+        raise hung
+
+    monkeypatch.setattr(sc, "_snapshot", _before)
+    _bare, _sha, res = _populate_one(tmp_path, repo)
+    assert res.populated == ["ext/lib"]           # the writes' outcome stands
+    assert "could not run" in res.tripwire and "TimeoutExpired" in res.tripwire
+
+    real = sc._snapshot
+    calls = []
+
+    def _after(repo, links):
+        calls.append(1)
+        if len(calls) > 1:
+            raise hung
+        return real(repo, links)
+
+    (tmp_path / "second").mkdir()
+    repo2 = _case_repo(tmp_path / "second", declared={"ext/lib"})
+    monkeypatch.setattr(sc, "_snapshot", _after)
+    _bare, _sha, res2 = _populate_one(tmp_path / "second", repo2)
+    assert res2.populated == ["ext/lib"]
+    assert "could not run" in res2.tripwire and "TimeoutExpired" in res2.tripwire
+
+
+def test_a_nested_scan_failure_is_no_failed_write(tmp_path, monkeypatch):
+    """The content landed and was recorded; only the scan of the links
+    nested inside it failed. The path then stood in both `populated` and
+    `declined`, under a reason naming a write that succeeded."""
+    repo = _case_repo(tmp_path, declared={"ext/lib"})
+
+    def _nested(*_a, **_k):
+        raise OSError("nested listing unreadable")
+
+    monkeypatch.setattr(sc, "_nested", _nested)
+    _bare, _sha, res = _populate_one(tmp_path, repo)
+    assert not ("ext/lib" in res.declined and "ext/lib" in res.populated), (
+        res.populated, res.declined)
+    assert not [why for path, why in res.declined
+                if path == "ext/lib" and why.startswith("write failed")], (
+        res.declined)
+    assert res.tripwire == "", res.tripwire
