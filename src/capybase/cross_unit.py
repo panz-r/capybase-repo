@@ -714,10 +714,13 @@ def _splice_context_snippet(
             line = detail["lines"][0]
             break
     if line is None:
-        # Fall back to regex on the message.
-
+        # Fall back to the message, in the site extractor's order: the
+        # compiler's own :N:M: coordinate first, a prose "line N" behind
+        # it (a note, a quote, a hint).
         for f in failures:
-            m = re.search(r"line\s+(\d+)", getattr(f, "message", "") or "")
+            _msg = getattr(f, "message", "") or ""
+            m = (re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", _msg)
+                 or re.search(r"line\s+(\d+)", _msg))
             if m:
                 try:
                     line = int(m.group(1))

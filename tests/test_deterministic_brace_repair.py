@@ -1236,3 +1236,26 @@ def test_boundary_echo_strip_declines_via_the_production_balance_gate():
     assert result is None, (
         f"an unbalanced stripped splice must decline at the PRODUCTION "
         f"balance gate, not the verify seam;\n{result!r}")
+
+
+def test_splice_snippet_message_fallback_reads_the_coordinate_first():
+    """The splice-context snippet's last resort reads the failure's
+    message for a line. It knew only the prose form — ``line N`` — so a
+    diagnostic that carried only the compiler's coordinate yielded no
+    snippet, and one carrying both forms centred the window on the prose
+    line (a note, a quote, a hint). The site extractor reads the
+    coordinate first and the prose arm behind it; the fallback does too."""
+    worktree = "".join(f"line{i}\n" for i in range(1, 31))
+
+    def marked_line(message):
+        f = VerificationFailure(validator="build_test", severity="error",
+                                message=message, detail={})
+        snippet = _splice_context_snippet([f], worktree, [])
+        hits = [ln for ln in snippet.split("\n") if ">>>" in ln]
+        assert len(hits) == 1, snippet
+        return hits[0]
+
+    assert "line22" in marked_line("src/f.c:22:5: error: expected ';'")
+    assert "line22" in marked_line(
+        "the splice broke near line 4: src/f.c:22:5: error: expected ';'")
+    assert "line4" in marked_line("syntax error at line 4")
