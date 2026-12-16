@@ -180,3 +180,22 @@ def test_dropped_chunk_warning_rides_every_failure_record():
     assert ok.resolved_text.strip() == "return 1"
     assert any("stream dropped 2 corrupt chunk(s)" in w
                for w in ok.parse_warnings)
+
+
+def test_dropped_chunk_warning_rides_the_factored_protocol_decline():
+    """The factored-resolution protocol's decline is a failure arm too —
+    the answer parsed, and violated the @A protocol — and it built its
+    failed candidate without the warning: a corrupt stream whose parsed
+    answer then violated the protocol journaled no corruption signal."""
+    from types import SimpleNamespace as NS
+    eng = ResolutionEngine(ModelConfig(model="fake", max_tokens=2048))
+    unit = _stream_unit()
+    unit.structural_metadata = {
+        "_common_span_factoring": {"spans": ["    shared = 0"]}}
+    cand = eng._candidate_from_response(
+        unit, "resolve_text_block.v6#f",
+        NS(text='{"resolved_text": "@A9"}', finish_reason="stop",
+           raw=dict(_DROPPED), mean_token_entropy=None))
+    assert cand.failure_kind == "parse_failed", cand.failure_kind
+    assert any("stream dropped 2 corrupt chunk(s)" in w
+               for w in cand.parse_warnings), cand.parse_warnings

@@ -6704,7 +6704,8 @@ class ResolutionEngine:
                     unit, self.config.model, prompt_version,
                     "factored-resolution protocol violation "
                     "(invalid or incomplete @A references)",
-                    resp.text, failure_kind="parse_failed",
+                    resp.text, _drop_warn or None,
+                    failure_kind="parse_failed",
                 )
             resolved_text = expanded
         # RR14-32 / RF-15: the model answered the REFINED block (the
