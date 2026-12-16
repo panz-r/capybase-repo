@@ -400,6 +400,102 @@ def test_a_failure_that_names_no_line_does_not_call_the_middle_the_failing_regio
         assert nums and nums[0] == 18 and nums[-1] == 34, nums   # still the middle
 
 
+def _whole_file_unit(current: str, replayed: str, path="include/uv.h"):
+    """A unit whose candidate is a whole file and whose sides are the two
+    parents' whole files."""
+    return ConflictUnit(
+        session_id="s", step_index=1, path=path, language="c",
+        conflict_type="UU", unit_id="h", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="b"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=current),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=replayed),
+        original_worktree_text="", marker_span=None,
+    )
+
+
+def _errno_list(tail):
+    """A header: sixty plain lines, fifty entries of one macro list, the
+    given tail, sixty plain lines."""
+    body = ["  XX(%2d, E%d, \"e%d\") \\" % (n, n, n) for n in range(50)]
+    return "\n".join([f"line {i}" for i in range(60)] + body + tail
+                     + [f"after {i}" for i in range(60)]) + "\n"
+
+
+_KEEP = '  XX(50, E50, "e50") \\'
+_CUR_TAIL = [_KEEP, '  XX(58, ECANCELED, "operation canceled")']
+_REP_TAIL = [_KEEP, '  XX(58, ESPIPE, "invalid seek") \\']
+_SPLICE_TAIL = [_KEEP, '  XX(58, ESPIPE, "invalid seek") \\              \\',
+                '  XX(58, ECANCELED, "operation canceled")']
+
+
+def test_a_failure_that_names_no_line_is_shown_the_lines_the_merge_decided():
+    """libuv-history-0082: the fault named no line of the resolved header and
+    the window was the file's middle — pipe declarations two hundred lines
+    past the two entries numbered alike that the compiler was reading. The
+    lines a merge wrote are the ones where its text stands against both
+    parents; a failure the merge caused is in those or nowhere the merge put
+    it, so those are the lines an unlocated failure is shown."""
+    unit = _whole_file_unit(_errno_list(_CUR_TAIL), _errno_list(_REP_TAIL))
+    p = build_shattered_repair_prompt(
+        unit, _candidate(_errno_list(_SPLICE_TAIL)),
+        [_fail("src/uv-common.c:97:39: error: duplicate case value")])
+    assert ("No line of your previous output is named by the failure; "
+            "the lines this merge decided are shown") in p
+    assert "its middle is shown" not in p
+    assert "The failing region" not in p
+    assert "(line numbers are from your previous output):" in p
+    assert "src/uv-common.c:97:39: error: duplicate case value" in p
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 104 and nums[-1] == 120, nums
+    assert "XX(58, ESPIPE" in p and "XX(58, ECANCELED" in p
+    assert "line 30" not in p                 # the file's middle is not shown
+
+
+def _plain(n=60):
+    return "\n".join(f"plain {i}" for i in range(n)) + "\n"
+
+
+def test_among_the_merge_s_lines_the_names_the_compiler_quoted_pick_the_window():
+    """The merge wrote in two places. The compiler quoted one name; the
+    lines that carry it are the ones shown, not the first place."""
+    text = _plain().split("\n")
+    first, named = list(text), list(text)
+    first[5] = named[5] = "a line the merge wrote"
+    named[50] = "int UV_ECANCELED = 58;"
+    for cand_text, shown, not_shown in (
+            (first, "a line the merge wrote", "plain 40"),
+            (named, "int UV_ECANCELED = 58;", "a line the merge wrote")):
+        p = build_shattered_repair_prompt(
+            _whole_file_unit(_plain(), _plain()),
+            _candidate("\n".join(cand_text)),
+            [_fail("src/unix/error.c:71:25: error: 'UV_ECANCELED' undeclared")])
+        nums = _snippet_nums(p)
+        if cand_text is first:
+            # the sixth line: the window runs from the first line to the
+            # eighth below it
+            assert nums and nums[0] == 1 and nums[-1] == 14, nums
+        else:
+            assert nums and nums[0] == 43 and nums[-1] == 59, nums
+        assert shown in p and not_shown not in p
+
+
+def test_a_take_is_shown_the_lines_it_chose_against_the_other_side():
+    """A candidate that is one parent's whole text wrote no line of its own;
+    the lines the merge decided are the ones where the other parent differs."""
+    cur = _plain().split("\n")
+    rep = _plain().split("\n")
+    for i in (40, 41, 42):
+        cur[i], rep[i] = f"current {i}", f"replayed {i}"
+    p = build_shattered_repair_prompt(
+        _whole_file_unit("\n".join(cur), "\n".join(rep)),
+        _candidate("\n".join(cur)),
+        [_fail("test failed: uv_run_cwd_invalid")])
+    assert "the lines this merge decided are shown" in p
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 34 and nums[-1] == 50, nums
+    assert "current 41" in p and "plain 10" not in p
+
+
 def test_a_located_line_is_still_called_the_failing_region():
     p = build_shattered_repair_prompt(
         _header_unit(), _fifty_lines(),
@@ -414,7 +510,8 @@ def test_the_window_is_recovered_from_either_wording():
     from capybase.resolution_engine import _shattered_window_from_prompt
     head = ("error: rustc suggests:\n```\n123 | let x = 1;\n```\n")
     for wording in ("The failing region ",
-                    "No line of your previous output is named by the failure; its middle is shown\n"):
+                    "No line of your previous output is named by the failure; its middle is shown\n",
+                    "No line of your previous output is named by the failure; the lines this merge decided are shown\n"):
         prompt = (head + wording + "(line numbers are from your previous output):\n\n"
                   "```\n    5| a\n    6| b\n```\n")
         assert _shattered_window_from_prompt(prompt) == (4, 6), wording

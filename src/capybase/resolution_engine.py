@@ -13,6 +13,7 @@ Prompt versions::
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import os
@@ -7094,6 +7095,86 @@ def own_file_line(message: str, unit_path: str) -> "int | None":
     return int(m.group(1))
 
 
+#: A name the compiler quotes: ‘X’, `X` or 'X'.
+_QUOTED_NAME = re.compile(r"[‘'`]([A-Za-z_]\w+)[’'`]")
+
+_UNLOCATED_MIDDLE = (
+    "No line of your previous output is named by the failure; "
+    "its middle is shown\n")
+_UNLOCATED_DECIDED = (
+    "No line of your previous output is named by the failure; "
+    "the lines this merge decided are shown\n")
+
+
+def _lines_against(side_lines: "list[str]", cand_lines: "list[str]") -> "set[int] | None":
+    """The candidate's lines that stand against one side's: where the two
+    differ. None when the side shares no line with the candidate — a text
+    that shares nothing with it says nothing about which lines a merge
+    wrote."""
+    if not side_lines or not cand_lines:
+        return None
+    against: set[int] = set()
+    shared = False
+    for tag, _i1, _i2, j1, j2 in difflib.SequenceMatcher(
+            None, side_lines, cand_lines, autojunk=False).get_opcodes():
+        if tag == "equal":
+            shared = True
+        else:
+            against.update(range(j1, j2))
+    return against if shared else None
+
+
+def _merge_decided_center(cand_lines: "list[str]", unit, err_msg: str
+                          ) -> "int | None":
+    """The middle line of the region the merge decided, for a failure that
+    names no line of the candidate's own file.
+
+    The lines a merge wrote are the ones where its text stands against both
+    sides: neither parent carries them. A candidate that is one side's text
+    wrote none of its own; its decided lines are the ones where the other
+    side differs. Where the merge wrote in more than one place and the
+    compiler quoted a name, the lines carrying a quoted name go first; else
+    the first place in the file.
+
+    libuv-history-0082 (2026-12-17): the diagnostic named another file, so
+    no line of the resolved header was located, and the window was the
+    file's middle — two hundred lines past the two entries of one macro
+    numbered alike that the compiler was reading. A failure the merge caused
+    is in the lines the merge decided or nowhere the merge put it. None when
+    a side is absent or shares nothing with the candidate."""
+    against = []
+    for side in ("current", "replayed"):
+        text = getattr(getattr(unit, side, None), "text", None)
+        if not isinstance(text, str) or not text.strip():
+            return None
+        got = _lines_against(text.split("\n"), cand_lines)
+        if got is None:
+            return None
+        against.append(got)
+    both = against[0] & against[1]
+    decided = sorted(both if both else against[0] ^ against[1])
+    if not decided:
+        return None
+    regions: "list[tuple[int, int]]" = []
+    start = prev = decided[0]
+    for n in decided[1:]:
+        if n != prev + 1:
+            regions.append((start, prev))
+            start = n
+        prev = n
+    regions.append((start, prev))
+    names = set(_QUOTED_NAME.findall(err_msg or ""))
+    if names:
+        mentions = [
+            sum(1 for name in names
+                for line in cand_lines[lo:hi + 1] if name in line)
+            for lo, hi in regions]
+        if max(mentions):
+            regions = [region for region, n in zip(regions, mentions) if n]
+    lo, hi = regions[0]
+    return (lo + hi) // 2
+
+
 def build_shattered_repair_prompt(
     unit: ConflictUnit,
     candidate: CandidateResolution,
@@ -7160,10 +7241,18 @@ def build_shattered_repair_prompt(
         # file-level here — the window is advisory context; the
         # validators still judge the answer.
         err_line -= unit.marker_span[0]
-    # A failure that named no line of this file locates nothing: the window
-    # is the candidate's middle, and the prompt says so — a window taken on
-    # nothing was presented as "the failing region" (libuv-history-0082).
+    # A failure that named no line of this file locates nothing. The lines
+    # the merge decided come first — where its text stands against both
+    # sides — and among them the lines carrying a name the compiler quoted.
+    # Where no side tells which lines those are, the window is the
+    # candidate's middle, and the prompt says so — a window taken on nothing
+    # was presented as "the failing region" (libuv-history-0082).
     located = err_line is not None
+    decided = False
+    if not located:
+        _center = _merge_decided_center(lines, unit, err_msg)
+        if _center is not None:
+            err_line, decided = _center, True
     err_line = max(0, min(err_line if err_line is not None
                           else len(lines) // 2, len(lines) - 1))
     window = 8
@@ -7191,7 +7280,8 @@ error: {err_msg}
 
 {("The failing region "
    if located else
-   "No line of your previous output is named by the failure; its middle is shown\n")}(line numbers are from your previous output):
+   _UNLOCATED_DECIDED if decided else
+   _UNLOCATED_MIDDLE)}(line numbers are from your previous output):
 
 ```
 {snippet}
