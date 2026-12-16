@@ -139,3 +139,69 @@ def test_canary_unread_session_is_not_checked_never_identical(tmp_path):
     os.symlink(tmp_path / "missing.bin", before / "b1.txt")
     os.symlink(tmp_path / "missing.bin", after / "a1.txt")
     assert _check_verbatim_byte_identical(tmp_path) is False
+
+
+def _canary_session(root, case, *, before=None, after=None, dangling=None):
+    """One session's comment artifacts under ``root/case/s1``: readable
+    buffers by side, and/or a dangling link per side (the glob matches
+    the name, the read raises)."""
+    import os
+    ca = root / case / "s1" / "comment_artifacts"
+    (ca / "candidate_before").mkdir(parents=True)
+    (ca / "candidate_after").mkdir()
+    for side, bufs in (("candidate_before", before),
+                       ("candidate_after", after)):
+        for name, text in (bufs or {}).items():
+            (ca / side / name).write_text(text)
+    for name in (dangling or ()):
+        os.symlink(root / "missing.bin", ca / "candidate_before" / name)
+        os.symlink(root / "missing.bin", ca / "candidate_after" / name)
+    return ca
+
+
+def test_canary_names_every_dropping_session(tmp_path):
+    """A drop answers False, and the walk does not end at it: the report's
+    list of unread candidate buffers names every dropping session's, not
+    the first session's alone. (Pre-fix the function returned inside the
+    session loop, once the first session's names were collected.)"""
+    from capybase.jury_replay import (
+        _check_verbatim_byte_identical, format_report, replay_corpus)
+
+    # replay_corpus's layout: the cases sit under <root>/flights
+    flights = tmp_path / "flights"
+    _canary_session(flights, "c1", dangling=["one.txt"])
+    _canary_session(flights, "c2", dangling=["two.txt"])
+    _canary_session(flights, "c3",
+                    before={"b.txt": "def f():\n    return 1\n"},
+                    after={"a.txt": "def f():\n    return 1\n"})
+    drops: list[str] = []
+    assert _check_verbatim_byte_identical(flights, drops) is False
+    assert sorted(drops) == [
+        "candidate_after:one.txt", "candidate_after:two.txt",
+        "candidate_before:one.txt", "candidate_before:two.txt"]
+    # the report carries the whole list
+    report = replay_corpus(tmp_path)
+    assert len(report.corrupt_artifacts) == 4
+    assert report.verbatim_byte_identical is False
+    line = next(ln for ln in format_report(report).splitlines()
+                if "Unread candidate buffers" in ln)
+    assert "candidate_before:one.txt" in line
+    assert "candidate_after:two.txt" in line
+
+
+def test_a_mismatch_does_not_end_the_walk_before_a_later_dropping_session(
+        tmp_path):
+    """The other False arm, the same law: an executable change in one
+    session answers False without cutting off the sessions after it —
+    their unread buffers are still named."""
+    from capybase.jury_replay import _check_verbatim_byte_identical
+
+    flights = tmp_path / "flights"
+    _canary_session(flights, "c1",
+                    before={"b.txt": "def f():\n    return 1\n"},
+                    after={"a.txt": "def f():\n    return 2\n"})
+    _canary_session(flights, "c2", dangling=["two.txt"])
+    drops: list[str] = []
+    assert _check_verbatim_byte_identical(flights, drops) is False
+    assert sorted(drops) == ["candidate_after:two.txt",
+                             "candidate_before:two.txt"]

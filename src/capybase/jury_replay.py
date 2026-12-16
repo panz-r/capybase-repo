@@ -764,6 +764,10 @@ def _check_verbatim_byte_identical(flights_dir: Path,
     could not run is never recorded as a pass. The names ride out through
     ``drops_out`` for the caller's report; a session left with nothing to
     compare by such drops is not checked, and answers False as well.
+    Neither a drop nor a mismatch ends the walk: the answer is False
+    either way, and the sessions after it are still examined, so the
+    report names every session's unread buffers and not the first
+    failing session's alone.
     """
     # RR19-67: absent flights dir = nothing to verify, no violation —
     # the sibling counter (_count_verbatim_preserved) already globs to
@@ -771,6 +775,7 @@ def _check_verbatim_byte_identical(flights_dir: Path,
     # whole replay report for a corpus with no comment flights.
     if not flights_dir.is_dir():
         return True
+    identical = True
     for case_dir in sorted(flights_dir.iterdir()):
         if not case_dir.is_dir():
             continue
@@ -850,15 +855,17 @@ def _check_verbatim_byte_identical(flights_dir: Path,
                 # recorded a pass over evidence the canary never
                 # examined. The names ride out for the report (the
                 # module's doctrine for its other unread artifacts:
-                # named, never silent).
+                # named, never silent) — every session's, so the walk
+                # goes on.
                 if drops_out is not None:
                     drops_out.extend(drops)
-                return False
+                identical = False
+                continue
             if not before or not after:
                 continue
             if before != after:
-                return False
-    return True
+                identical = False
+    return identical
 
 
 # ---------------------------------------------------------------------------
