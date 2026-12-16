@@ -13833,6 +13833,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                             )
                             if _sig_val.passed:
                                 buffer = _inj_buf
+                                # The injected text is what ships; the
+                                # pairs still describe the composition the
+                                # gate refused. Record it as the file's
+                                # resolution, as the dedup and coherence
+                                # seats do.
+                                accepted_by_path[path] = _repaired_buffer_pairs(
+                                    path, units, original, accepted, buffer,
+                                    provenance="deterministic_signature_injection",
+                                    model_name="signature_injection")
                                 if not hasattr(
                                         self, "_resolved_validated_paths"):
                                     self._resolved_validated_paths = set()
@@ -14100,6 +14109,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 if getattr(_det_val, "resolved_text",
                                            None) is not None:
                                     buffer = _det_val.resolved_text
+                                    # The verifier's coherence rung repaired
+                                    # the splice of these pairs: the repaired
+                                    # text is what ships, and the map says so
+                                    # — the pairs alone describe a text the
+                                    # gate never passed.
+                                    accepted_by_path[path] = _repaired_buffer_pairs(
+                                        path, units, original, accepted, buffer,
+                                        provenance="deterministic_coherence_repair",
+                                        model_name="coherence_repair")
                             else:
                                 self.journal.emit(
                                     "final_deterministic_repair_failed_revalidation",

@@ -256,3 +256,13 @@ def test_a_repaired_buffer_is_recorded_as_one_whole_file_pair():
     k = src.index("accepted_by_path[path] = _dedup_pairs")
     assert ("if file_validation.passed and _dedup_pairs is not None:"
             in src[k - 200:k])
+    # the signature-injection application: the injected text is the file's
+    # resolution, not the composition the gate refused just before
+    m = src.index("buffer = _inj_buf")
+    assert ("_repaired_buffer_pairs(" in src[m:m + 900]
+            and "deterministic_signature_injection" in src[m:m + 900])
+    # the final deterministic repair's ride-out: a recheck the coherence
+    # rung repaired adopts the repaired text, and the map says so
+    o = src.index("buffer = _det_val.resolved_text")
+    assert ("_repaired_buffer_pairs(" in src[o:o + 700]
+            and "deterministic_coherence_repair" in src[o:o + 700])
