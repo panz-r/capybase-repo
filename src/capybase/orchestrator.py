@@ -14807,18 +14807,26 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                         f"build; {_other} "
                                                         f"verified"),
                                                 )
+                                                _fb_landed = _takeover_land(
+                                                    self, path, _other,
+                                                    _ot, _sides_f1,
+                                                    _base_f1,
+                                                    "f1_tier2_fallback")
+                                                # the record follows the
+                                                # landing's answer: written
+                                                # before it, the line named
+                                                # a side as landed that the
+                                                # landing then refused
                                                 self.journal.emit(
                                                     "f1_tier2_fallback_side",
                                                     {"chosen": _f2_side,
-                                                     "landed": _other,
+                                                     "landed": (_other
+                                                                if _fb_landed
+                                                                else None),
                                                      "path": path},
                                                     step_index=self.step,
                                                     path=path)
-                                                if _takeover_land(
-                                                        self, path, _other,
-                                                        _ot, _sides_f1,
-                                                        _base_f1,
-                                                        "f1_tier2_fallback"):
+                                                if _fb_landed:
                                                     _ot_kept = True
                                                     accepted = [(_ou, _oc)]
                                                     # s27-72: map update (see tier-1)

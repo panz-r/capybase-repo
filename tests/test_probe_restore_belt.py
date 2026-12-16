@@ -289,7 +289,7 @@ def test_the_tier2_other_side_probe_puts_the_pre_probe_bytes_back():
     assert "_pre_probe_capture(" not in between
     assert "_write_worktree_only(" not in between
     passed = src.index("if _ov.passed:", write.end())
-    landing = src.index("if _takeover_land(", passed)
+    landing = src.index("_takeover_land(", passed)
     raised = src.index("— fallback is best-effort", landing)
     assert src[landing:raised].count("_restore_pre_probe()") == 2
     body = src[raised:raised + 200]
@@ -308,3 +308,22 @@ def test_the_pre_probe_capture_is_spelled_once():
     assert "self._pre_probe_capture(" in rescue, "the rescue captures by hand"
     assert "_pre_probe_text" not in rescue
     assert "def _restore_spliced" not in rescue
+
+
+def test_the_tier2_fallbacks_record_follows_the_landing():
+    """No stand-in drives this seat either (as above), so the window is
+    read as source. The fallback's journal line said the other side
+    landed before the landing was asked: a landing the takeover refused
+    left a record naming a landed side with nothing landed and the
+    pre-probe bytes back. The line stands after the landing's answer and
+    says what landed."""
+    src = Path(inspect.getsourcefile(Orchestrator)).read_text()
+    write = re.search(r"self\._write_worktree_only\(\s*"
+                      r"path, _ot, accepted=None\)", src)
+    assert write, "the tier-2 other-side probe's write moved"
+    window = src[write.end():write.end() + 6000]
+    landing = window.index("_takeover_land(")
+    emit = window.index('"f1_tier2_fallback_side",')
+    assert landing < emit, "the record is written before the landing"
+    payload = window[emit:emit + 400]
+    assert "if _fb_landed" in payload and "else None" in payload
