@@ -1682,6 +1682,208 @@ def test_a_take_with_no_unit_on_the_step_still_declines_by_name(tmp_path):
         None, "entry", "no_side_taken_unit")
 
 
+# ---------------------------------------------------------------------------
+# behind a whole-file repair (php-history-0028: two blocks had each taken a
+# side, the build rejected a call elsewhere in the file, and a whole-file
+# arity repair replaced the file; the suite then failed, and both reopen
+# rungs saw no active unit)
+# ---------------------------------------------------------------------------
+
+#: the marker text's composition carried the call the build rejected
+REPAIR_ORIGINAL = ("x = 0\n<<<<<<< A\n" + CUR + "=======\n" + REP
+                   + ">>>>>>> B\ncall(1, 2, 3)\n")
+#: the repaired file on the tree: the take kept, the call fixed
+REPAIRED = "x = 1\n" + CUR + "call(1, 2)\n"
+FLIPPED = "x = 1\n" + REP + "call(1, 2)\n"
+
+
+def _repair(tmp_path, *, shipped=REPAIRED, engine=None, gate=(True,),
+            judged=None, taken_text=CUR, taken_side_name="current",
+            unit=None):
+    """The step behind a whole-file repair: the marker unit superseded with
+    its take on record, beside the active whole-file outcome whose text is
+    the repair's — no side's whole file — and that text on disk. The
+    gauntlet records each buffer it judges and fails any that holds what the
+    repair fixed (``call(1, 2, 3)``): a candidate composed on the marker
+    text would carry it back."""
+    u = unit or _unit(original=REPAIR_ORIGINAL)
+    wf_u = u.model_copy(update={
+        "unit_id": "lib.py:whole_file_region", "unit_kind": "whole_file",
+        "marker_span": None})
+    sup_marker = _take(u, taken_text, taken_side_name)
+    sup_marker.superseded = True
+    wf_repair = UnitOutcome(
+        unit=wf_u,
+        accepted=CandidateResolution(
+            candidate_id="lib.py:whole_file_region", unit_id=wf_u.unit_id,
+            model_name="m", prompt_version="v1",
+            resolved_text=shipped, provenance="llm_whole_file_region"),
+        superseded=False)
+    orch = _FakeOrch(tmp_path, gate=list(gate), engine=engine or _Engine(),
+                     on_disk=shipped)
+    seen = judged if judged is not None else []
+
+    def verify_file(path, language, original, spans, **kw):
+        buffer = (Path(orch.git.repo) / PATH).read_text()
+        seen.append((buffer, tuple(span for span, _text in spans)))
+        passed = "call(1, 2, 3)" not in buffer
+        return NS(passed=passed, hard_failures=[] if passed else ["build failed"])
+    orch.verification = NS(verify_file=verify_file)
+    return orch, sup_marker, wf_repair
+
+
+def test_behind_a_whole_file_repair_a_units_own_take_is_offered_again(tmp_path):
+    """The repair's text is no take, so no side of it says which side a
+    region took. The unit's own accepted candidate does, and the arm
+    standing once in the repaired text is the region a candidate needs."""
+    from capybase.side_take_reopen import takeover_side_taken_units
+
+    orch, sup_marker, wf_repair = _repair(tmp_path)
+    entries, by_path = takeover_side_taken_units(
+        orch, [sup_marker, wf_repair], set(), {})
+    assert entries == [(sup_marker, sup_marker.unit, sup_marker.accepted,
+                        "current")]
+    assert by_path == {PATH: (wf_repair, None)}
+    assert _events(orch, DECLINED) == []
+
+
+def test_a_repair_that_rewrote_the_taken_arm_leaves_the_unit_behind(tmp_path):
+    """An arm the repair rewrote, or one that now stands twice, names no
+    region: nothing is derived, and the decline says which units and why."""
+    from capybase.side_take_reopen import takeover_side_taken_units
+
+    for shipped, why in [
+            ("x = 1\ndef a():\n    return 1 + extra\ncall(1, 2)\n", "absent"),
+            ("x = 1\n" + CUR + "mid = 0\n" + CUR + "call(1, 2)\n", "ambiguous")]:
+        orch, sup_marker, wf_repair = _repair(tmp_path, shipped=shipped)
+        assert takeover_side_taken_units(
+            orch, [sup_marker, wf_repair], set(), {}) == ([], {})
+        ev, = _events(orch, DECLINED)
+        assert (ev["stage"], ev["reason"], ev["units"]) == (
+            "entry", f"repaired_region_{why}", [sup_marker.unit.unit_id])
+
+
+def test_a_composition_the_repair_replaced_is_not_a_take(tmp_path):
+    """A superseded unit whose accepted text is neither arm was composed,
+    not taken: the repair's text says no side for it, so it is not offered
+    here, and nothing is journaled against it."""
+    from capybase.side_take_reopen import takeover_side_taken_units
+
+    orch, sup_marker, wf_repair = _repair(
+        tmp_path, taken_text="def a():\n    return 1 + 1\n")
+    sup_marker.accepted.provenance = "model_context_merge"
+    assert takeover_side_taken_units(
+        orch, [sup_marker, wf_repair], set(), {}) == ([], {})
+    assert _events(orch, DECLINED) == []
+
+
+def test_the_empty_side_keeps_surviving_arm_is_offered_behind_a_repair(
+        tmp_path):
+    from capybase.side_take_reopen import takeover_side_taken_units
+
+    u = _unit(cur="", rep=REP, original=REPAIR_ORIGINAL)
+    orch, sup_marker, wf_repair = _repair(
+        tmp_path, shipped="x = 1\n" + REP + "call(1, 2)\n", unit=u,
+        taken_text=REP, taken_side_name="replayed")
+    sup_marker.accepted.provenance = "deterministic_empty_side"
+    entries, by_path = takeover_side_taken_units(
+        orch, [sup_marker, wf_repair], set(), {})
+    assert entries == [(sup_marker, u, sup_marker.accepted, "replayed")]
+    assert by_path == {PATH: (wf_repair, None)}
+    # the rule's other option is the blank arm: the region goes
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_repair)) is True
+    assert (tmp_path / PATH).read_text() == "x = 1\ncall(1, 2)\n"
+
+
+def test_behind_a_whole_file_repair_the_flip_keeps_the_repairs_edits(tmp_path):
+    """The flip is composed on the text the suite judged, not on the marker
+    text's composition: the call the repair fixed stays fixed, and only the
+    region changes."""
+    judged = []
+    orch, sup_marker, wf_repair = _repair(tmp_path, judged=judged)
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_repair)) is True
+    assert [buffer for buffer, _spans in judged] == [FLIPPED]
+    # the region is the taken arm's own lines in the repaired text
+    assert [spans for _buffer, spans in judged] == [((1, 2),),]
+    assert (tmp_path / PATH).read_text() == FLIPPED
+    assert orch.resolution_engine.asks == []
+    ev, = _events(orch, REOPENED)
+    assert (ev["candidate"], ev["units"]) == ("other_side", ["lib.py:1:0"])
+
+
+def test_a_reopened_region_behind_a_repair_lands_on_the_whole_file_outcome(
+        tmp_path):
+    """The buffer is the repaired file with its region re-merged, which the
+    marker unit's composition cannot hold: it lands on the whole-file
+    outcome as a takeover's re-merge does, the marker unit stays superseded
+    with its region's text, and the record names what the gate judged."""
+    orch, sup_marker, wf_repair = _repair(
+        tmp_path, engine=_Engine(reply=f"```python\n{WEAVE}```"),
+        gate=[False, True])
+    orch._step_accepted_by_path = {"lib.py": [(wf_repair.unit, wf_repair.accepted)]}
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_repair)) is True
+    assert wf_repair.superseded is False
+    assert wf_repair.accepted.resolved_text == "x = 1\n" + WEAVE + "call(1, 2)\n"
+    assert wf_repair.accepted.candidate_id == (
+        "lib.py:whole_file_region:side_take_reopen.model_weave")
+    assert wf_repair.accepted.explanation == (
+        "the suite failed on the repaired file holding the current take; "
+        "the model's weave of both arms passes the gate")
+    assert sup_marker.superseded is True
+    assert sup_marker.accepted.resolved_text == WEAVE
+    assert orch._step_accepted_by_path["lib.py"] == [
+        (wf_repair.unit, wf_repair.accepted)]
+    # the flip went first and was judged on the repaired text as well
+    assert (tmp_path / PATH).read_text() == "x = 1\n" + WEAVE + "call(1, 2)\n"
+
+
+def test_the_repaired_pair_the_flow_records_is_the_shape_the_rung_reads(tmp_path):
+    """The repair seats — the coherence rung's ride-out, the import dedup,
+    the verifier's repair of a portfolio side — record the repaired buffer
+    as one whole-file pair, and the reconciliation supersedes the units they
+    replaced. The shape the rung reads is the one its own producers make,
+    not one written for the pin."""
+    from capybase.orchestrator import _repaired_buffer_pairs
+    from capybase.whole_file_outcomes import reconcile_whole_file_outcomes
+
+    u = _unit(original=REPAIR_ORIGINAL)
+    stale = _take(u, CUR, "current")
+    result = StepResult(step_index=1, outcomes=[stale])
+    pairs = _repaired_buffer_pairs(
+        PATH, [u], REPAIR_ORIGINAL, [(u, stale.accepted)], REPAIRED,
+        provenance="deterministic_coherence_repair",
+        model_name="coherence_repair")
+    reconcile_whole_file_outcomes(result, {PATH: pairs})
+    assert stale.superseded is True and stale.accepted.resolved_text == CUR
+    orch = _FakeOrch(tmp_path, gate=[True], on_disk=REPAIRED)
+    orch._step_accepted_by_path = {PATH: pairs}
+    assert try_reopen_side_taken(orch, result) is True
+    assert (tmp_path / PATH).read_text() == FLIPPED
+    (wf_unit, wf_cand), = pairs
+    landed = [o for o in result.outcomes if o.unit is wf_unit][0]
+    assert landed.accepted.candidate_id == (
+        "lib.py:repaired_buffer:side_take_reopen.other_side")
+    assert landed.accepted.resolved_text == FLIPPED
+    assert orch._step_accepted_by_path[PATH] == [(wf_unit, landed.accepted)]
+    assert stale.superseded is True and stale.accepted.resolved_text == REP
+
+
+def test_a_reopened_region_behind_a_repair_that_fails_leaves_the_repair_standing(
+        tmp_path):
+    orch, sup_marker, wf_repair = _repair(
+        tmp_path, engine=_Engine(reply=f"```python\n{WEAVE}```"),
+        gate=[False, False])
+    orig_cand, repair_cand = sup_marker.accepted, wf_repair.accepted
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_repair)) is False
+    assert wf_repair.accepted is repair_cand and wf_repair.superseded is False
+    assert sup_marker.accepted is orig_cand and sup_marker.superseded is True
+    assert (tmp_path / PATH).read_text() == REPAIRED
+    assert [(p["candidate"], p["stage"], p["reason"]) for p in
+            _events(orch, DECLINED)] == [
+        ("other_side", "gate", "the gate still fails"),
+        ("model_weave", "gate", "the gate still fails")]
+
+
 def test_weave_prompt_states_nonzero_agreed_arm_brace_depth():
     cur_c = "\tif (a) {\n\t\tif (b) {\n\t\t\tx = 1;\n"
     rep_c = "\tif (a) {\n\t\tif (b) {\n\t\t\tx = 2;\n"

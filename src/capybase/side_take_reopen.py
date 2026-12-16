@@ -38,6 +38,16 @@ composed on it the same build error, on a line no region holds
 (sqlite-history-0091). A re-merged take is not the marker text's composition
 either, so it lands as the takeover did: on the whole-file outcome.
 
+A whole-file repair leaves the same shape behind it — the units it replaced
+superseded, the file on the tree its text — and its text is no side's whole
+file (php-history-0028: an arity repair fixed a call the build had rejected,
+in a file whose two blocks had each taken a side; both rungs declined for
+want of an active unit). There each unit goes on its own record: one whose
+accepted text is an arm verbatim, and whose arm still stands in the repaired
+text once, takes both candidates composed on that text — the repair's own
+edits stay in each. An arm the repair rewrote names no region and the unit
+stays behind it.
+
 A candidate lands only when the gate passes on it. Every decline restores
 the pre-rung worktree bytes, the units' accepted candidates and the gate's
 verdict on that tree, and journals ``side_take_reopen_declined`` with its
@@ -192,12 +202,79 @@ def take_region(take: str, arm: str):
     return (hits[0], hits[0] + len(want) - 1)
 
 
+def shipped_text(orch, path: str) -> "str | None":
+    """The file as the gate last judged it — the text on the worktree — or
+    None when it cannot be read."""
+    try:
+        return (Path(str(orch.git.repo)) / path).read_bytes().decode(
+            "utf-8", "surrogateescape")
+    except OSError:
+        return None
+
+
+def repaired_side_taken_units(orch, path: str, markers: list) -> list[tuple]:
+    """The marker units a whole-file candidate that is no side's whole file
+    replaced — a repair's text, a weave's — offered again on their own
+    takes.
+
+    The whole-file text is not a take, so nothing of it says which side a
+    region took: each unit's own accepted candidate does. A unit is offered
+    when that candidate is one of its arms verbatim — or the empty-side
+    rule's keep of the surviving arm — and that arm still stands in the
+    shipped text once, by its own lines: the repair kept the take, and a
+    candidate composed on the shipped text can find its region. An arm the
+    repair rewrote, or one that stands twice, names no region: the unit
+    stays behind the repair, and the line is journaled with its units.
+
+    ``(outcome, unit, candidate, side)`` as ``side_taken_units`` gives them.
+    """
+    shipped = shipped_text(orch, path)
+    if shipped is None:
+        return []
+    entries: list[tuple] = []
+    missing: dict = {"absent": [], "ambiguous": []}
+    for mou in markers:
+        unit, accepted = mou.unit, mou.accepted
+        if accepted is None:
+            continue
+        side = taken_side(unit, accepted.resolved_text)
+        if side is None and getattr(accepted, "provenance", None) == EMPTY_SIDE_PROVENANCE:
+            side = _kept_arm_side(unit, accepted.resolved_text)
+        if side is None:
+            continue  # a composition the repair replaced: the re-pose's
+        found = take_region(shipped, side_text(unit, side))
+        if not isinstance(found, tuple):
+            missing[found].append(unit.unit_id)
+            continue
+        entries.append((mou, unit, accepted, side))
+    for why, unit_ids in missing.items():
+        if unit_ids:
+            _emit(orch, DECLINED, path=path, candidate=None, stage="entry",
+                  reason=f"repaired_region_{why}", units=unit_ids[:8])
+    return entries
+
+
+def _kept_arm_side(unit, text) -> "str | None":
+    """The empty-side rule's keep of the surviving arm: the side whose arm
+    IS ``text``, verbatim, when the other arm is blank."""
+    cur_arm = side_text(unit, "current").strip()
+    rep_arm = side_text(unit, "replayed").strip()
+    got = (text or "").strip()
+    if not got or bool(cur_arm) == bool(rep_arm):
+        return None
+    if got == cur_arm:
+        return "current"
+    if got == rep_arm:
+        return "replayed"
+    return None
+
+
 def takeover_side_taken_units(
     orch, outcomes, already_paths: set[str], units_by_path: dict | None = None,
 ) -> tuple[list[tuple], dict]:
-    """Recover the marker units behind an active whole-file side takeover
-    (``f1_tier1``, ``true_side_portfolio``, the phase-1 fast path) whose
-    accepted text IS one stage side verbatim.
+    """Recover the marker units behind an active whole-file outcome whose
+    accepted text IS one stage side verbatim — the side takeover
+    (``f1_tier1``, ``true_side_portfolio``, the phase-1 fast path).
 
     A takeover that replaced resolved units leaves their outcomes
     superseded. One that resolved no unit — the phase-1 fast path takes the
@@ -205,10 +282,16 @@ def takeover_side_taken_units(
     the step's own units for the path (``units_by_path``), with no outcome
     to record on.
 
+    A whole-file outcome that is no side's whole file replaced the units
+    too, and its text stands on the tree: the marker units behind it that
+    took a side go back on their own takes
+    (``repaired_side_taken_units``) when their arms still stand in it.
+
     Returns ``(entries, takeover_by_path)`` where ``entries`` has the same
     ``(outcome, unit, base_cand, side)`` shape as ``side_taken_units``
     (the outcome None behind a take that resolved no unit) and
-    ``takeover_by_path[path] = (wf_outcome, wf_side)``.
+    ``takeover_by_path[path] = (wf_outcome, wf_side)`` — ``wf_side`` None
+    behind a whole-file text that is no take.
     """
     entries: list[tuple] = []
     takeover_by_path: dict = {}
@@ -224,13 +307,10 @@ def takeover_side_taken_units(
         elif unit.marker_span is None and getattr(ou, "accepted", None) is not None:
             wf_by_path[unit.path] = (ou, ou.accepted)
     for path, (wf_ou, wf_cand) in wf_by_path.items():
-        behind = [(mou, mou.unit, mou.accepted)
-                  for mou in superseded_markers.get(path) or []]
-        if not behind:
-            behind = [(None, u, None)
-                      for u in (units_by_path or {}).get(path) or []
+        markers = superseded_markers.get(path) or []
+        step_units = [u for u in (units_by_path or {}).get(path) or []
                       if u.marker_span is not None]
-        if not behind:
+        if not markers and not step_units:
             continue
         try:
             sides = orch._stall_stage_sides(path) or {}
@@ -238,7 +318,16 @@ def takeover_side_taken_units(
             sides = {}
         wf_side = _whole_file_taken_side(wf_cand.resolved_text, sides)
         if wf_side is None:
+            # no side's whole file: a repair's text, or a weave's. The units
+            # it replaced are offered again on their own record
+            repaired = repaired_side_taken_units(orch, path, markers)
+            if repaired:
+                entries.extend(repaired)
+                takeover_by_path[path] = (wf_ou, None)
             continue
+        behind = [(mou, mou.unit, mou.accepted) for mou in markers]
+        if not behind:
+            behind = [(None, u, None) for u in step_units]
         path_entries = []
         for mou, u, accepted in behind:
             cur_arm = side_text(u, "current").strip()
@@ -493,6 +582,9 @@ def try_reopen_side_taken(orch, result) -> bool:
 def _reopen_path(orch, result, path, taken, failing,
                  takeover_info=None) -> bool:
     takeover_ou = takeover_info[0] if takeover_info else None
+    # a whole-file text that is no take: a repair's, with the units it
+    # replaced behind it
+    repaired = takeover_info is not None and takeover_info[1] is None
     here = [(ou, unit, cand, side) for ou, unit, cand, side in taken
             if unit.path == path]
     if takeover_ou is not None:
@@ -544,8 +636,11 @@ def _reopen_path(orch, result, path, taken, failing,
     # Behind a whole-file takeover the file on the tree is the side the
     # takeover wrote. The marker text's composition is the buffer that take
     # replaced — it did not build — and a candidate composed on it fails
-    # the build on a line no region holds. The candidates are composed on
-    # the take: each taken region is found there by its own lines, once.
+    # the build on a line no region holds. Behind a whole-file repair the
+    # file is the repaired text, and a candidate composed on the marker
+    # text would carry back the very fault the repair fixed. The candidates
+    # are composed on the text on the tree: each taken region is found
+    # there by its own lines, once.
     take_text = ""
     take_spans: dict = {}
     if takeover_ou is not None:
@@ -580,7 +675,7 @@ def _reopen_path(orch, result, path, taken, failing,
     if val.passed:
         if _land(orch, result, path, buffer, here, flips,
                  "other_side", val, _decline, takeover_ou=takeover_ou,
-                 _restore=_restore):
+                 _restore=_restore, repaired=repaired):
             return True
     else:
         hard = getattr(val, "hard_failures", None) or []
@@ -658,7 +753,7 @@ def _reopen_path(orch, result, path, taken, failing,
     if val.passed:
         if _land(orch, result, path, buffer, here, weaves,
                  "model_weave", val, _decline, takeover_ou=takeover_ou,
-                 _restore=_restore):
+                 _restore=_restore, repaired=repaired):
             return True
         _restore()
         return False
@@ -708,7 +803,8 @@ def _reopen_path(orch, result, path, taken, failing,
                 if val2.passed:
                     if _land(orch, result, path, buffer2, here, weaves2,
                              "model_weave", val2, _decline,
-                             takeover_ou=takeover_ou, _restore=_restore):
+                             takeover_ou=takeover_ou, _restore=_restore,
+                             repaired=repaired):
                         return True
                     _restore()
                     return False
@@ -762,7 +858,7 @@ def _region_record(cand, unit, side, text: str, candidate: str,
 
 def _land(orch, result, path, buffer: str, here: list,
           new_texts: dict, candidate: str, val, _decline,
-          *, takeover_ou=None, _restore=None) -> bool:
+          *, takeover_ou=None, _restore=None, repaired=False) -> bool:
     """Land a candidate and let the same gate judge. On a failed gate the
     take stands again: the caller restores the bytes, and the landing has
     put every outcome back.
@@ -771,11 +867,13 @@ def _land(orch, result, path, buffer: str, here: list,
     its own outcome, which stands again with the new text. Behind a
     whole-file takeover the buffer is the take's text with its regions
     re-merged, which the marker units' composition cannot hold: it lands
-    on the whole-file outcome, as the takeover did (``_land_on_take``)."""
+    on the whole-file outcome, as the takeover did (``_land_on_take``).
+    So it does behind a whole-file repair (``repaired``): the buffer is
+    the repaired text with its regions re-merged."""
     if takeover_ou is not None:
         landed = _land_on_take(
             orch, result, path, buffer, here, new_texts, candidate,
-            val, _restore, takeover_ou=takeover_ou)
+            val, _restore, takeover_ou=takeover_ou, repaired=repaired)
     else:
         _stage = failing_stage(orch)
         landings = [
@@ -796,14 +894,15 @@ def _land(orch, result, path, buffer: str, here: list,
 
 def _land_on_take(orch, result, path, buffer: str, here: list,
                   new_texts: dict, candidate: str, val, _restore, *,
-                  takeover_ou) -> bool:
+                  takeover_ou, repaired=False) -> bool:
     """Land a re-merged take: the file is the take's text with its regions
     re-merged, which the marker units' composition cannot hold. It lands as
     the takeover did, on the whole-file outcome: that outcome is re-pointed
     to the buffer and stays the file's resolution, and the marker units stay
     superseded, each with its region's text for the record where an outcome
     stands behind it. The step's accepted map is told too, as the takeover
-    told it.
+    told it. Behind a repair (``repaired``) the text re-merged is the
+    repaired file's, and the record says so.
 
     The whole-file candidate keeps the takeover's provenance when no model
     wrote it: the flip is side lines verbatim, a candidate of the take's
@@ -812,12 +911,16 @@ def _land_on_take(orch, result, path, buffer: str, here: list,
     validated = getattr(val, "resolved_text", None)
     write_buf = validated if isinstance(validated, str) and validated else buffer
     _stage = failing_stage(orch)
+    # what the gate judged and failed: a side's whole file, or the file as
+    # a later whole-file repair left it
+    stood = ("the repaired file holding the {side} take" if repaired
+             else "the {side} take").format(side=here[0][3])
     update = {
         "candidate_id": f"{takeover_ou.unit.unit_id}:{MECHANISM}.{candidate}",
         "resolved_text": write_buf,
         "prompt_version": f"{MECHANISM}.{candidate}",
         "explanation": (
-            f"the {_stage} failed on the {here[0][3]} take; "
+            f"the {_stage} failed on {stood}; "
             + ("the other side passes the gate at its region" if candidate
                == "other_side" else
                "the model's weave of both arms passes the gate")),
