@@ -481,6 +481,37 @@ def test_preflight_a_build_template_covers_sources_but_not_headers(repo: Path):
     assert _compile_command_check(repo, cfg).ok
 
 
+@pytest.mark.parametrize("template", [
+    "make {target}.o",        # a placeholder the gate never supplies
+    "make {}.o",              # a positional one
+    "make {stem",             # not a format string at all
+])
+def test_preflight_a_template_the_format_refuses_covers_nothing(
+        repo: Path, template: str):
+    """The gate uses a per-file build template only when it formats with
+    the file's stem; one that does not falls back to the build command,
+    and with none the file is refused mid-run. The check counted any
+    non-empty template as coverage and passed the run. A template is
+    coverage only when the format succeeds."""
+    _diverged_repo(repo, _C_SOURCES)
+    cfg = _cfg()
+    cfg.validation.cc_build_target_template = template
+    check = _compile_command_check(repo, cfg)
+    assert not check.ok and check.blocking
+    assert "src/main.c" in check.detail and "src/util.c" in check.detail
+    # with the build command behind it the run is lawful either way
+    cfg.tests.pre_continue = "make -j4"
+    assert _compile_command_check(repo, cfg).ok
+
+
+def test_preflight_a_template_that_formats_covers_the_sources(repo: Path):
+    """Control: the stem template the gate does use is coverage."""
+    _diverged_repo(repo, _C_SOURCES)
+    cfg = _cfg()
+    cfg.validation.cc_build_target_template = "make {stem}.o"
+    assert _compile_command_check(repo, cfg).ok
+
+
 def test_preflight_ignores_a_replay_that_touches_no_c_file(repo: Path):
     _diverged_repo(repo, ("mod.py", "notes.md", "lib.rs"))
     check = _compile_command_check(repo, _cfg())

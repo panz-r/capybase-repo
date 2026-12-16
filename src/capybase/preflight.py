@@ -331,12 +331,19 @@ def sources_without_compile_command(
     source file, a per-file build template (the gate never narrows a
     header to one), or the file's compile database entry. One derivation
     for the rebase preflight's check and the run entry's refusal.
+
+    A template is coverage only when it formats: the gate fills it with
+    the file's stem and, when it cannot, falls back to the build command.
     """
     from capybase.verification import (
         _C_HEADER_SUFFIXES, _compile_command_for)
 
     build = configured_build_command(config)
     template = config.validation.cc_build_target_template or ""
+    try:
+        template.format(stem="")
+    except (KeyError, IndexError, ValueError):
+        template = ""
     root = str(git.repo)
     return sorted(
         path for path in sources
