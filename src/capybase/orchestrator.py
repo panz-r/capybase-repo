@@ -2231,16 +2231,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 unit, mechanism="step_pattern_reuse",
                 reason="no side of the unit holds the sibling's edit")
             return None
+        # The text is a side's own from here: a size check against the sides
+        # cannot fire, and a pattern that produced garbage declines above,
+        # held by no side.
         instantiated = held
-        # Defense-in-depth: reject when the instantiated text is many lines
-        # but the unit's sides are 1-2 lines (the pattern produced garbage).
-        _unit_lines = max(
-            len((unit.current.text or "").split("\n")),
-            len((unit.replayed.text or "").split("\n")),
-        )
-        _inst_lines = len(instantiated.split("\n"))
-        if _inst_lines > _unit_lines * 3 + 3:
-            return None
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:step_pattern_reuse",
             unit_id=unit.unit_id,
