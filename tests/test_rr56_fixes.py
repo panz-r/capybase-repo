@@ -156,6 +156,38 @@ def test_step_pattern_reuse_needs_a_side_that_holds_the_edit():
     assert _side_that_holds("x = 1;", "", "x = 2;") is None
 
 
+
+def test_step_pattern_reuse_reads_the_sides_in_the_base_s_frame():
+    """The instantiation is built on the diff3-refined hunk's base, so it
+    sits in the refined frame. The raw marker-block sides still carry the
+    lines the refinement stripped: compared with those, a side that holds
+    the edit reads as not holding it, and the rung declined every unit
+    whose refinement stripped a common line — where it had resolved before
+    the hold check, and where the side holds."""
+    from capybase.edit_patterns import _extract_edit_pattern
+    from capybase.memory.shape import shape_for_unit
+
+    s = lambda t: ConflictSide(label="BASE", text=t)
+    pat = _extract_edit_pattern("Widget b;", "Widget b{};")
+    refined = ConflictUnit(
+        session_id="s", step_index=0, path="f.cpp", unit_id="r",
+        language="cpp",
+        base=s("use std::mem;\nWidget a;"),
+        current=s("use std::mem;\nWidget a;\n"),
+        replayed=s("use std::mem;\nWidget a {};\n"),
+        original_worktree_text="use std::mem;\nWidget a;",
+        structural_metadata={"diff3_refined": {
+            "current": "Widget a;\n", "base": "Widget a;",
+            "replayed": "Widget a {};\n"}})
+    orch = _bare_orch(None)
+    orch._step_pattern_cache = {
+        f"{shape_for_unit(refined)}:{refined.path}": pat}
+    out = orch._try_step_pattern_reuse(refined)
+    assert out is not None and out.accepted is not None
+    # the refined side's own text ships, in the frame the splice expects
+    assert out.accepted.resolved_text == "Widget a {};\n"
+    assert [a.decision for a in out.resolution_attempts] == ["accept"]
+
 # ---------------------------------------------------------------------------
 # RR56-05 — the intent-contradiction wholesale take runs the confidence bar
 # ---------------------------------------------------------------------------

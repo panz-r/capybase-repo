@@ -27,7 +27,11 @@ from pathlib import Path
 from typing import Callable, Iterable
 import warnings
 
-from capybase.conflict_extractor import ConflictExtractor, SkippedPath
+from capybase.conflict_extractor import (
+    ConflictExtractor,
+    SkippedPath,
+    _unit_side_texts,
+)
 from capybase.conflict_model import (
     CandidateResolution,
     ConflictUnit,
@@ -2216,8 +2220,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # change, it would write that change over and accept a text neither
         # side ever held (two declarations got ``{}`` whose own edit was a
         # type rename). What ships is the side's own text, as it spaced it.
-        held = _side_that_holds(
-            instantiated, unit.current.text or "", unit.replayed.text or "")
+        # The sides are read in the base's frame: the instantiation sits in
+        # the refined hunk's, and the raw marker-block sides still carry the
+        # lines the refinement stripped — beside those, a side that holds
+        # the edit reads as not holding it.
+        cur_text, _base_text, rep_text = _unit_side_texts(unit)
+        held = _side_that_holds(instantiated, cur_text, rep_text)
         if held is None:
             self._record_decline(
                 unit, mechanism="step_pattern_reuse",
