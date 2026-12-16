@@ -393,6 +393,16 @@ class TestDuplicateDetectorScopedRepeats:
                "#else\nvoid setup(void) {\n}\n#endif\n")
         assert _shared_context_duplicate_definitions(alt, "c") == []
 
+    def test_c23_preprocessor_alternatives(self):
+        """C23's ``#elifdef``/``#elifndef`` are else arms too: two
+        definitions in legal alternative arms are not co-active."""
+        from capybase.orchestrator import _shared_context_duplicate_definitions
+        arm = ("#if defined(HAVE_A)\nvoid setup(void) {\n}\n"
+               "%s\nvoid setup(void) {\n}\n#endif\n")
+        for directive in ("#elifdef HAVE_B", "#elifndef HAVE_B"):
+            assert _shared_context_duplicate_definitions(
+                arm % directive, "c") == [], directive
+
     def test_python_never_fires(self):
         from capybase.orchestrator import _shared_context_duplicate_definitions
         shadow = ("def index():\n    pass\n\n\ndef index():\n    pass\n")

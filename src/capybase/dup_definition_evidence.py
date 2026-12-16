@@ -693,9 +693,9 @@ def _shared_context_duplicate_definitions(
       ``parse()`` in every formatter) — skipped by brace-depth tracking
       (only depth-0 items count), with string/char literals stripped so
       format braces don't skew the count.
-    - PREPROCESSOR alternatives: ``#else``/``#elif`` arms are
-      mutually-exclusive definitions (redis's two
-      ``setupSigSegvAction`` bodies) — later arms of any enclosing
+    - PREPROCESSOR alternatives: ``#else``/``#elif``/``#elifdef``/
+      ``#elifndef`` arms are mutually-exclusive definitions (redis's
+      two ``setupSigSegvAction`` bodies) — later arms of any enclosing
       conditional are not counted.
     - PYTHON: exempt entirely — redefinition is legal Python
       (shadowing never fails compilation), so the premise itself fails.
@@ -757,7 +757,7 @@ def _shared_context_duplicate_definitions(
             head = d[0]
             if head in ("ifdef", "ifndef", "if"):
                 pp_stack.append(False)
-            elif head in ("else", "elif"):
+            elif head in ("else", "elif", "elifdef", "elifndef"):
                 if pp_stack:
                     pp_stack[-1] = True
             elif head == "endif":
