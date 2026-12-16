@@ -6277,6 +6277,26 @@ def _pristine_baseline(repo: Path, case: Case,
             target.write_bytes(saved)
 
 
+def _baseline_contradicted(reading, output_tests_result: bool | None) -> bool:
+    """True when the pristine tree's ``reading`` failed and the registered
+    suite passed on the tree the resolution shipped in.
+
+    Two readings of one tree that disagree are not settled by the first.
+    A pristine suite that fails in a second while the same suite passed a
+    moment earlier on the same tree failed for the environment's reason —
+    a lock, a cold cache, the network — and a terminal ERA_DEAD written on
+    that one reading hid a scored row (three rows of the s30 record). So
+    the baseline is read once more before the verdict is written; the
+    second reading is the row's, whichever way it goes. No contradiction —
+    the suite did not pass on the resolution's tree, or the pristine tree
+    was green, or nothing was read — and the first reading stands alone.
+    """
+    if reading is None or output_tests_result is not True:
+        return False
+    built, tests = reading
+    return built is False or tests is False
+
+
 def _era_cause_detail(r: "CaseResult") -> str:
     """Why a verified-nowhere row is ERA_DEAD, from the baseline's facts."""
     if r.baseline_build is False:
@@ -7069,6 +7089,27 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             _harness_builds[-1]["tests"] = res.baseline_tests
             if res.baseline_build is False:
                 _note_build_diag(_harness_builds[-1], case.id)
+            if _baseline_contradicted(_baseline, output_tests_result):
+                # the second reading (_baseline_contradicted): the record
+                # carries it under its own site, with its own gate's lines
+                _LAST_C_BUILD_DIAG.pop(case.id, None)
+                _again = None
+                try:
+                    _again = _timed_harness_build(
+                        "pristine_baseline_reread", _pristine_baseline,
+                        repo, case, crate_source)
+                except Exception:  # noqa: BLE001 — the first reading stands
+                    pass
+                _rec = _harness_builds[-1]
+                if _rec.get("site") == "pristine_baseline_reread":
+                    _b, _t = _again if _again is not None else (None, None)
+                    _rec["outcome"] = (
+                        "green" if (_b is True and _t is True) else "not_green")
+                    _rec["build"], _rec["tests"] = _b, _t
+                    if _b is False:
+                        _note_build_diag(_rec, case.id)
+                if _again is not None:
+                    res.baseline_build, res.baseline_tests = _again
     finally:
         # Sprint-27: restore the pre-case env (offline/lints were scoped).
         for _k, _v in (("CARGO_NET_OFFLINE", _prev_net),

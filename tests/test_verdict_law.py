@@ -345,6 +345,50 @@ def test_pristine_baseline_skips_the_suite_when_the_gate_fails(tmp_path,
     assert _M._pristine_baseline(tree, case, None) == (False, None)
 
 
+
+# ---------------------------------------------------------------------------
+# the baseline is read once more when its failure contradicts a suite that
+# passed on the resolution's tree (three s30 rows: ERA_DEAD on a pristine
+# suite that failed in a second, the same suite green in the session)
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_baseline_under_a_passed_suite_is_a_contradiction():
+    contradicted = _M._baseline_contradicted
+    # the pristine suite failed, or its build did: and the suite passed on
+    # the resolution's tree
+    assert contradicted((True, False), True)
+    assert contradicted((False, None), True)
+    # the suite did not pass on the resolution's tree either: the two
+    # readings agree, and the era is dead on both
+    assert not contradicted((True, False), False)
+    assert not contradicted((True, False), None)
+    # a green pristine tree, a reading that did not fail, no reading at all
+    assert not contradicted((True, True), True)
+    assert not contradicted((True, None), True)
+    assert not contradicted(None, True)
+
+
+def test_the_runner_reads_the_baseline_again_on_that_contradiction():
+    """A wiring pin over the runner: after the first reading's record is
+    complete, a contradiction is followed by a second reading under its
+    own site — the build-diagnostic stash cleared first, so the first
+    gate's lines cannot stand in for the second's — its outcome and gate's
+    lines recorded, and the second reading is the row's."""
+    src = (REPO / "scripts/live_eval_realworld.py").read_text(encoding="utf-8")
+    i = src.index('"pristine_baseline", _pristine_baseline')
+    assert "if res.baseline_build is False:" in src[i:i + 700]
+    j = src.index("if _baseline_contradicted(_baseline, output_tests_result):",
+                  i)
+    k = src.index("res.output_tests = output_tests_result", j)
+    between = src[j:k]
+    assert "_LAST_C_BUILD_DIAG.pop(case.id, None)" in between
+    assert '"pristine_baseline_reread", _pristine_baseline' in between
+    assert '_rec["outcome"]' in between and "_note_build_diag(_rec, case.id)" in between
+    assert "res.baseline_build, res.baseline_tests = _again" in between
+    # one seat, and the law itself is untouched: it reads the row
+    assert src.count("_pristine_baseline,") == 2
+
 # ---------------------------------------------------------------------------
 # the reporting reads the verdict
 # ---------------------------------------------------------------------------
