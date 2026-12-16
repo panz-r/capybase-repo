@@ -243,6 +243,7 @@ SEAM_MODULE_SIDE_SITES = {
     "_takeover_resurrection_blocks": {"takeover"},
     "_tokenize_for_pattern": {"edit_patterns"},
     "_unescape_fixit_text": {"deterministic_rungs"},
+    "_unit_side_texts": {"conflict_extractor", "sbcr"},
     "_whole_file_side_candidates": {"whole_file_sides"},
     "_whole_side_churn": {"adjudication_prompts", "whole_file_sides"},
 }
