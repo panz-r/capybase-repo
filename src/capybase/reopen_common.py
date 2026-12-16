@@ -166,7 +166,9 @@ def land(orch, result, path: str, buffer: str, val,
          gauntlet: str, restore=None, before=None, undo=None,
          progress=None) -> "bool | str":
     """Write the validated buffer, re-point each landing's outcome, and
-    let the same gate judge. True only when the gate passed.
+    let the same gate judge. True when the gate passed; the kept
+    candidate's reason — a truthy string — when the gate failed and
+    ``progress`` kept it; False otherwise.
 
     ``landings`` are ``(outcome, candidate)`` pairs: each outcome's
     accepted candidate becomes the pair's and it is un-superseded, the
