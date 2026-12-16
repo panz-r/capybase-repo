@@ -293,6 +293,32 @@ def estimate_tokens(text: str) -> int:
     return max(1, dense + (len(text) - dense) // 3)
 
 
+#: What an ask's pre-flight keeps between the ask and the window's edge:
+#: the estimator errs high, and a server counts the prompt its own way.
+WINDOW_MARGIN = 256
+
+
+def window_fits(prompt_tokens: int, output_tokens: int, window: int) -> bool:
+    """Whether an ask of ``prompt_tokens`` can stand beside ``output_tokens``
+    inside ``window``, less the drift margin."""
+    return prompt_tokens + output_tokens <= window - WINDOW_MARGIN
+
+
+def reply_budget(prompt_tokens: int, *, output_tokens: int, window: int,
+                 model_max: int = 0) -> int:
+    """The completion budget for one ask: the larger of the seat's output
+    estimate and the model's configured maximum, capped by what the window
+    leaves the reply, and never under 256.
+
+    The estimate is a floor for the budget, never a ceiling on the reply: a
+    fitting prompt is asked with whatever the window leaves. Every seat
+    that asks a model reads this — the run loop's through ``window_ask``,
+    the verifier critics through their own call — so the law has one
+    spelling."""
+    return max(256, min(window - prompt_tokens,
+                        max(output_tokens, int(model_max or 0))))
+
+
 class ContextBundle(BaseModel):
     """Everything a resolver sees about a conflict.
 

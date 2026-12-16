@@ -37,6 +37,7 @@ from capybase.conflict_model import (
     VerificationFailure,
     VerificationResult,
     VerificationWarning,
+    estimate_tokens, reply_budget, window_fits,
 )
 from capybase.brace_depth import agreed_arms_depth, depth_feedback, net_brace_depth
 from capybase.future_obligations import _KEY_RE as _EXTRACTOR_KEY_RE
@@ -1590,6 +1591,7 @@ class VerifierModelValidator:
         *,
         json_mode: bool = True,
         max_tokens: int = 0,
+        context_window: int = 0,
         prompt_builder=None,
         name_suffix: str = "",
     ) -> None:
@@ -1607,6 +1609,10 @@ class VerifierModelValidator:
         # config so it scales with the resolver's own budget. 0 = fall back to a
         # default that fits a non-reasoning model's verdict.
         self.max_tokens = max_tokens or _CRITIC_DEFAULT_MAX_TOKENS
+        # The model's configured window, where the config names one: the
+        # reply budget of each call is the maximum above capped by what
+        # that window leaves (``_call``). Unstated (0) is no cap to read.
+        self.context_window = int(context_window or 0)
         # PoLL jury (§2.1): a second critic with a DIFFERENT prompt focus. The
         # default builder judges intent preservation; a jury member passes a
         # complementary builder (e.g. conflict/contradiction focus) so the union
@@ -1619,6 +1625,38 @@ class VerifierModelValidator:
         # to the critic retry path.
         if name_suffix:
             self.name = f"verifier_model_{name_suffix}"
+
+    def _call(self, ctx: VerificationContext, messages: list) -> "tuple[object, str]":
+        """The critic's one call. Returns the response, or None with the
+        reason no verdict can be read: the call failed, or — where a
+        window is configured — the prompt cannot stand beside the verdict's
+        budget inside it, less the drift margin, and was not made. A server
+        would refuse that call, and the refusal read as the critic's
+        failure; the run loop's seats make the same pre-flight."""
+        window = self.context_window
+        if window > 0:
+            ptok = estimate_tokens(
+                "".join(str(m.get("content") or "") for m in messages))
+            # the verdict needs what a verdict needs, and never more than
+            # the budget configured for it
+            floor = min(self.max_tokens, _CRITIC_DEFAULT_MAX_TOKENS)
+            if not window_fits(ptok, floor, window):
+                return None, "verifier prompt over the window; skipped"
+            budget = reply_budget(ptok, output_tokens=0, window=window,
+                                  model_max=self.max_tokens)
+        else:
+            budget = self.max_tokens
+        try:
+            resp = self.client.complete(
+                messages,
+                model=self.model_name or _default_model(ctx),
+                temperature=0.0,
+                max_tokens=budget,
+                json_mode=self.json_mode,
+            )
+        except Exception:  # noqa: BLE001 - degrade, never crash resolution
+            return None, "verifier model call failed; skipped"
+        return resp, ""
 
     def _build_prompt(self, unit, candidate, context):
         if self._prompt_builder is not None:
@@ -1671,20 +1709,13 @@ class VerifierModelValidator:
             {"role": "system", "content": "You are a strict code reviewer."},
             {"role": "user", "content": prompt},
         ]
-        try:
-            resp = self.client.complete(
-                messages,
-                model=self.model_name or _default_model(ctx),
-                temperature=0.0,
-                max_tokens=self.max_tokens,
-                json_mode=self.json_mode,
-            )
-        except Exception:  # noqa: BLE001 - degrade, never crash resolution
+        resp, failed = self._call(ctx, messages)
+        if resp is None:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
                 severity=cfg.verifier_severity,
-                message="verifier model call failed; skipped",
+                message=failed,
                 features={"verifier_checked": False},
             )
         data, _ = parse_resolution_json(resp.text or "")
@@ -1871,15 +1902,8 @@ class VerifierModelValidator:
             {"role": "system", "content": "You are re-examining your own verdict rigorously."},
             {"role": "user", "content": prompt},
         ]
-        try:
-            resp = self.client.complete(
-                messages,
-                model=self.model_name or _default_model(ctx),
-                temperature=0.0,
-                max_tokens=self.max_tokens,
-                json_mode=self.json_mode,
-            )
-        except Exception:  # noqa: BLE001 - never crash resolution
+        resp, _failed = self._call(ctx, messages)
+        if resp is None:
             return None
         rdata, _ = parse_resolution_json(resp.text or "")
         if not rdata:

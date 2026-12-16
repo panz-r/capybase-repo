@@ -506,3 +506,107 @@ def test_model_candidates_still_reach_the_critic():
     assert len(client.calls) == 2, (
         "an LLM candidate must be judged by the critic (flag + "
         "reassess)", len(client.calls))
+
+
+# ---------------------------------------------------------------------------
+# The window's law: the reply budget, and a prompt that cannot stand
+# ---------------------------------------------------------------------------
+
+
+class _BudgetClient(_FakeClient):
+    """Records each call's reply budget beside its messages."""
+
+    def __init__(self, responses: list[str]):
+        super().__init__(responses)
+        self.budgets: list[int] = []
+
+    def complete(self, messages, *, model, temperature, max_tokens, json_mode):
+        self.budgets.append(max_tokens)
+        return super().complete(messages, model=model, temperature=temperature,
+                                max_tokens=max_tokens, json_mode=json_mode)
+
+
+def _critic(unit, cand, client, **kw):
+    """``(validator, context)`` for a direct critic call."""
+    v = VerifierModelValidator(client, **kw)
+    return v, VerificationContext(unit=unit, candidate=cand,
+                                  config=ValidationConfig())
+
+
+def _sized(units_of_x: int):
+    big = "def f():\n" + "    x = 1\n" * units_of_x
+    unit = _unit(base="def f():\n", current=big, replayed=big + "    z = 3\n",
+                 resolved=big)
+    cand = _candidate(resolved=big)
+    cand.provenance = "plain_llm"
+    return unit, cand
+
+
+def test_the_critics_calls_cap_their_reply_budget_by_the_window():
+    """The critic's two calls — the verdict and the reassessment — passed
+    the model's configured maximum as the reply budget, alone. The run
+    loop's seats cap the same number by what the window leaves: a server
+    that holds a budget to the window refuses the uncapped maximum, the
+    call fails, and the critic degrades on every candidate. With a window
+    configured, the critic's budget is the configured maximum capped by
+    what that window leaves the reply, as theirs."""
+    from capybase.conflict_model import estimate_tokens
+    unit, cand = _sized(200)
+    client = _BudgetClient([
+        _VERDICT_DROPS_REPLAYED,
+        '{"original_verdict_accurate": true, "evidence_snippet": "z = 3"}'])
+    v, ctx = _critic(unit, cand, client, max_tokens=8192, context_window=4096)
+    res = v.verify(ctx)
+    assert res.features["verifier_checked"] is True
+    # the reassessment, asked directly: its budget is under the same cap
+    v._reassess(ctx, {"preserves_replayed": False}, None,
+                lambda *_a: "y = 2\n" * 400)
+    assert client.budgets, "the critic made no call"
+    for n, messages in enumerate(client.calls):
+        ptok = estimate_tokens("".join(str(m["content"]) for m in messages))
+        assert 256 <= client.budgets[n] <= 4096 - ptok, (n, client.budgets)
+        assert client.budgets[n] < 8192, (n, client.budgets)
+
+
+def test_without_a_configured_window_the_critics_budget_is_what_it_was():
+    """No window in the config is no cap to read: an assumed one would
+    shrink a wide-window model's verdict budget. The critic's budget is
+    the configured maximum, alone, as before."""
+    unit, cand = _sized(900)
+    client = _BudgetClient([_VERDICT_PRESERVES_BOTH])
+    v, ctx = _critic(unit, cand, client, max_tokens=8192)
+    res = v.verify(ctx)
+    assert res.features["verifier_checked"] is True
+    assert client.budgets and set(client.budgets) == {8192}, client.budgets
+
+
+def test_a_critic_prompt_that_cannot_stand_beside_its_verdict_makes_no_call():
+    """The pre-flight is the critic's too: a prompt that cannot stand
+    beside the verdict's budget inside the window, less the drift margin,
+    makes no call — a server would refuse it, and the refusal read as the
+    critic's failure. The critic degrades as on any failed call, and says
+    so. The reassessment declines the same way, and stands for nothing."""
+    unit, cand = _sized(1500)
+    client = _BudgetClient([_VERDICT_DROPS_REPLAYED])
+    v, ctx = _critic(unit, cand, client, max_tokens=8192, context_window=2048)
+    res = v.verify(ctx)
+    assert client.budgets == []
+    assert res.passed is True
+    assert res.features["verifier_checked"] is False
+    assert "window" in (res.message or "")
+    assert v._reassess(ctx, {"preserves_replayed": False}, None,
+                       lambda *_a: "y = 2\n" * 1500) is None
+    assert client.budgets == []
+
+
+def test_the_orchestrator_hands_the_critics_the_models_window():
+    """The critic is built with the model's configured maximum; the window
+    it caps that maximum by comes from the same config."""
+    import inspect
+
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator.__init__)
+    kwargs = src.index("critic_kwargs = dict(")
+    block = src[kwargs:src.index("**critic_kwargs", kwargs)]
+    assert "max_tokens=config.model.max_tokens" in block
+    assert "context_window=config.model.context_window" in block

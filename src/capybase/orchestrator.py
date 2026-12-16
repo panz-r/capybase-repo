@@ -41,6 +41,7 @@ from capybase.conflict_model import (
     VerificationResult,
     ESTIMATOR_CLASS,
     estimate_tokens,
+    reply_budget, window_fits,
     SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED,
 )
 from capybase.context_builder import (
@@ -413,7 +414,7 @@ def window_ask(orch, prompt: str, *, seat: str,
     _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
     _model_max = int(getattr(_mc, "max_tokens", 0) or 0) or 2048
     _ptok = estimate_tokens(prompt)
-    if preflight and _ptok + output_tokens > _window - 256:
+    if preflight and not window_fits(_ptok, output_tokens, _window):
         _record = {"prompt_tokens~": _ptok, "output_tokens~": output_tokens,
                    "window": _window, "estimator": ESTIMATOR_CLASS}
         if decline is not None:
@@ -424,7 +425,8 @@ def window_ask(orch, prompt: str, *, seat: str,
                 _where["path"] = path
             orch.journal.emit(f"{seat}_prompt_over_window", _record, **_where)
         return None
-    return max(256, min(_window - _ptok, max(output_tokens, _model_max)))
+    return reply_budget(_ptok, output_tokens=output_tokens, window=_window,
+                        model_max=_model_max)
 
 
 def _file_retry_knees(n_units: int) -> int | None:
@@ -1765,6 +1767,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # so a reasoning model's <think> chain doesn't run out of tokens
                 # before it emits the JSON verdict (silent-degrade guard).
                 max_tokens=config.model.max_tokens,
+                # ...and the window that budget is capped by, where one is
+                # configured: the run loop's seats read the same law.
+                context_window=config.model.context_window,
             )
             self.verification.register(
                 VerifierModelValidator(
