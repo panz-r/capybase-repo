@@ -21378,11 +21378,18 @@ attach_brief_advisory(prompt, _brief, _window)
             f"CURRENT (upstream):\n```{lang}\n{cur_bodies}\n```\n\n"
             f"REPLAYED (the commit being applied):\n```{lang}\n"
             f"{rep_bodies}\n```")
+        # The ask honors the window, as the adjudication asks do: an
+        # uncapped max_tokens is refused by the server that holds it to
+        # the window, and a refused ask skips the component — a merge a
+        # capped ask would have produced is lost.
+        _mc = getattr(self.resolution_engine, "config", None)
+        _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+        _ask = min(_window - estimate_tokens(prompt),
+                   max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
+                       or 2048))
         resp = round_complete(self, prompt, key=unit.unit_id,
                               json_mode=False,
-                              max_tokens=max(
-                                  2048,
-                                  self.resolution_engine.config.max_tokens))
+                              max_tokens=max(256, _ask))
         # RR57-40 (the truncation face): a reply cut mid-merge leaves
         # the ECHOED-INPUT fence as the last complete one — the parse
         # would return an input side's body verbatim, reassemble would

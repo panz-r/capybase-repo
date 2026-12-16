@@ -8,6 +8,10 @@ window — the whole-side adjudication falls to the churn heuristic and
 the tier-2 ballot declines as a generic failure where a capped ask
 returns a verdict. The subsumption adjudicator and the model-merge
 twin already honor the window; these seats kept the literal.
+
+The component-scoped merge ask of the decomposed resolve is the fourth:
+it asked the literal for every component, and a refused ask skips the
+component — a merge a capped ask would have produced is lost.
 """
 from __future__ import annotations
 
@@ -27,6 +31,13 @@ SIDES = {
 
 BALLOT = '{"choice": "current", "confidence": 0.9, "reason": "r"}'
 TIER2 = '{"decision": "current", "confidence": 0.9, "reason": "r"}'
+MERGED_REPLY = (
+    "```python\n"
+    "def run(key):\n"
+    "    if key:\n"
+    "        return prep(key)\n"
+    "    return handle(key)\n"
+    "```\n")
 
 
 class _KeepingJournal:
@@ -92,6 +103,17 @@ def test_shared_raw_ask_honors_window():
     verdict = orch._adjudicate_raw("decide between the sides")
     assert verdict == {"choice": "current", "confidence": 0.9,
                        "reason": "r"}
+    asked, ptok = _asked_max_tokens(orch)
+    assert asked <= WINDOW - ptok
+
+
+def test_component_merge_ask_honors_window():
+    orch = _orch(MERGED_REPLY)
+    unit = NS(unit_id="lib.py:0:0", path="lib.py", language="python")
+    merged = orch._component_merge_ask(
+        unit, "run", SIDES["current"].rstrip("\n"),
+        SIDES["replayed"].rstrip("\n"))
+    assert merged is not None                  # a merge: both sides' lines
     asked, ptok = _asked_max_tokens(orch)
     assert asked <= WINDOW - ptok
 
