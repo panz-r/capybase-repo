@@ -1850,7 +1850,7 @@ def test_the_repaired_pair_the_flow_records_is_the_shape_the_rung_reads(tmp_path
     stale = _take(u, CUR, "current")
     result = StepResult(step_index=1, outcomes=[stale])
     pairs = _repaired_buffer_pairs(
-        PATH, [u], REPAIR_ORIGINAL, [(u, stale.accepted)], REPAIRED,
+        PATH, [u], REPAIR_ORIGINAL, REPAIRED,
         provenance="deterministic_coherence_repair",
         model_name="coherence_repair")
     reconcile_whole_file_outcomes(result, {PATH: pairs})

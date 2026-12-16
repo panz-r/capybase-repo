@@ -231,8 +231,8 @@ def test_a_repaired_buffer_is_recorded_as_one_whole_file_pair():
     result = StepResult(step_index=0, outcomes=[stale])
     repaired = "fn a() {}\nfn b() {}\n"
     pairs = _repaired_buffer_pairs(
-        "f.rs", [stale_unit], "fn a() {}\n", [(stale_unit, stale.accepted)],
-        repaired, provenance="deterministic_coherence_repair",
+        "f.rs", [stale_unit], "fn a() {}\n", repaired,
+        provenance="deterministic_coherence_repair",
         model_name="coherence_repair")
     (wf_unit, wf_cand), = pairs
     assert wf_unit.unit_kind == "whole_file" and wf_unit.marker_span is None
@@ -266,3 +266,15 @@ def test_a_repaired_buffer_is_recorded_as_one_whole_file_pair():
     o = src.index("buffer = _det_val.resolved_text")
     assert ("_repaired_buffer_pairs(" in src[o:o + 700]
             and "deterministic_coherence_repair" in src[o:o + 700])
+
+
+def test_the_repaired_buffer_mint_takes_no_pre_repair_pairs():
+    """The helper took the pre-repair pairs as a parameter and never read
+    them; its docstring says the mint derives from nothing in them. A
+    reader of the signature concluded otherwise — that the repaired pair
+    derives from the pairs it replaces."""
+    import inspect
+    from capybase.orchestrator import _repaired_buffer_pairs
+
+    assert list(inspect.signature(_repaired_buffer_pairs).parameters) == [
+        "path", "units", "original", "buffer", "provenance", "model_name"]

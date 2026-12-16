@@ -1006,7 +1006,7 @@ def _portfolio_dup_weave(orch, path, language, original, cand_list, val):
     return buf, rval, repaired
 
 
-def _repaired_buffer_pairs(path, units, original, accepted, buffer,
+def _repaired_buffer_pairs(path, units, original, buffer,
                            provenance, model_name):
     """One whole-file pair carrying a buffer a repair produced after the
     pairs were accepted — the coherence rung's ride-out, the import
@@ -12887,7 +12887,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # as the file's accept is a false example for the
                             # memory store. Promoted where the verdict passes.
                             _dedup_pairs = _repaired_buffer_pairs(
-                                path, units, original, accepted, buffer,
+                                path, units, original, buffer,
                                 provenance="deterministic_import_dedup",
                                 model_name="import_dedup")
                             self.journal.emit(
@@ -13009,7 +13009,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # refused. Record the repaired text as the file's
                         # resolution, as the whole-side-repair rung does.
                         accepted_by_path[path] = _repaired_buffer_pairs(
-                            path, units, original, accepted, buffer,
+                            path, units, original, buffer,
                             provenance="deterministic_coherence_repair",
                             model_name="coherence_repair")
                     # FU-RR45R-c: keep-the-better-buffer — on a FAILING
@@ -13621,7 +13621,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # refused, so the repaired text ships as one
                                 # whole-file pair, as the weave's does.
                                 _wf_cand_list = _repaired_buffer_pairs(
-                                    path, units, original, _cand_list, _wf_buf,
+                                    path, units, original, _wf_buf,
                                     provenance="deterministic_coherence_repair",
                                     model_name="portfolio_coherence_repair")
                                 self._write_worktree_only(
@@ -13906,7 +13906,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # resolution, as the dedup and coherence
                                 # seats do.
                                 accepted_by_path[path] = _repaired_buffer_pairs(
-                                    path, units, original, accepted, buffer,
+                                    path, units, original, buffer,
                                     provenance="deterministic_signature_injection",
                                     model_name="signature_injection")
                                 if not hasattr(
@@ -14182,7 +14182,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     # — the pairs alone describe a text the
                                     # gate never passed.
                                     accepted_by_path[path] = _repaired_buffer_pairs(
-                                        path, units, original, accepted, buffer,
+                                        path, units, original, buffer,
                                         provenance="deterministic_coherence_repair",
                                         model_name="coherence_repair")
                             else:
