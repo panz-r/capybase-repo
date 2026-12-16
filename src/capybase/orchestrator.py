@@ -82,6 +82,7 @@ from capybase.verification import (
     python_fragment_parses,
     structural_gate_applies,
 )
+from capybase.adapters.language import is_header_path
 from capybase.adapters.llm_openai import TRUNCATED_FINISH
 from capybase.adapters.tests import TestRunner
 from capybase.test_output import parse_passing_node_ids
@@ -693,9 +694,6 @@ def _invalidate_pycache(repo_root: "str | Path", path: str) -> None:
         pass
 
 
-#: the header extensions whose units get the blind-CEGIS retry cap
-_HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx", ".H")
-
 #: TRIAL-R98-a: the implementation extensions the caller-context
 #: note also covers — duckdb-0390's class (a .cpp composition changed
 #: an overload an UNOWNED sibling .cpp calls; the session can no more
@@ -765,7 +763,8 @@ def _unit_retry_budget(path: str, default: int) -> tuple[bool, int]:
     risk-rejected and the informed second attempt never ran). Named so
     its pin drives production (RR42-22: the old test re-implemented the
     tuple inline and asserted endswith works)."""
-    is_header = (path or "").endswith(_HEADER_SUFFIXES)
+    # the header law is the catalog's predicate, suffix case folded
+    is_header = is_header_path(path or "")
     return is_header, (1 if is_header else default)
 
 
@@ -11142,7 +11141,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # sim .994). The grep is already bounded and excludes this
         # file's own lines; a source region with no cross-file users
         # greps nothing and the note stays absent.
-        if not ((path or "").endswith(_HEADER_SUFFIXES)
+        if not (is_header_path(path or "")
                 or (path or "").endswith(
                     _CALLER_NOTE_SOURCE_SUFFIXES)):
             return

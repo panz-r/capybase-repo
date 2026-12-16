@@ -42,7 +42,7 @@ from capybase.brace_depth import agreed_arms_depth, depth_feedback, net_brace_de
 from capybase.future_obligations import _KEY_RE as _EXTRACTOR_KEY_RE
 from capybase.provenance import provenance_mechanism
 from capybase.langs import DUPLICATE_CHECK_LANGUAGES, LITERAL_MASK_LANGUAGES, STRUCTURAL_GATE_LANGUAGES, has_structural_tooling, is_c_family, is_cpp
-from capybase.adapters.language import extensions_of
+from capybase.adapters.language import extensions_of, is_header_path
 
 
 @dataclass
@@ -6670,7 +6670,7 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
         # the language from the suffix, and header suffixes produce more
         # accurate diagnostics than .c/.cpp for header content.
         _path = getattr(self, "_unit_path", "") or ""
-        _is_header = _path.endswith((".h", ".hpp", ".hh", ".hxx", ".H"))
+        _is_header = is_header_path(_path)
         if _is_header:
             suffix = ".hpp" if _cpp_lang else ".h"
             # S30-240: unbounded — a heavy template TU legitimately
@@ -8409,11 +8409,15 @@ def _is_ccache_failure(stderr: str) -> bool:
     return any(p in stderr for p in _CCACHE_FAILURE_PATTERNS)
 
 
-#: Header suffixes. A per-file build template compiles one source's
-#: translation unit; a header is not compiled to an object, so the gate
-#: never narrows a header to the template — it needs the full build
-#: command or a compile database entry.
-_C_HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx")
+#: The C build tables' header suffixes — the compile-command readers and
+#: the build-narrowing set share the members, so a suffix one table
+#: compiles as a header the other never narrows as a source (`.inl` and
+#: `.tcc` were headers to the first and sources to the second). A per-file
+#: build template compiles one source's translation unit; a header is not
+#: compiled to an object, so the gate never narrows a header to the
+#: template — it needs the full build command or a compile database entry.
+_CC_HEADER_SUFFIXES = frozenset({".h", ".hh", ".hpp", ".hxx", ".inl", ".tcc"})
+_C_HEADER_SUFFIXES = tuple(sorted(_CC_HEADER_SUFFIXES))
 
 # Compile_commands.json cache: parsed once per repo, keyed by repo_root path.
 # Values map lookup key (relative path, plus basename when UNAMBIGUOUS
@@ -9829,7 +9833,6 @@ def blame_screen_verdict(diag_lines, merged_paths, authored_texts,
     return out
 
 
-_CC_HEADER_SUFFIXES = frozenset({".h", ".hh", ".hpp", ".hxx", ".inl", ".tcc"})
 _CC_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^">]+)[">]', re.MULTILINE)
 _CC_INCLUDED_FROM_RE = re.compile(
     r"(?:In file included from|\bfrom)\s+([^\s:,]+):\d+",

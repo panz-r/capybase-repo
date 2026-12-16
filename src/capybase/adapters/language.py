@@ -185,8 +185,13 @@ def extensions_of(*language_ids: str) -> frozenset[str]:
 
 #: The C-family declaration homes. Spelled beside the catalog (the
 #: extension authority) so the next header suffix lands in this file,
-#: not in a per-call-site tuple that drifts from it.
-_HEADER_EXTENSIONS = (".h", ".hpp", ".hh")
+#: not in a per-call-site tuple that drifts from it. Every seat that
+#: asks whether a path is a header reads the predicate below: the retry
+#: cap and the unit compile carried hand tuples beside it, and the
+#: three disagreed on an upper-cased suffix. ``.hxx`` is a declaration
+#: home here, as the hand tuples had it; the catalog lists it under no
+#: language.
+_HEADER_EXTENSIONS = (".h", ".hpp", ".hh", ".hxx")
 
 
 def is_header_path(path: str) -> bool:
