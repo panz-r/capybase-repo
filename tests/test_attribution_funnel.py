@@ -570,7 +570,11 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
              / "src" / "capybase" / f"{_m}.py").read_text())
         if "{" in fstr} - {None})
     KNOWN_DYNAMIC_SUFFIX_CLASSES = {
-        "_revalidation_error", "_failed_revalidation"}
+        "_revalidation_error", "_failed_revalidation",
+        # window_ask's decline, one name per asking seat
+        # ({seat}_prompt_over_window): a window measurement, never a
+        # result — the seat's own decline record carries the outcome
+        "_prompt_over_window"}
     unknown = [s for s in fstring_suffixes
                if s not in KNOWN_DYNAMIC_SUFFIX_CLASSES]
     assert unknown == [], (
