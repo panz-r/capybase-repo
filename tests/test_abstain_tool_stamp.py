@@ -61,3 +61,41 @@ def test_abstain_stamps_what_ran_and_withholds_a_verdict(monkeypatch):
     assert r.features.get("syntax_tool") == "standalone_gcc"
     assert "syntax_passed" not in r.features
     assert r.features.get("syntax_outcome") == "unknown"
+
+
+def test_the_abstained_record_names_what_did_not_run(monkeypatch):
+    """The record of a failed parse under a build that abstained. It said
+    "the check could not run" and then printed the check's own error: the
+    single-file parse ran in the build's place and failed, and that
+    failure is the file's. The record names the build as what did not
+    run and the parse as what ran in its place. (The message is carried
+    by a failure only: a parse that did not run fails nothing, so no
+    record holds that world's words.)"""
+    import capybase.verification as V
+
+    marked = "<<<<<<< A\n=======\n>>>>>>> B\n"
+    events: list = []
+    eng = _engine(events)
+    eng.config.enable_syntax_preflight = False
+    monkeypatch.setattr(
+        V, "_run_shell_tree", lambda cmd, **kw: SimpleNamespace(
+            returncode=1, stderr=_MACHINERY_DEATH, stdout=""))
+    monkeypatch.setattr(
+        V, "_compile_ccs",
+        lambda text, **kw: ((True, "ok") if text == marked
+                            else (False, "main.c:1:20: error: expected "
+                                  "declaration specifiers")))
+    r = eng.verify_file(
+        "main.c", "c", marked, [], repo_root=_ISOLATED_REPO, whole_text=_CODE)
+    assert not r.passed
+    assert r.features.get("build_infra_abstain") == "ltmain_missing"
+    failure, = [f for f in r.hard_failures if f.validator == "syntax"]
+    assert failure.detail["source"] == "whole_file_build"
+    msg = failure.message
+    assert msg.startswith(
+        "build: infrastructure signature ltmain_missing — gate abstained "
+        "(the build did not run")
+    assert "ran in its place" in msg
+    assert "the check could not run" not in msg
+    # the parse's own failure still follows, as the file's
+    assert "main.c:1:20: error: expected declaration specifiers" in msg

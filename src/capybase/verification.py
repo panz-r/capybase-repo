@@ -11564,12 +11564,22 @@ class VerificationEngine:
                                 # verdict on a tree the build never
                                 # judged.
                                 features["syntax_tool"] = "standalone_gcc"
+                                # the record names what did not run: the
+                                # build. The parse that ran in its place
+                                # is not "a check that could not run" —
+                                # its failure is the file's and its
+                                # output follows
+                                _stood_in = (
+                                    "the single-file parse below ran in "
+                                    "its place and is judged on its own"
+                                    if _abs_ran else
+                                    "no check could take its place — "
+                                    "never a merge verdict")
                                 msg = (
                                     f"build: infrastructure signature "
-                                    f"{_sig} — gate abstained (the check "
-                                    f"could not run; never a merge "
-                                    f"verdict); gcc -fsyntax-only: "
-                                    f"{_infra_fb}")
+                                    f"{_sig} — gate abstained (the build "
+                                    f"did not run; {_stood_in}); "
+                                    f"gcc -fsyntax-only: {_infra_fb}")
                                 if _bs is not None:
                                     _bs.emit("gate_infra_abstain", {
                                         "signature": _sig,
