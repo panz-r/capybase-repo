@@ -69,7 +69,10 @@ marked there, and a unit located by it there. The seam hashes each merged
 file when it takes the suite's words; a file that still hashes to that is
 the one its line numbers were spoken about, and no other is read for
 them. Without such a file no line is marked, and the order falls back to
-the unit's range in a fresh composition of the accepted texts.
+the unit's range in a fresh composition of the accepted texts. A keep
+moves the words and the file on together: the gate that kept the candidate
+judged the kept tree, its words on that tree are the suite's words from
+the keep on, and the kept file is the one they place lines in.
 
 Nothing here vets its own candidate: not whether the merge is right, not
 whether it keeps a side. The previous resolution itself is refused as an
@@ -648,7 +651,10 @@ def try_reopen_composed(orch, result) -> bool:
     # The step's two budgets, shared by its files: what one file spends,
     # the next does not have. And the step's best tree so far, by the
     # gate's failures on it: a pose that removes failures and adds none
-    # is kept against it, in whatever file the rung is.
+    # is kept against it, in whatever file the rung is. ``evidence`` is
+    # one list for the step's files too, and a keep rewrites it in place
+    # (``_progress``): the asks that follow, in any file, carry the gate's
+    # words on the tree they stand on.
     left = {"posed": MAX_POSED, "mirrored": MAX_MIRRORED}
     best = {"lines": evidence_lines(orch, None)}
     return rung_paths(
@@ -696,14 +702,14 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
     ordered = located_first(accepted, in_file_order, path, evidence, judged)
 
     def _regrid():
-        """Read the file the suite judged and the units' places in it
-        again, on the tree the rung stands on. A keep moves that tree on:
-        the asks that follow were numbering lines and marking the suite's
-        in the file as it stood before."""
+        """Read the file the gate judged and the units' places in it
+        again, on the tree the rung stands on. A keep moves that tree on,
+        and it is the keeping gate's file now — the one its words, the
+        evidence from the keep on, place lines in. The asks that follow
+        were numbering lines and marking the suite's in the file as it
+        stood before."""
         nonlocal judged, starts
-        judged = judged_text(
-            entered.snapshot,
-            (getattr(orch, "_seam_entry_file_shas", None) or {}).get(path))
+        judged = entered.snapshot.decode("utf-8", "surrogateescape")
         try:
             starts = placements(original, accepted, judged)
         except Exception:  # noqa: BLE001 — nothing placed is nothing marked
@@ -755,6 +761,10 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
             return ""
         gone = len(set(before) - set(now))
         best["lines"] = now
+        # the gate's words on this tree are the suite's words from here:
+        # the entry's were true of a tree that still had the failures
+        # this one no longer has
+        evidence[:] = now[:_EVIDENCE_LINES]
         # the tree the rung stands on is this one now: a later decline
         # puts it back, not the tree the rung entered on
         entered.snapshot = target.read_bytes()

@@ -1947,16 +1947,16 @@ def test_nothing_lands_when_the_model_refuses_the_repose(tmp_path):
 
 
 def test_a_kept_pose_moves_the_frame_the_next_ask_numbers_lines_in(tmp_path):
-    """A pose the gate keeps changes the file, and the tree the rung
-    stands on is no longer the file the suite judged. The next pose's
-    prompt kept the file as it stood before the keep: it numbered the
-    resolution's lines in that frame and marked the suite's line in it —
-    a frame that no longer exists. Read again after the keep, the file is
-    not at hand: no line is marked and the resolution is numbered from
-    its own first line, as for any file that has moved on."""
+    """A pose the gate keeps changes the file. The next pose's prompt kept
+    the file as it stood before the keep: it numbered the resolution's
+    lines in that frame and marked the suite's line in it — a frame that
+    no longer exists. After the keep the ask reads the kept file: the
+    resolution is numbered where that file holds it, and the gate's
+    words on it are the suite's words."""
     from capybase.composition_reopen import KEPT, MARK, try_reopen_composed
-    # the second block's second line, in the file as the suite judged it
-    located = "lib.py:7:10: error: undefined name"
+    # the first block's second line, in the file as the suite judged it:
+    # the located block is asked first
+    located = "lib.py:3:10: error: undefined name"
     orch, posed, also = _two_posed(
         tmp_path, gate=[False, True],
         gate_lines=[["test failed: other_check"], []],
@@ -1977,8 +1977,50 @@ def test_a_kept_pose_moves_the_frame_the_next_ask_numbers_lines_in(tmp_path):
     assert len([1 for e, _p in orch.journal.events if e == KEPT]) == 1
     assert len(orch.resolution_engine.asks) == 2
     _, block = _asked(orch, 1)
-    assert MARK not in block and "no line is marked" in block
-    assert located in block                       # the suite's words stand
-    assert _row("C", 1, "    if not label:") in block
-    assert _row("C", 6, "    if not label:") not in block
-    assert _row("C", 7, "    if not label:") not in block
+    # the kept tree's words name no line of this file: none is marked
+    assert MARK not in block and "any line of it" in block
+    assert "test failed: other_check" in block
+    assert located not in block       # a failure the kept tree no longer has
+    # the resolution is numbered where the kept file holds it: one line
+    # lower than in the file the suite judged at the seam
+    assert _row("C", 6, "    if not label:") in block
+    assert _row("C", 5, "    if not label:") not in block
+    assert _row("C", 1, "    if not label:") not in block
+
+
+def test_a_kept_pose_is_followed_by_asks_that_carry_the_gates_words_on_that_tree(
+        tmp_path):
+    """The gate that keeps a pose judged the kept tree, and its words are
+    true of that tree: the failures it still has, and not the ones it no
+    longer has. The asks that follow carried the seam's entry words — a
+    failure the kept tree had fixed among them — and, with no words true
+    of the kept file, placed none of its lines. The gate's words on the
+    kept tree are the evidence from the keep on, and they mark lines in
+    the kept file."""
+    from capybase.composition_reopen import KEPT, MARK, try_reopen_composed
+    # each block's second line, in the file as the suite judged it
+    first_line = "lib.py:3:5: error: undefined name"
+    second_line = "lib.py:6:5: error: undefined name"
+    fixed = "test failed: clean_then_check"
+    # the first block's answer is as long as what it replaces, and it
+    # clears its own located line; the second block's stays
+    orch, posed, also = _two_posed(
+        tmp_path, gate=[False, True], gate_lines=[[second_line], []],
+        evidence=(fixed, first_line, second_line))
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1((tmp_path / PATH).read_bytes()).hexdigest()}
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert len([1 for e, _p in orch.journal.events if e == KEPT]) == 1
+    assert len(orch.resolution_engine.asks) == 2
+    # before the keep the ask carries the seam's words, every failure
+    _p, first = _asked(orch, 0)
+    assert fixed in first and first_line in first and second_line in first
+    assert _row("C", 3, "        raise ValueError", marked=True) in first
+    # after it: the keeping gate's words, which mark the line in the kept
+    # file
+    _, block = _asked(orch, 1)
+    assert second_line in block
+    assert first_line not in block and fixed not in block
+    assert MARK in block
+    assert _row("C", 6, "        raise ValueError", marked=True) in block
+    assert _row("C", 1, "    if not label:") not in block
