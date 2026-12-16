@@ -239,11 +239,67 @@ def test_the_weave_prompt_names_the_failing_tests_and_both_arms():
 # ---------------------------------------------------------------------------
 
 
-def test_nothing_fires_unless_the_indictment_is_the_suites(tmp_path):
+def test_nothing_fires_on_a_build_failure_that_indicted_nobody(tmp_path):
+    """A build that failed on the environment's own account is not the
+    take's to answer for: no indictment, no door."""
     u = _unit()
-    orch = _FakeOrch(tmp_path, reason="build failed: error: x")
+    orch = _FakeOrch(
+        tmp_path, reason="build: infrastructure failure, not a merge defect")
+    orch._seam_entry_reason = orch._last_gate_reason
+    orch._seam_entry_indicted = False
     assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is False
     assert orch.journal.events == []
+
+
+def test_a_build_failure_that_indicted_the_take_opens_the_rung(tmp_path):
+    """The gate is one gate with two stages: a failure that indicts the
+    candidate opens the door whichever stage failed. The rung read the
+    suite stage's reason alone, so a take that failed the build was
+    offered nowhere once the build's own repairs had declined (a link
+    error names no line for the marker-scoped side pick)."""
+    u = _unit()
+    orch = _FakeOrch(
+        tmp_path, reason="pre-continue build failed: undefined reference to `a'",
+        failing=("undefined reference to `a'",))
+    orch._seam_entry_reason = orch._last_gate_reason
+    orch._seam_entry_indicted = True
+    res = _result(_take(u, CUR, "current"))
+    assert try_reopen_side_taken(orch, res) is True
+    assert (tmp_path / PATH).read_text() == _spliced(REP)
+    assert res.outcomes[0].accepted.explanation.startswith(
+        "the build failed on the current take; ")
+    assert orch.resolution_engine.asks == []          # the flip: no model call
+
+
+def test_the_weave_is_asked_in_the_words_of_the_stage_that_failed(tmp_path):
+    u = _unit()
+    weave = "def a():\n    return 3\n"
+    engine = _Engine(reply=f"```python\n{weave}```")
+    orch = _FakeOrch(
+        tmp_path, reason="pre-continue build failed: undefined reference to `a'",
+        failing=("undefined reference to `a'",), verify=[True, True],
+        gate=[False, True], engine=engine)
+    orch._seam_entry_reason = orch._last_gate_reason
+    orch._seam_entry_indicted = True
+    res = _result(_take(u, CUR, "current"))
+    assert try_reopen_side_taken(orch, res) is True
+    (prompt, _ask), = engine.asks
+    assert "the project's build then failed" in prompt
+    assert "What the build said of the take" in prompt
+    assert "undefined reference to `a'" in prompt
+    assert "the build passed but the project's test suite failed" not in prompt
+    assert "What the test suite said" not in prompt
+    assert res.outcomes[0].accepted.explanation.startswith(
+        "the build failed on the current take; ")
+    # the suite's own entry keeps its words
+    suite_orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, True],
+                           engine=_Engine(reply=f"```python\n{weave}```"))
+    assert try_reopen_side_taken(
+        suite_orch, _result(_take(u, CUR, "current"))) is True
+    (suite_prompt, _ask), = suite_orch.resolution_engine.asks
+    assert "the build passed but the project's test suite failed" in suite_prompt
+    assert "What the test suite said of the take" in suite_prompt
+    assert suite_orch.records  # the same two gate runs as before
 
 
 def test_a_suite_failure_with_no_side_taken_unit_declines_by_name(tmp_path):
@@ -735,6 +791,58 @@ def test_the_run_loop_flips_the_take_the_suite_failed_on(tmp_path):
     from capybase.candidate_ref import promote_candidate
     assert promote_candidate(repo, approve=True).promoted
     assert "return 2" in _show(repo, "feat:lib.py")
+
+
+def _repo_link(tmp_path: Path) -> Path:
+    """The link-error shape. The replayed commit adds a function inside the
+    conflict, where the upstream side changed the same line otherwise, and
+    a call to the function OUTSIDE the block. The two arms cannot be
+    combined (one line, two values), so the upstream arm can be taken
+    verbatim; that take leaves the call with nothing to call, and a build
+    that imports the module fails on it. The replayed arm alone imports."""
+    from tests.conftest import git
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "lib.py").write_text("x = 0\ny = 0\n")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-qb", "feat")
+    (repo / "lib.py").write_text(
+        "x = 0\ndef helper():\n    return 3\nx = 1\ny = 0\nB = helper()\n")
+    git(repo, "commit", "-qam", "feat: a helper, x is one, B calls it")
+    git(repo, "checkout", "-q", "main")
+    (repo / "lib.py").write_text("x = 0\nx = 2\ny = 0\n")
+    git(repo, "commit", "-qam", "main: x is two")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def test_the_run_loop_flips_the_take_the_build_failed_on(tmp_path):
+    """The gate is one gate with two stages. A side take that failed the
+    BUILD was offered nowhere: the rung read the suite stage's reason
+    alone, and the whole-file repair's side pick needs an error line in
+    the file, which a link error has none of. The same indictment that
+    lets the repair ladder run opens the rung now."""
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+
+    cfg = _cfg()
+    cfg.tests.pre_continue = "python3 -B -c 'import lib'"   # the build alone
+    cfg.tests.suite = None
+    repo = _repo_link(tmp_path)
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(
+            cfg.model, client=_WeaveClient("x = 2\n", "")))
+    assert report.would_succeed, report.summary()
+    events = _report_events(report)
+    assert [e["payload"]["candidate"] for e in events
+            if e["event_type"] == REOPENED] == ["other_side"]
+    from capybase.candidate_ref import promote_candidate
+    assert promote_candidate(repo, approve=True).promoted
+    shipped = _show(repo, "feat:lib.py")
+    assert "def helper():" in shipped and "B = helper()" in shipped
+    assert "x = 1\n" in shipped and "x = 2" not in shipped
 
 
 #: the guard as CURRENT has it in the empty-side shape below: present, but

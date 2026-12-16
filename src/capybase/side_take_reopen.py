@@ -1,4 +1,4 @@
-"""Re-open a side-taken unit when the suite fails on the take.
+"""Re-open a side-taken unit when the gate fails on the take.
 
 The source portfolio orders its side candidates by the file's era and
 accepts the first the build passes. On php-history-0050 the third of three
@@ -8,17 +8,23 @@ failed, and the repair ladder had nowhere to go: its cluster is the failing
 test's file, and a test file is never the repair.
 
 This rung sits in the run loop's gate-failure ladder, after micro-CEGIS and
-the causal loop and before the context-fault round, and fires when the
-gate's reason begins with the suite stage's — the reason alone is read, so
-a build stage that failed without indicting does not hold it back. The
-cluster is the step's side-taken units —
+the causal loop and before the context-fault round, and fires when the gate
+failed and indicted the candidate, whichever stage failed. The seam captures
+that indictment before any rung runs, with the failing stage's own reason; a
+build stage that failed without indicting (the environment's failure) holds
+the rung back as before. The gate is one gate with two stages: a composition
+the build rejects has its own door (the whole-file repair round re-resolves
+it with the compile error in view), and a take has none but this one — a
+link error names no line for the marker-scoped side pick, so a take that
+failed the build was offered nowhere (php-history-0036). The cluster is the
+step's side-taken units —
 marker units whose accepted text IS one side verbatim — and the candidates,
 each judged by the same build-and-suite gate, are:
 
 1. the other side, for every side-taken unit of the file at once (a pure
    flip: no model);
-2. one bounded model weave over the side-taken units with the suite's
-   words named, spliced like any resolution and whole-file verified.
+2. one bounded model weave over the side-taken units with the failing
+   stage's words named, spliced like any resolution and whole-file verified.
 
 Behind a whole-file side takeover (``takeover_side_taken_units``) the file
 on the tree is the side the takeover wrote, and both candidates are composed
@@ -289,15 +295,16 @@ def _surrounding_context(
 
 def weave_prompt(path: str, lang: str, taken: list, bases: list,
                  failing: list, *, original: str = "",
-                 flip_error: str = "") -> str:
+                 flip_error: str = "", stage: str = "suite") -> str:
     """The merge ask for the side-taken units: both arms, the region's base
-    when known, bounded surrounding lines, what the test suite said of the
-    take, and any compiler diagnostic from the verbatim flip.
+    when known, bounded surrounding lines, what the failing stage said of
+    the take, and any compiler diagnostic from the verbatim flip.
 
     The suite's words are not called "the failing tests": a suite command
     that builds its tests first can fail in the build, and its lines are
-    then a compiler's. What is known at this rung is that the build gate
-    passed and the test suite did not."""
+    then a compiler's. What is known at this rung is which stage failed
+    (``stage``: the suite's, or the build's); the prompt says that and
+    nothing more."""
     lang = lang or ""
     parts = [
         f"You are re-merging {len(taken)} git conflict region(s) in "
@@ -308,9 +315,23 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
         "makes the test suite pass. Output ONE fenced code block per "
         "region (replacing ONLY the conflict region, NOT the surrounding "
         "context), in order, nothing else."]
+    said = ("What the test suite said of the take (the evidence "
+            "that the verbatim take lost work):")
+    if stage != "suite":
+        parts[0] = (
+            f"You are re-merging {len(taken)} git conflict region(s) in "
+            f"`{path}` after a failed merge. In every region the first "
+            "merge took one side VERBATIM; the project's build then "
+            "failed. For EACH region below, merge CURRENT and REPLAYED "
+            "into one correct region that preserves BOTH sides' changes "
+            "and makes the build and the test suite pass. Output ONE "
+            "fenced code block per region (replacing ONLY the conflict "
+            "region, NOT the surrounding context), in order, nothing "
+            "else.")
+        said = ("What the build said of the take (the evidence "
+                "that the verbatim take lost work):")
     if failing:
-        parts.append("\nWhat the test suite said of the take (the evidence "
-                     "that the verbatim take lost work):")
+        parts.append("\n" + said)
         parts += [f"- {name}" for name in failing]
     if flip_error and flip_error.strip():
         parts.append(
@@ -420,12 +441,25 @@ def parse_weave(raw: str, taken: list, reference: str = ""
     return out, None
 
 
+def failing_stage(orch) -> str:
+    """Which stage of the gate failed: ``"suite"`` when the seam's reason
+    is the suite stage's, ``"build"`` for any other. The words the rung
+    shows the model and writes in its records name that stage."""
+    reason = (getattr(orch, "_seam_entry_reason", None)
+              or getattr(orch, "_last_gate_reason", None) or "")
+    return "suite" if reason.startswith(SUITE_FAILED) else "build"
+
+
 def try_reopen_side_taken(orch, result) -> bool:
     """The run loop's rung. True only when the same gate passed on a
     reopened candidate; the take then no longer stands."""
     reason = (getattr(orch, "_seam_entry_reason", None)
               or getattr(orch, "_last_gate_reason", None) or "")
-    if not reason.startswith(SUITE_FAILED):
+    # The gate is one gate with two stages: a failure that indicts the
+    # candidate opens this door whichever stage failed. The seam's capture
+    # is read first; a caller without it stands on the suite's reason.
+    if not (getattr(orch, "_seam_entry_indicted", False)
+            or reason.startswith(SUITE_FAILED)):
         return False
     latch = getattr(orch, "_side_take_reopen_latch", None)
     if latch is None:
@@ -574,8 +608,9 @@ def _reopen_path(orch, result, path, taken, failing,
             [u for u, _s in taken_arms], base_file, sides or None)
     except Exception:  # noqa: BLE001 — the base is optional in the prompt
         bases = [None] * len(taken_arms)
+    _stage = failing_stage(orch)
     prompt = weave_prompt(
-        path, language, taken_arms, bases, failing,
+        path, language, taken_arms, bases, failing, stage=_stage,
         original=original, flip_error=flip_error)
     arms_tok = sum(
         estimate_tokens(side_text(u, "current"))
@@ -589,7 +624,7 @@ def _reopen_path(orch, result, path, taken, failing,
     out_tok = max(256, arms_tok // 2 + 64)
     if prompt_tok + out_tok > window - 256 and original:
         prompt = weave_prompt(
-            path, language, taken_arms, bases, failing,
+            path, language, taken_arms, bases, failing, stage=_stage,
             original="", flip_error=flip_error)
         prompt_tok = estimate_tokens(prompt)
     if prompt_tok + out_tok > window - 256:
@@ -705,10 +740,11 @@ def _reopen_path(orch, result, path, taken, failing,
     return False
 
 
-def _region_record(cand, unit, side, text: str, candidate: str):
+def _region_record(cand, unit, side, text: str, candidate: str,
+                   stage: str = "suite"):
     """The record of one re-merged region, under the rung's own name: the
     other side's lines verbatim for the flip, the model's weave for the
-    weave."""
+    weave. ``stage`` is the gate's stage that failed on the take."""
     return cand.model_copy(update={
         "candidate_id": f"{unit.unit_id}:{MECHANISM}.{candidate}",
         "resolved_text": text,
@@ -717,7 +753,7 @@ def _region_record(cand, unit, side, text: str, candidate: str):
             if candidate == "other_side" else WEAVE_PROVENANCE),
         "prompt_version": f"{MECHANISM}.{candidate}",
         "explanation": (
-            f"the suite failed on the {side} take; "
+            f"the {stage} failed on the {side} take; "
             + ("the other side passes the gate" if candidate
                == "other_side" else
                "the model's weave of both arms passes the gate")),
@@ -741,9 +777,10 @@ def _land(orch, result, path, buffer: str, here: list,
             orch, result, path, buffer, here, new_texts, candidate,
             val, _restore, takeover_ou=takeover_ou)
     else:
+        _stage = failing_stage(orch)
         landings = [
             (ou, _region_record(cand, unit, side, new_texts[unit.unit_id],
-                                candidate))
+                                candidate, _stage))
             for ou, unit, cand, side in here]
         landed = land(orch, result, path, buffer, val, landings,
                       mechanism=MECHANISM, candidate=candidate,
@@ -774,12 +811,13 @@ def _land_on_take(orch, result, path, buffer: str, here: list,
     outcome, the records and the map back before the bytes are."""
     validated = getattr(val, "resolved_text", None)
     write_buf = validated if isinstance(validated, str) and validated else buffer
+    _stage = failing_stage(orch)
     update = {
         "candidate_id": f"{takeover_ou.unit.unit_id}:{MECHANISM}.{candidate}",
         "resolved_text": write_buf,
         "prompt_version": f"{MECHANISM}.{candidate}",
         "explanation": (
-            f"the suite failed on the {here[0][3]} take; "
+            f"the {_stage} failed on the {here[0][3]} take; "
             + ("the other side passes the gate at its region" if candidate
                == "other_side" else
                "the model's weave of both arms passes the gate")),
@@ -791,7 +829,7 @@ def _land_on_take(orch, result, path, buffer: str, here: list,
     # a region whose unit has no outcome (a take that resolved no unit)
     # has nothing to record on: the whole-file outcome is its record
     regions = [(ou, _region_record(cand, unit, side, new_texts[unit.unit_id],
-                                   candidate))
+                                   candidate, _stage))
                for ou, unit, cand, side in here if ou is not None]
     saved = [(ou, ou.accepted) for ou, _c in regions]
     accepted_map = getattr(orch, "_step_accepted_by_path", None)
