@@ -327,3 +327,76 @@ def test_the_tier2_fallbacks_record_follows_the_landing():
     assert landing < emit, "the record is written before the landing"
     payload = window[emit:emit + 400]
     assert "if _fb_landed" in payload and "else None" in payload
+
+
+def _two_poor_passers_round(tmp_path, monkeypatch, shares):
+    """The real step on a gate that passes each side whole and refuses
+    the composition; the union share of each passer is ``shares`` in
+    evaluation order (the measure is patched). Returns the orchestrator
+    and, for every journal entry after the portfolio's pick, the worktree
+    file's text at the moment the entry was written."""
+    from capybase.config import Config
+
+    repo = _conflicted(tmp_path)
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    orch = Orchestrator(
+        cfg, repo=str(repo),
+        resolution_engine=ResolutionEngine(cfg.model, client=_TakesCurrent()),
+        out=lambda *_a, **_k: None)
+    orch._step_seeded_files = set()
+    sides = (_CURRENT, _REPLAYED)
+
+    def verify_file(*args, **kwargs):
+        whole = kwargs.get("whole_text")
+        if whole in sides:
+            return VerificationResult(
+                candidate_id="f.c:file", unit_id="f.c:file", passed=True,
+                hard_failures=[], features={})
+        return _failing([_GAP])
+
+    monkeypatch.setattr(orch.verification, "verify_file", verify_file)
+    monkeypatch.setattr(
+        orch.verification, "verify",
+        lambda unit, cand, **kw: VerificationResult(
+            candidate_id=cand.candidate_id, unit_id=unit.unit_id, passed=True,
+            hard_failures=[], features={}))
+    given = iter(shares)
+    monkeypatch.setattr(
+        "capybase.merge_intent.conflict_union_presence",
+        lambda original, text: next(given))
+    seen: list = []
+    picked = {"at": None}
+    emit = orch.journal.emit
+
+    def journal(event, payload=None, **fields):
+        emit(event, payload, **fields)
+        if event == "whole_file_portfolio":
+            picked["at"] = len(seen)
+        seen.append((event, (repo / _PATH).read_text()))
+
+    monkeypatch.setattr(orch.journal, "emit", journal)
+    for door in ("_try_side_takeover_rescue", "_try_zero_resolution_round",
+                 "_try_context_fault_round", "_try_artifact_regeneration",
+                 "_f1_tier2_adjudicate", "_try_context_merge"):
+        monkeypatch.setattr(orch, door, lambda *a, **k: None)
+    orch._resolve_step()
+    return orch, seen, picked["at"]
+
+
+def test_the_picked_side_is_on_the_file_from_the_pick_on(tmp_path, monkeypatch):
+    """Two sides each pass the gate whole and each keeps little of the
+    union, so both are evaluated and the richer of the two is picked.
+    The pick is the file's text from that line on — the buffer, the
+    accepted map — but the probes leave the LAST passer on disk, and the
+    richer one was evaluated first: until the landing wrote the pick, the
+    file held a side the ladder had not chosen, and anything that read
+    the worktree file in between read it. The pick is written at the
+    pick."""
+    _orch, seen, at = _two_poor_passers_round(tmp_path, monkeypatch, (0.4, 0.3))
+    assert at is not None, [e for e, _t in seen]
+    after = seen[at + 1:]
+    assert after, "nothing is journaled between the pick and the end"
+    # the first passer (the current side, share 0.4) is the pick
+    assert all(text == _CURRENT for _event, text in after), after[:3]

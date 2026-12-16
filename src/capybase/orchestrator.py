@@ -13793,6 +13793,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                             (_side, _pshare, _cand_list, _wf_buf,
                              _wf_val) = _portfolio_land_pick(
                                 self, path, _portfolio_passers)
+                            if _wf_buf is not _portfolio_passers[-1][3]:
+                                # The pick may not be the passer the probes
+                                # left on the file: a union-poor passer is
+                                # evaluated first and the other side after
+                                # it, and the richer of two poor ones wins.
+                                # The file is the pick's text from this line
+                                # to the landing — what the ladder carries.
+                                self._write_worktree_only(
+                                    path, _wf_buf, accepted=_cand_list)
                             accepted = _cand_list
                             buffer = _wf_buf
                             # Signal success — break out of the while.
