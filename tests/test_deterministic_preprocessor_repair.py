@@ -610,3 +610,22 @@ def test_c_rawline_dupes_exclusive_across_c23_elif_arms():
     ) is None
     assert _c_rawline_dupes(
         two_arm.replace("#elifdef HAVE_TLS", "#else")) is None
+
+
+def test_the_else_arms_are_spelled_once_and_both_scans_read_them():
+    """The raw-line duplicate scan and the duplicate-definition evidence
+    each carried the preprocessor else arms as a tuple of their own: the
+    C23 directives reached one spelling, and the other module's was the
+    same four words by hand. Both seats read one tuple now, beside the
+    balance's own regexes."""
+    import inspect
+
+    import capybase.dup_definition_evidence as dde
+    from capybase import verification
+
+    assert verification._PP_ELSE_ARMS == ("else", "elif", "elifdef", "elifndef")
+    assert dde._PP_ELSE_ARMS is verification._PP_ELSE_ARMS
+    spelled = [m for m in (verification, dde)
+               if '"elifdef", "elifndef")' in inspect.getsource(m)]
+    assert spelled == [verification]
+    assert inspect.getsource(verification).count('"elifdef", "elifndef")') == 1

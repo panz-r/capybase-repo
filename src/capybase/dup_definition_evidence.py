@@ -18,6 +18,7 @@ from capybase.langs import any_of as _lang_any_of
 # three of the eradicator's five phrases enrich nothing: the failure was
 # diagnosed but the model retried it with no existing-definition context.
 from capybase.verification import _DUP_DEF_ENRICHMENT_MARKERS as _DUP_DEF_MARKERS
+from capybase.verification import _PP_ELSE_ARMS
 import re
 
 def _dropped_units_for(
@@ -775,7 +776,7 @@ def _shared_context_duplicate_definitions(
             head = d[0]
             if head in ("ifdef", "ifndef", "if"):
                 pp_stack.append(False)
-            elif head in ("else", "elif", "elifdef", "elifndef"):
+            elif head in _PP_ELSE_ARMS:
                 if pp_stack:
                     pp_stack[-1] = True
             elif head == "endif":

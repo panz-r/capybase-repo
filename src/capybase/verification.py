@@ -3151,6 +3151,12 @@ def _strip_strings_comments(text: str, language: str | None = None) -> list[str]
 _PP_OPEN_RE = re.compile(r"^\s*#\s*(if|ifdef|ifndef)\b")
 _PP_ELSE_RE = re.compile(r"^\s*#\s*(else|elif(?:def|ndef)?)\b")
 _PP_CLOSE_RE = re.compile(r"^\s*#\s*endif\b")
+#: The directives that ride an open ``#if``'s else arm, as the bare word a
+#: scan reads off the line — the regexes' four, for every scan that walks
+#: alternative arms: the raw-line duplicate scan here, and the
+#: duplicate-definition evidence. One tuple, so a directive added for the
+#: balance is added for them.
+_PP_ELSE_ARMS = ("else", "elif", "elifdef", "elifndef")
 
 
 def _preprocessor_imbalance_line(text: str) -> int | None:
@@ -7540,7 +7546,7 @@ def _pp_condition_signatures(masked_text: str) -> list[list[tuple[int, int]]]:
             # balance's own law (_PP_ELSE_RE, RR21-58); without them the
             # token never advances and alternative-arm definitions read
             # as co-active.
-            if d in ("else", "elif", "elifdef", "elifndef"):
+            if d in _PP_ELSE_ARMS:
                 if stack:
                     _c, _t = stack[-1]
                     stack[-1] = (_c, _t + 1)
