@@ -52,6 +52,11 @@ class _Git:
     def read_blob(self, ref, path):
         return self._blobs.get((ref, path))
 
+    # the fork writes through the backend; the fake answers it with a
+    # plain write under the repo, as the landing fakes do
+    def write_worktree_file(self, path, data):
+        (self.repo / path).write_bytes(data)
+
 
 @dataclass
 class _Unit:
@@ -862,3 +867,122 @@ def test_the_probe_flavor_gates_a_throwaway_result_and_the_take_the_steps_own():
     assert result.tests_passed is False
     assert Orchestrator._micro_re_gate(holder, result) is True
     assert held[1] is result and result.tests_passed is True
+
+
+# ---------------------------------------------------------------------------
+# the fork's writes are the backend's — atomic, and a failed restore is said
+# ---------------------------------------------------------------------------
+
+
+def _real_write(fake):
+    """The fake's git answers the backend's real write (tmp + replace).
+    No git call stands behind it for a file that exists."""
+    from capybase.git_backend import GitBackend
+    fake.git.write_worktree_file = (
+        GitBackend.write_worktree_file.__get__(fake.git))
+
+
+def _full_disk(monkeypatch, repo) -> list:
+    """Every write-open under ``repo`` meets a full disk: on an existing
+    file the truncate lands, then the write has no room. Returns the
+    names the disk refused."""
+    import builtins
+    import io
+    import os
+    real_open = builtins.open
+    refused: list[str] = []
+
+    def _no_room(file, mode="r", *args, **kwargs):
+        under = (isinstance(file, os.PathLike)
+                 and repo in Path(os.fspath(file)).parents)
+        if ("w" in mode or "a" in mode) and under:
+            handle = real_open(file, mode, *args, **kwargs)
+            handle.close()
+            refused.append(os.fspath(file))
+            raise OSError(28, "No space left on device")
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", _no_room)
+    monkeypatch.setattr(io, "open", _no_room)
+    return refused
+
+
+def _failed_restores(fake):
+    return [p for n, p in fake.journal.events
+            if n == "stall_frame_restore_failed"]
+
+
+def test_a_full_disk_at_the_probes_leaves_the_buffer_standing(monkeypatch):
+    """The probes and their restores write through the backend's atomic
+    write. They were the bare in-place Path.write_bytes: on a full disk
+    the probe's write-open truncated the merged file before the write
+    failed, and the restore that followed failed the same way and said
+    nothing — the buffer the fork entered on stood truncated, with the
+    escalation composed over it. A failed atomic write leaves the file
+    standing, and a restore that cannot run is journaled with its path."""
+    import os
+    fake = _FakeOrch()                       # neither frame passes
+    _real_write(fake)
+    _full_disk(monkeypatch, fake.repo)
+    assert _fork(fake) is False
+    assert [p["passed"] for _n, p in _probes(fake)] == [False, False]
+    assert (fake.repo / fake.path).read_text() == fake.merged_text
+    assert not [n for n in os.listdir(fake.repo / "pkg") if ".tmp." in n]
+    restores = _failed_restores(fake)
+    assert restores, "the restore that could not run is not journaled"
+    assert {p["path"] for p in restores} == {fake.path}
+    assert "No space left on device" in restores[0]["error"]
+
+
+def test_a_full_disk_at_the_take_leaves_the_buffer_standing(monkeypatch):
+    """The take's write and its restore too: a take whose write the disk
+    refuses declines as a take whose gate failed, with the buffer the
+    fork entered on still on disk."""
+    import builtins
+    import io
+    import os
+    fake = _FakeOrch()                       # one clean frame: the take follows
+    fake.clean_texts = {fake.cur_text}
+    _real_write(fake)
+    real_open = builtins.open
+
+    def _no_room(file, mode="r", *args, **kwargs):
+        # room for both probes; none once they are journaled — the take's
+        under = (isinstance(file, os.PathLike)
+                 and fake.repo in Path(os.fspath(file)).parents)
+        if ("w" in mode or "a" in mode) and under \
+                and len(_probes(fake)) == 2:
+            raise OSError(28, "No space left on device")
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", _no_room)
+    monkeypatch.setattr(io, "open", _no_room)
+    assert _fork(fake) is False
+    assert [p["passed"] for _n, p in _probes(fake)] == [True, False]
+    assert (fake.repo / fake.path).read_text() == fake.merged_text
+    assert fake.path not in (fake._micro_patched_paths or [])
+    assert _decision(fake)[-1][1]["outcome"] == "regate_failed"
+    assert {p["path"] for p in _failed_restores(fake)} == {fake.path}
+
+
+def test_a_multi_frame_restore_that_cannot_run_names_each_file(monkeypatch):
+    """The multi-frame probe writes each implicated file and the frame
+    through the same backend write, and a restore that fails is journaled
+    per file — its helper's restore swallowed the failure."""
+    fake = _MultiFake(
+        blobs={("HEAD", "pkg/other.c"): b"int cur_other;\n",
+               ("REBASE_HEAD", "pkg/other.c"): b"int rep_other;\n"},
+        gate_ok=False)
+    fake._seam_entry_diagnostics = [
+        "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    files = (fake.path, "pkg/other.c")
+    before = {rel: (fake.repo / rel).read_bytes() for rel in files}
+    _real_write(fake)
+    _full_disk(monkeypatch, fake.repo)
+    assert _run_multi(fake) is False
+    assert {rel: (fake.repo / rel).read_bytes() for rel in files} == before
+    restores = _failed_restores(fake)
+    assert restores, "the restores that could not run are not journaled"
+    assert {p["path"] for p in restores} == set(files)

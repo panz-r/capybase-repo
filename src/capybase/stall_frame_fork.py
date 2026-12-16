@@ -102,6 +102,16 @@ def stall_attributed_path(orch, result):
     return None
 
 
+def _note_failed_restore(orch, path, rel, exc):
+    """A restore that could not put a file back is said here, with its
+    path: the fork only declines, and the file now holds a pristine
+    side's text, or is absent (the indictment waiver's own record)."""
+    orch.journal.emit(
+        "stall_frame_restore_failed",
+        {"path": rel, "error": f"{type(exc).__name__}: {exc}"[:160]},
+        step_index=orch.step, path=path)
+
+
 def stall_multi_frame_probe(orch, result, path, single_probes,
                               entry_errors):
     """S31T4-IMPROVE β2: the multi-file frame probe.
@@ -187,8 +197,11 @@ def stall_multi_frame_probe(orch, result, path, single_probes,
         # before any restore ran (nlohmann-json-history-0027: the
         # stem "json" of an error in include/nlohmann/json.hpp
         # matched doc/json.gif).
-        (repo / rel).write_bytes(
-            text.encode("utf-8", "surrogateescape"))
+        # The write is the backend's (tmp + os.replace), as every
+        # landing's is: a failed one leaves the file standing, where
+        # the in-place write truncated it before the write failed.
+        orch.git.write_worktree_file(
+            rel, text.encode("utf-8", "surrogateescape"))
 
     def _write_all(texts):
         for rel, text in texts.items():
@@ -198,8 +211,8 @@ def stall_multi_frame_probe(orch, result, path, single_probes,
         for rel, text in snapshots.items():
             try:
                 _write_bytes(rel, text)
-            except OSError:
-                pass
+            except OSError as exc:
+                _note_failed_restore(orch, path, rel, exc)
 
     import time as _mp_t
     multi = {}
@@ -379,8 +392,10 @@ def try_stall_frame_fork(orch, result) -> bool:
         # R66-IC1 crash posture) and a partial write escapes the
         # restore; bytes round-trip exactly.
         try:
-            file_p.write_bytes(
-                text.encode("utf-8", "surrogateescape"))
+            # the backend's atomic write (tmp + os.replace): a failed
+            # one leaves the buffer standing
+            orch.git.write_worktree_file(
+                path, text.encode("utf-8", "surrogateescape"))
         except OSError:
             # A write that failed judged nothing: the frame is not
             # proven feasible, and the caller's restore puts the
@@ -400,10 +415,10 @@ def try_stall_frame_fork(orch, result) -> bool:
         try:
             # RR59-04: the restore's byte-identity claim — the
             # snapshot's own encode domain, exact bytes back.
-            file_p.write_bytes(
-                snapshot.encode("utf-8", "surrogateescape"))
-        except OSError:
-            pass
+            orch.git.write_worktree_file(
+                path, snapshot.encode("utf-8", "surrogateescape"))
+        except OSError as exc:
+            _note_failed_restore(orch, path, path, exc)
 
     # What the gate said about the pre-fork buffer. The probes re-gate
     # on a side's whole file, and a passing one clears the gate's
