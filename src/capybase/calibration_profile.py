@@ -501,12 +501,26 @@ class ModelProfile:
         if not isinstance(notes, list):
             notes = [str(notes)]
 
-        # Each section reads from its nested dict if present, else the flat key
-        # (backward compat with the legacy flat format). `_sec(d, name, key)`
-        # returns the nested-section value when available, falling back to flat.
+        # Each section reads from its nested dict if present, else the flat
+        # key (backward compat with the legacy flat format). `_sec(name,
+        # key)` returns the nested-section value when available, falling
+        # back to flat. A section that is PRESENT but not an object
+        # reaches no intake wall — every section's shape is read through
+        # `_section_object`, which fails the load on it (the prompt
+        # section's own raise, spelled once for the four).
+        def _section_object(name: str) -> "dict[str, Any] | None":
+            raw = d.get(name)
+            if raw is not None and not isinstance(raw, dict):
+                raise ValueError(
+                    f"calibration profile {name!r} section is "
+                    f"{type(raw).__name__}, not an object — a "
+                    "present corrupt section fails the load, it never "
+                    "loads as defaults")
+            return raw
+
         def _sec(name: str, key: str, default: Any) -> Any:
-            nested = d.get(name)
-            if isinstance(nested, dict) and key in nested:
+            nested = _section_object(name)
+            if nested is not None and key in nested:
                 return nested[key]
             return d.get(key, default)
 
@@ -558,8 +572,8 @@ class ModelProfile:
         # default); a PRESENT value that fails its intake wall fails
         # the load — the capability/quality/retrieval sections' own
         # form — and a PRESENT section whose shape is not an object
-        # fails outright (the prompt section's raise below: a
-        # non-object reaches no intake wall). RR38-75 (RF-770): the
+        # fails outright (`_section_object`, the rule every section
+        # reads: a non-object reaches no intake wall). RR38-75 (RF-770): the
         # old blanket swallow turned ANY corrupt value (NaN, a JSON
         # true, a garbage string) into whole-section defaults with
         # problems() empty while the journaled calibration_applied
@@ -567,14 +581,8 @@ class ModelProfile:
         # in force; 0.8 is). Merely out-of-range values still route
         # through problems().
         safety_section = SafetyProfile()
-        raw_safety = d.get("safety")
-        if raw_safety is not None and not isinstance(raw_safety, dict):
-            raise ValueError(
-                "calibration profile 'safety' section is "
-                f"{type(raw_safety).__name__}, not an object — a "
-                "present corrupt section fails the load, it never "
-                "loads as defaults")
-        if isinstance(raw_safety, dict):
+        raw_safety = _section_object("safety")
+        if raw_safety is not None:
             # a missing key takes the section's own default (one
             # spelling — the fresh instance above, not re-typed numbers)
             safety_section = SafetyProfile(

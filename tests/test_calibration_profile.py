@@ -846,3 +846,37 @@ def test_the_embedding_floor_is_one_number():
     src = inspect.getsource(cli)
     assert "prev_floor = DEFAULT_EMBEDDING_MIN_SIMILARITY" in src
     assert "prev_floor = 0.35" not in src
+
+
+def test_a_present_non_object_section_fails_the_load():
+    """The four sections read one shape rule. The capability, quality and
+    retrieval sections read through `_sec`, which answered the flat-key
+    fallback for a section that was present but not an object — so
+    `"quality": [2, true, false]` loaded with samples=1 and
+    `"retrieval": "garbage"` with no floor, problems() empty — while the
+    safety seat raised on the same shape. A present non-object fails the
+    load everywhere now; an absent or empty section stays graceful."""
+    from capybase.calibration_profile import QualityProfile, RetrievalProfile
+
+    base = {"model": "m1", "prompt": {},
+            "capability": {"max_tokens": 4096}}
+    for name, bad in (("capability", 7), ("quality", [2, True, False]),
+                      ("retrieval", "garbage"), ("safety", "retries")):
+        with pytest.raises(ValueError, match=f"'{name}' section is "):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                ModelProfile.from_dict({**base, name: bad})
+    # an object section reads its keys; an absent or empty one is default
+    loaded = ModelProfile.from_dict(
+        {**base, "quality": {"samples": 3}, "retrieval": {},
+         "safety": {"max_retries_per_unit": 4}})
+    assert loaded.quality.samples == 3
+    assert loaded.retrieval == RetrievalProfile()
+    assert loaded.safety.max_retries_per_unit == 4
+    absent = ModelProfile.from_dict(dict(base))
+    assert absent.quality == QualityProfile()
+    assert absent.safety.is_default
+    # the legacy flat format: no section objects, every key at the top
+    flat = ModelProfile.from_dict(
+        {"model": "m1", "prompt": {}, "max_tokens": 4096, "samples": 2})
+    assert flat.quality.samples == 2
