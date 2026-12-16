@@ -44,10 +44,13 @@ when the composition first failed, captured once at the seam. The ask is
 to resolve the conflict again: the previous resolution is material, not
 a text to patch, and the model may resolve differently. The answer is
 coerced as any resolve answer is, spliced like any resolution, whole-file
-verified, and judged by the same build-and-suite gate. It lands only when
-the gate passes on it; every decline restores the pre-rung bytes, the
-unit's accepted candidate and the gate's verdict on that tree. Latched once
-per step.
+verified, and judged by the same build-and-suite gate. A candidate lands
+when the gate passes on it; one the gate still fails is kept when it is
+progress — its failures a strict subset of the best tree's, none new — and
+the rung goes on from the better tree, so a second unit is posed against
+one failure where there were two. Every other decline restores the pre-rung
+bytes, the unit's accepted candidate and the gate's verdict on that tree.
+Latched once per step.
 
 Before any model is asked, the mirror of a union of two additions goes
 through the same gate. sqlite-history-0060's combination search shipped the
@@ -103,6 +106,7 @@ MECHANISM = "composition_reopen"
 REOPENED = "composition_reopened"
 DECLINED = "composition_reopen_declined"
 ORDERED = "composition_reopen_ordered"
+KEPT = "composition_reopen_kept"
 WEAVE_PROVENANCE = "model_composition_reopen"
 
 #: The heading of the block that shows the resolution the suite rejected;
@@ -642,20 +646,26 @@ def try_reopen_composed(orch, result) -> bool:
               units=[u.unit_id for _o, u, _c in here
                      if u.path == served[0]][:MAX_POSED])
     # The step's two budgets, shared by its files: what one file spends,
-    # the next does not have.
+    # the next does not have. And the step's best tree so far, by the
+    # gate's failures on it: a pose that removes failures and adds none
+    # is kept against it, in whatever file the rung is.
     left = {"posed": MAX_POSED, "mirrored": MAX_MIRRORED}
+    best = {"lines": evidence_lines(orch, None)}
     return rung_paths(
         orch, here,
         lambda path, _here: _reopen_path(
-            orch, result, path, here, evidence, left),
+            orch, result, path, here, evidence, left, best),
         declined=DECLINED, order=served,
         stop=lambda: left["posed"] <= 0 and left["mirrored"] <= 0)
 
 
-def _reopen_path(orch, result, path, here, evidence, left) -> bool:
+def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
     """Pose the composed units of one file. ``left`` is the step's to spend
     — ``posed`` model calls and ``mirrored`` gates — which this path draws
-    on; a later file gets what remains."""
+    on; a later file gets what remains. ``best`` holds the gate's failures
+    on the step's best tree so far."""
+    from capybase.test_execution import gate_stash
+
     accepted = _accepted_in(result, path)
     from capybase.orchestrator import round_complete
     if not accepted:
@@ -714,6 +724,30 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
     _verify = entered.verify(
         path=path, language=language, original=original, pristine=pristine)
 
+    def _progress():
+        """The leave ``land`` asks for after a failed gate: the gate's
+        failures on the candidate's tree against the best tree's so far.
+        The gate's evidence is a set of failures, and a candidate that
+        removes failures and adds none is progress — a mirror or a pose
+        alike: kept, and the rung goes on from the better tree (two units
+        break the suite, and no single re-posing could pass a gate that
+        still judged the other). One that adds a failure, or that the
+        gate's lines cannot place, is declined as any other failed
+        candidate."""
+        now = [str(x) for x in
+               (getattr(orch, "_last_gate_error_lines", None) or []) if x]
+        before = best["lines"]
+        if not now or not before or not set(now) < set(before):
+            return ""
+        gone = len(set(before) - set(now))
+        best["lines"] = now
+        # the tree the rung stands on is this one now: a later decline
+        # puts it back, not the tree the rung entered on
+        entered.snapshot = target.read_bytes()
+        entered._verdict = gate_stash(orch)
+        return (f"{len(now)} failures where the tree before had "
+                f"{len(before)}: none new, {gone} gone; the gate still fails")
+
     # Before any model is asked: the mirror of a union of two additions. The
     # suite rejected one order of lines the inputs do not order; the other
     # order is a candidate on the same evidence, and costs no model call.
@@ -743,10 +777,16 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
                 (getattr(val, "hard_failures", None) or [""])[0])[:160]
                 or "verify failed", unit)
             continue
-        if _land(orch, result, path, buffer, ou, unit,
-                 cand.model_copy(update={"resolved_text": text}),
-                 text, val, _decline, _restore, seat=_mirror_seat(order)):
+        landed = _land(orch, result, path, buffer, ou, unit,
+                       cand.model_copy(update={"resolved_text": text}),
+                       text, val, _decline, _restore, seat=_mirror_seat(order),
+                       progress=_progress)
+        if landed is True:
             return True
+        if landed == "kept":
+            # the next mirror is spliced with this one standing in the file
+            accepted = _accepted_in(result, path)
+            continue
         _restore()
 
     from capybase.resolution_engine import build_resolve_prompt
@@ -859,9 +899,14 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
                 (getattr(val, "hard_failures", None) or [""])[0])[:160]
                 or "verify failed", unit, reply_head=raw[:300])
             continue
-        if _land(orch, result, path, buffer, ou, unit, merge,
-                 text, val, _decline, _restore):
+        landed = _land(orch, result, path, buffer, ou, unit, merge,
+                       text, val, _decline, _restore, progress=_progress)
+        if landed is True:
             return True
+        if landed == "kept":
+            # the next pose is spliced with this answer standing in it
+            accepted = _accepted_in(result, path)
+            continue
         _restore()
     _restore()
     return False
@@ -876,9 +921,12 @@ def _mirror_seat(order: str) -> dict:
 
 
 def _land(orch, result, path, buffer: str, ou, unit, merge,
-          text: str, val, _decline, _restore, *, seat=None) -> bool:
+          text: str, val, _decline, _restore, *, seat=None,
+          progress=None) -> "bool | str":
     """Land the unit's candidate (``reopen_common.land``) and let the same
-    gate judge. On a failed gate the previous resolution stands again.
+    gate judge. On a failed gate the previous resolution stands again —
+    unless ``progress`` keeps the candidate as an improvement, and then
+    ``"kept"`` returns and nothing is restored.
 
     ``seat`` names the candidate being landed — the model's ask (the
     default) or the mirror — with the provenance and the words its record
@@ -897,10 +945,14 @@ def _land(orch, result, path, buffer: str, ou, unit, merge,
             "explanation": seat["explanation"],
         }))],
         mechanism=MECHANISM, candidate=seat["candidate"],
-        gauntlet=seat["gauntlet"], restore=_restore)
-    if landed:
+        gauntlet=seat["gauntlet"], restore=_restore, progress=progress)
+    if landed is True:
         _emit(orch, REOPENED, path=path, candidate=seat["candidate"], stage="gate",
               reason=None, units=[unit.unit_id])
         return True
+    if landed:
+        _emit(orch, KEPT, path=path, candidate=seat["candidate"], stage="gate",
+              reason=str(landed), units=[unit.unit_id])
+        return "kept"
     _decline(seat["candidate"], "gate", "the gate still fails", unit, reply_head=None)
     return False

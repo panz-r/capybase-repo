@@ -149,9 +149,13 @@ class _FakeOrch:
 
     def __init__(self, tmp: Path, *, reason: str = SUITE_FAILED,
                  evidence=(EVIDENCE[0],), verify=(), gate=(), engine=None,
-                 on_disk: str | None = None):
+                 on_disk: str | None = None, gate_lines=()):
         self.step = 1
         self.journal = _Journal()
+        # a failed gate's own failure lines, one script entry per gate run:
+        # the rung reads them as a set when it judges whether a pose the
+        # gate still fails is progress
+        self._gate_lines = list(gate_lines)
         # the landing writes a resolved file through the git backend's
         # write_worktree_file; the fake answers it with a plain write under
         # the repo — a Path.write_bytes, so a test can still make it fail
@@ -182,6 +186,8 @@ class _FakeOrch:
         ok = self._gate.pop(0)
         on_disk = (Path(self.git.repo) / PATH).read_text()
         self.records.append(("gate", tuple(self._micro_patched_paths), on_disk))
+        if self._gate_lines:
+            self._last_gate_error_lines = list(self._gate_lines.pop(0))
         return ok
 
     def _record_resolution_attempt(self, ou, **kw):
@@ -723,6 +729,92 @@ def test_a_second_composed_unit_is_posed_when_the_first_merge_fails_the_gate(tmp
     assert len(orch.resolution_engine.asks) == 2
     assert also.accepted.resolved_text == MERGED
     assert posed.accepted.resolved_text == UNION
+
+
+#: the gate's failure lines on a tree where two composed units each break
+#: a different test
+TWO_FAILURES = ["test failed: clean_then_check", "test failed: other_check"]
+FIXED = "    if label.strip():\n        raise ValueError\n"
+
+
+def _two_posed(tmp_path, *, gate, gate_lines, evidence=TWO_FAILURES):
+    """Two composed units and an engine that answers the first pose with
+    one text and the second with another."""
+    first, second, on_disk = _two_units()
+    replies = [json.dumps({"resolved_text": MERGED}),
+               json.dumps({"resolved_text": FIXED})]
+    eng = _engine({"resolved_text": MERGED})
+
+    def _complete(prompt, *, json_mode=False, max_tokens=None, **kw):
+        eng.asks.append(prompt)
+        return LLMResponse(text=replies.pop(0), finish_reason="stop")
+    eng.raw_complete = _complete
+    orch = _FakeOrch(tmp_path, evidence=tuple(evidence), verify=[True, True],
+                     gate=gate, engine=eng, on_disk=on_disk,
+                     gate_lines=gate_lines)
+    return (orch, _accepted(first, UNION, "combination_search"),
+            _accepted(second, UNION, "combination_search"))
+
+
+def test_a_pose_that_removes_failures_and_adds_none_is_kept(tmp_path):
+    """The gate's evidence is a set of failures. Two composed units break
+    the suite, and no single re-opening could pass a gate that still judged
+    the other: each was restored and the failing composition shipped. A
+    pose whose failures are a strict subset of the tree's is progress: it
+    is kept, and the next unit is posed against the fewer failures."""
+    from capybase.composition_reopen import KEPT, try_reopen_composed
+    orch, posed, also = _two_posed(
+        tmp_path, gate=[False, True],
+        gate_lines=[["test failed: other_check"], []])
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert len(orch.resolution_engine.asks) == 2
+    assert posed.accepted.resolved_text == MERGED
+    assert also.accepted.resolved_text == FIXED
+    # the second pose was spliced with the first answer standing in it
+    assert (tmp_path / PATH).read_text() == splice_all_resolutions(
+        TWO_BLOCKS, [(SPAN, MERGED), (SPAN2, FIXED)])
+    kept, = _events(orch, KEPT)
+    assert kept["candidate"] == "model" and kept["units"] == ["lib.py:1:0"]
+    assert "none new, 1 gone" in kept["reason"]
+    attempts = [r for r in orch.records if r[0] == "attempt"]
+    assert attempts == [("attempt", "lib.py:1:0", "accept"),
+                        ("attempt", "lib.py:8:0", "accept")]
+
+
+def test_a_pose_that_adds_a_failure_or_removes_none_is_not_kept(tmp_path):
+    """Progress is a strict subset: a pose that adds a failure is not kept
+    (its own test fixed, another broken), nor one that removes none."""
+    from capybase.composition_reopen import KEPT, try_reopen_composed
+    for lines in (["test failed: other_check", "test failed: a_new_one"],
+                  ["test failed: clean_then_check", "test failed: other_check"]):
+        orch, posed, also = _two_posed(
+            tmp_path, gate=[False, True], gate_lines=[list(lines), []])
+        assert try_reopen_composed(orch, _result(posed, also)) is True
+        assert posed.accepted.resolved_text == UNION      # restored, as before
+        assert also.accepted.resolved_text == FIXED
+        assert _events(orch, KEPT) == []
+        assert ("model", "gate", "the gate still fails") in _declines(orch)
+
+
+def test_kept_progress_stands_when_no_pose_passes_the_gate(tmp_path):
+    """The rung answers False — the gate did not pass — and the tree it
+    leaves is the better one, with the gate's verdict on it: a later rung
+    and the reason composed after judge that tree, not the one the rung
+    entered on."""
+    from capybase.composition_reopen import KEPT, try_reopen_composed
+    unit = _unit()
+    orch = _FakeOrch(tmp_path, evidence=tuple(TWO_FAILURES), gate=[False],
+                     gate_lines=[["test failed: other_check"]],
+                     on_disk=_spliced(UNION))
+    ou = _accepted(unit, UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert (tmp_path / PATH).read_text() == _spliced(MERGED)
+    assert ou.accepted.resolved_text == MERGED
+    assert orch._last_gate_error_lines == ["test failed: other_check"]
+    kept, = _events(orch, KEPT)
+    assert "the gate still fails" in kept["reason"]
+    assert [r for r in orch.records if r[0] == "attempt"] == [
+        ("attempt", "lib.py:1:0", "accept")]
 
 
 # ---------------------------------------------------------------------------
@@ -1687,6 +1779,117 @@ def test_the_run_loop_reposes_a_composition_the_suite_rejected(tmp_path):
              _row("R", 2, "    label = label.lower()"))
     assert any(row in repose for row in first), [ln for ln in repose.split("\n") if "|" in ln][
         [i for i, ln in enumerate(repose.split("\n")) if "PREVIOUS RESOLUTION" in ln][0]:][:6]
+
+
+def _repo_two_breaks(tmp_path: Path) -> Path:
+    """Two functions, far enough apart for two conflict blocks, with the
+    same conflict in each: the current side checks that a label is
+    non-empty, the replayed side strips it first. The suite checks both.
+    The blind union in either function fails that function's test, so the
+    composed file fails two, and no single re-posing can pass the gate
+    while the other function still holds its union."""
+    from tests.conftest import git
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "lib.py").write_text(
+        "def make(label, raw):\n    return raw\n\n\n"
+        "def pad(value, times):\n"
+        "    out = []\n"
+        "    for _ in range(times):\n"
+        "        out.append(value)\n"
+        "    return out\n\n\n"
+        "def build(label, raw):\n    return raw\n")
+
+    def raises(name, fn):
+        return (f"def {name}(v):\n    try:\n        lib.{fn}(v, 'x')\n"
+                "        return False\n    except ValueError:\n"
+                "        return True\n")
+    (repo / "check.py").write_text(
+        "import lib\n" + raises("raises_make", "make")
+        + raises("raises_build", "build")
+        + "ok1 = raises_make('  ') and raises_make('')\n"
+        "ok2 = raises_build('  ') and raises_build('')\n"
+        "print('ok 1 - make_clean_then_check' if ok1 "
+        "else 'not ok 1 - make_clean_then_check')\n"
+        "print('ok 2 - build_clean_then_check' if ok2 "
+        "else 'not ok 2 - build_clean_then_check')\n"
+        "raise SystemExit(0 if ok1 and ok2 else 1)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-qb", "feat")
+    (repo / "lib.py").write_text(
+        "def make(label, raw):\n" + REP + "    return raw\n\n\n"
+        "def pad(value, times):\n"
+        "    out = []\n"
+        "    for _ in range(times):\n"
+        "        out.append(value)\n"
+        "    return out\n\n\n"
+        "def build(label, raw):\n" + REP + "    return raw\n")
+    git(repo, "commit", "-qam", "feat: strip the labels")
+    git(repo, "checkout", "-q", "main")
+    (repo / "lib.py").write_text(
+        "def make(label, raw):\n" + CUR + "    return raw\n\n\n"
+        "def pad(value, times):\n"
+        "    out = []\n"
+        "    for _ in range(times):\n"
+        "        out.append(value)\n"
+        "    return out\n\n\n"
+        "def build(label, raw):\n" + CUR + "    return raw\n")
+    git(repo, "commit", "-qam", "main: reject the empty labels")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def test_the_run_loop_keeps_a_repose_that_removes_one_of_two_failures(tmp_path):
+    """Two composed units each break a different test. Each single-unit
+    candidate alone left the gate failing on the other, so each was
+    restored and the failing composition shipped. The first is progress
+    (one failure where there were two, none new) and is kept; the second
+    is judged against the one failure left and passes. Here the mirror of
+    each union is the right merge, so no model is asked."""
+    from capybase.candidate_ref import promote_candidate, run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.conftest import git
+
+    kept_name, reopened_name = "composition_reopen_kept", "composition_reopened"
+    cfg = _cfg()
+    repo = _repo_two_breaks(tmp_path)
+    client = _Client(MERGED)
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _report_events(report)
+    names = [e["event_type"] for e in events]
+    assert names.count(kept_name) == 1 and names.count(reopened_name) == 1
+    assert (names.index(kept_name) < names.index(reopened_name)
+            and client.reposes == 0)
+    [kept] = [e["payload"] for e in events if e["event_type"] == kept_name]
+    assert kept["candidate"] == "mirror" and kept["units"] == ["lib.py:1:0"]
+    assert "1 failures where the tree before had 2" in kept["reason"]
+    [landed] = [e["payload"] for e in events
+                if e["event_type"] == reopened_name]
+    assert landed["candidate"] == "mirror" and landed["units"] == ["lib.py:1:1"]
+    gates = [e["payload"] for e in events if e["event_type"] == "suite_gate"]
+    assert gates[0]["outcome"] == "fail" and gates[-1]["outcome"] == "pass"
+    assert sorted(gates[0]["failing"]) == [
+        "test failed: build_clean_then_check",
+        "test failed: make_clean_then_check"]
+
+    def gate_before(event: str):
+        """The gate's own event nearest before ``event``'s: the rung's
+        rungs before it re-gate on their own candidates."""
+        at = names.index(event)
+        return events[max(i for i in range(at) if names[i] == "suite_gate")]["payload"]
+    kept_gate = gate_before(kept_name)  # the tree the first mirror made
+    assert kept_gate["outcome"] == "fail"
+    assert kept_gate["failing"] == ["test failed: build_clean_then_check"]
+    assert gate_before(reopened_name)["outcome"] == "pass"
+    assert promote_candidate(repo, approve=True).promoted
+    shipped = git(repo, "show", "feat:lib.py").stdout
+    assert shipped.count("label = label.strip()") == 2
+    assert shipped.count("if not label:") == 2
+    assert shipped.index("label = label.strip()") < shipped.index("if not label:")
 
 
 def test_the_run_loop_reposes_a_side_take_the_suite_rejected(tmp_path):

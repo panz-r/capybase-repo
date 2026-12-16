@@ -55,10 +55,11 @@ def emit(orch, event: str, *, path, candidate, stage: str, reason=None,
         pass
 
 
-def evidence_lines(orch, limit: int) -> "list[str]":
+def evidence_lines(orch, limit) -> "list[str]":
     """The suite's words about the composition that stalled: captured once
     at the seam, before any repair's re-gate could overwrite them. A run
-    without that capture reads the gate's last lines, as its siblings do."""
+    without that capture reads the gate's last lines, as its siblings do.
+    ``limit`` None takes them all."""
     lines = getattr(orch, "_seam_entry_error_lines", None)
     if lines is None:  # no capture was made: the gate's last lines stand in
         lines = getattr(orch, "_last_gate_error_lines", None) or []
@@ -162,7 +163,8 @@ class CandidateFile:
 
 def land(orch, result, path: str, buffer: str, val,
          landings: list, *, mechanism: str, candidate: str,
-         gauntlet: str, restore=None, before=None, undo=None) -> bool:
+         gauntlet: str, restore=None, before=None, undo=None,
+         progress=None) -> "bool | str":
     """Write the validated buffer, re-point each landing's outcome, and
     let the same gate judge. True only when the gate passed.
 
@@ -176,6 +178,15 @@ def land(orch, result, path: str, buffer: str, val,
     ``before`` is a rung's own step inside the try — the side-take's
     takeover — and ``undo`` puts it back. ``restore`` puts the file's
     pre-rung bytes and the gate's verdict on them back.
+
+    ``progress`` is a rung's leave to keep a candidate the gate still
+    fails. A callable, called after the gate with its verdict standing on
+    the candidate's tree; it returns the reason the candidate is an
+    improvement to keep, or nothing to decline it as usual. A kept
+    candidate's outcomes stay re-pointed, the path stays in the patched
+    list, the gate's verdict on its tree stands, and the callable's reason
+    returns. The outcome's own record of the accept takes that reason in
+    place of the gauntlet's; the journal keeps both lines.
 
     The write, a landing step or the gate itself can raise; nothing then
     judged the candidate, so the file, the outcomes, the rung's own step
@@ -220,6 +231,16 @@ def land(orch, result, path: str, buffer: str, val,
         if restore is not None:
             restore()
         raise
+    if progress is not None and not passed:
+        kept = progress() or ""
+        if kept:
+            # the record above was written before the gate judged; the gate
+            # did not pass and the candidate stayed as progress, so the
+            # outcome's own record says that (the journal keeps both lines)
+            for ou, _new in landings:
+                if ou.resolution_attempts:
+                    ou.resolution_attempts[-1].reason = kept
+            return kept
     if passed:
         return True
     _unland()
