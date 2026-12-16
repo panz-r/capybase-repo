@@ -341,8 +341,8 @@ def test_the_same_tokens_are_one_line_in_a_language_that_reads_no_spacing(
                                     kept, "cpp")
     assert _restore_would_duplicate("use std::sync::Arc;", ["use std :: sync :: Arc ;"],
                                     "rust")
-    assert _restore_would_duplicate("$n = count($rows);", ["$n = count ($rows);"],
-                                    "php")
+    assert _restore_would_duplicate("static A: u8 = 1;", ["static A : u8 = 1 ;"],
+                                    "go")
     # a space inside a run of punctuation splits the run: another token
     # run, so not this identity — the line is restored as before
     assert not _restore_would_duplicate("x[(i)] = 1;", ["x[ (i)] = 1;"], "c")

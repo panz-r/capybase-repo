@@ -1838,9 +1838,10 @@ def _comment_core(line: str, language: "str | None") -> str:
 #: Languages whose lines say one thing however their tokens are spaced: no
 #: rule of the language reads the whitespace between tokens. Python is not
 #: here — its indentation is its block structure — and a language not named
-#: keeps the three identities below and gains no fourth.
+#: keeps the three identities below and gains no fourth. The catalog's
+#: languages only: a path the repo reads as no language never arrives here.
 _FREE_FORM_LANGS = frozenset({
-    "c", "cpp", "rust", "php", "go", "java", "javascript", "typescript",
+    "c", "cpp", "rust", "go", "java", "javascript", "typescript",
     "csharp", "swift", "kotlin", "dart", "scala", "objc",
 })
 
