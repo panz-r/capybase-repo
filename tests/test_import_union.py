@@ -962,3 +962,19 @@ def test_rr24_14_the_longest_common_prefix_wins():
     # no overlap at all still declines
     assert _best_destination(
         ["use tokio::sync::mpsc;"], ("std", "io")) is None
+
+
+def test_a_group_obligation_is_closed_once():
+    """The certificate's ``closed_obligations`` is named by obligation and
+    was built by closure: a ``use`` line bringing two leaves had each
+    leaf's closure append the line, so one obligation was certified
+    closed twice. The only product reader dedups the list; a reader of
+    the journal's certificate does not. Closed once per obligation, in
+    first-closed order; the leaf paths keep the per-closure grain."""
+    r = propose_import_union(
+        "use std::io;\nfn main(){}", [_ob("use std::io::{Read, Write};")])
+    assert r.status == STATUS_APPLIED
+    assert r.certificate["closed_obligations"] == [
+        "use std::io::{Read, Write};"]
+    assert r.certificate["closed_paths"] == [
+        "std::io::Read", "std::io::Write"]

@@ -1023,8 +1023,10 @@ def propose_import_union(
             # RR33-23: the claim filter's vocabulary — normalized
             # obligation LINES (every line-keyed sibling's channel);
             # the leaf paths ride a forensic sibling key so the wire
-            # loses nothing.
-            "closed_obligations": list(codec.closed_lines),
+            # loses nothing. One entry per obligation, in first-closed
+            # order: each leaf's closure appends its origin line, and a
+            # line bringing two leaves was certified closed twice.
+            "closed_obligations": list(dict.fromkeys(codec.closed_lines)),
             "closed_paths": list(codec.closed_paths),
             "remaining_obligations": len(codec.unresolved_paths),
             "edits": list(codec.edit_strings),
