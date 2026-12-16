@@ -594,3 +594,69 @@ def test_header_cap_ladder_uses_the_targeted_stray_repair():
     arm = inner[i_hdr - 2500:i_hdr]
     assert "_strip_stray_character(" in arm
     assert ".replace(_sc, '')" not in arm and '.replace(_sc, "")' not in arm
+
+
+def _whole_file_unit(text: str):
+    """A whole-file unit whose accepted resolution is ``text`` verbatim."""
+    from types import SimpleNamespace as NS
+
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="m.c", language="c",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=""),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
+        original_worktree_text=text, marker_span=None)
+    cand = NS(candidate_id="u:m", model_name="m", resolved_text=text)
+    return [(unit, cand)]
+
+
+def test_a_stray_byte_above_ascii_is_found_by_its_cell():
+    """A compiler writes a byte it cannot print as an octal escape. Up to
+    177 that is the character's own code point; above it the buffer
+    holds something else — the two-byte character the byte belongs to
+    (a non-breaking space is C2 A0; gcc in C mode names it by that
+    byte, older builds by each of its bytes), or a lone byte's surrogate
+    cell. Both stray seats turned the escape into a code point and found
+    nothing: the repair declined on every non-ASCII byte. The byte is
+    found by the cell it stands in, at the header-cap ladder's helper
+    and at the rung it was taken from."""
+    from capybase.deterministic_rungs import _try_deterministic_cc_repair
+    from capybase.orchestrator import _strip_stray_character
+
+    # the non-breaking space stands where a space belongs; the stray
+    # repair removes the character, it does not substitute a space (the
+    # unicode-whitespace fold is the rung that does that)
+    nbsp = "int a;\nint\u00a0b;\nint c;\n"
+    fixed = "int a;\nintb;\nint c;\n"
+    for escape in ("\\302", "\\240"):
+        msg = f"m.c:2:5: error: stray '{escape}' in program"
+        assert _strip_stray_character(nbsp, msg) == fixed, escape
+        out = _try_deterministic_cc_repair(
+            [NS(message=msg)], "x", _whole_file_unit(nbsp), 0)
+        assert out is not None and out[0][1].resolved_text == fixed, escape
+    # a lone byte the file never encoded as a character: its own cell
+    lone = "int a;\nint\udcb0b;\n"
+    assert _strip_stray_character(
+        lone, "m.c:2:5: error: stray '\\260' in program") == "int a;\nintb;\n"
+    # a lone cell is not found through a character carrying the byte, nor
+    # a character through a lone cell's byte
+    assert _strip_stray_character(
+        lone, "m.c:2:5: error: stray '\\302' in program") is None
+    # a character the compiler prints as itself names itself — the whole
+    # character, or a lone byte's cell
+    assert _strip_stray_character(
+        "int\u00a0a;\n", "m.c:1:5: error: stray '\u00a0' in program") == "inta;\n"
+    assert _strip_stray_character(
+        "int\udcb0a;\n", "m.c:1:5: error: stray '\udcb0' in program") == "inta;\n"
+    # a line that carries no such byte, and a token that is no byte
+    assert _strip_stray_character(
+        "int a;\nint b;\n", "m.c:2:5: error: stray '\\302' in program") is None
+    assert _strip_stray_character(
+        "int a;\n", "m.c:1:5: error: stray '\\777' in program") is None
+    assert _strip_stray_character(
+        "int a;\n", "m.c:1:5: error: stray '<U+00A0>' in program") is None
+    # an ASCII character is found as itself, as before
+    assert _strip_stray_character(
+        "int @a;\n", "m.c:1:5: error: stray '@' in program") == "int a;\n"

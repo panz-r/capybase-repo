@@ -1122,8 +1122,11 @@ def _try_deterministic_cc_repair(
 
     elif category == "stray_character" and target_idx is not None:
         # gcc reports: "stray '@' in program" or "stray '\200' in program"
-        # (octal for non-printable bytes). Extract the SPECIFIC character and
-        # remove ONLY its first occurrence on the target line.
+        # (octal for bytes it cannot print). Extract the SPECIFIC character
+        # and remove ONLY its first occurrence on the target line — the
+        # cell-finding rule (_remove_stray_cell) the header-cap ladder's
+        # helper reads too: a byte above 177 is found by the character it
+        # stands in, a lone one by its surrogate cell.
         #
         # The prior implementation stripped ALL non-ASCII bytes, corrupting
         # legitimate UTF-8 (e.g. "café" in comments). This targeted version
@@ -1132,27 +1135,17 @@ def _try_deterministic_cc_repair(
         # doesn't flag chars inside properly-terminated string literals).
         # Normalize Unicode curly quotes (gcc uses U+2018/U+2019) to ASCII
         # so the regex matches regardless of locale/terminal settings.
+        from capybase.verification import _remove_stray_cell
         _msg_norm = msg.replace("\u2018", "'").replace("\u2019", "'")
         _stray_match = re.search(r"stray '(.+?)' in program", _msg_norm)
         if _stray_match and target_idx < len(lines):
-            stray_raw = _stray_match.group(1)
-            # Handle octal escapes: gcc emits e.g. '\200' for byte 0x80
-            if stray_raw.startswith("\\") and len(stray_raw) == 4:
-                try:
-                    stray_char = chr(int(stray_raw[1:], 8))
-                except ValueError:
-                    stray_char = None
-            else:
-                stray_char = stray_raw
-            if stray_char and len(stray_char) == 1:
-                line = lines[target_idx]
-                # Remove the FIRST occurrence only. If the char appears in a
-                # string/comment context, the whole-file re-validation will
-                # catch any corruption.
-                _pos = line.find(stray_char)
-                if _pos >= 0:
-                    lines[target_idx] = line[:_pos] + line[_pos + 1:]
-                    repaired = "\n".join(lines)
+            # Remove the FIRST occurrence only. If the char appears in a
+            # string/comment context, the whole-file re-validation will
+            # catch any corruption.
+            _fixed = _remove_stray_cell(lines[target_idx], _stray_match.group(1))
+            if _fixed is not None:
+                lines[target_idx] = _fixed
+                repaired = "\n".join(lines)
 
     elif category == "unterminated_literal" and target_idx is not None:
         # Add the missing closing quote. gcc reports the line where the

@@ -8745,6 +8745,51 @@ def _compile_command_for(repo_root: str, path: str) -> tuple[str, str] | None:
             or _unity_compile_command(repo_root, path))
 
 
+def _remove_stray_cell(line: str, raw: str) -> "str | None":
+    """``line`` without the first thing a compiler's ``stray '…'`` token
+    names, or None when the token names nothing the line carries.
+
+    The token is a character, or an octal escape for a byte the compiler
+    does not print. A character names itself. An ASCII byte is its
+    character's own code point. Above 177 the buffer — read through
+    surrogateescape — holds another thing: the multi-byte character the
+    byte belongs to (a non-breaking space is C2 A0; gcc in C mode names
+    it by that byte, older builds by each of its bytes), or a lone
+    byte's surrogate cell.
+    The byte is found by the cell it stands in, and the whole character
+    goes when it is a multi-byte one — that is the thing the compiler
+    read as stray. The first one on the line is the one that goes: the
+    column the diagnostic prints is not read, its unit being the
+    compiler's to choose. One rule for the deterministic repair rung and
+    the header-cap ladder's helper."""
+    _octal = re.fullmatch(r"\\([0-7]{3})", raw)
+    if _octal is None:
+        pos = line.find(raw) if len(raw) == 1 else -1
+    else:
+        value = int(_octal.group(1), 8)
+        if value > 0xFF:                      # three octal digits reach 511
+            return None
+        if value < 0x80:
+            pos = line.find(chr(value))
+        else:
+            pos = next((i for i, ch in enumerate(line)
+                        if _carries_byte(ch, value)), -1)
+    if pos < 0:
+        return None
+    return line[:pos] + line[pos + 1:]
+
+
+def _carries_byte(ch: str, byte: int) -> bool:
+    """Whether ``ch`` — a character, or a lone byte's surrogate cell — is
+    a place ``byte`` stands in a buffer read through surrogateescape."""
+    code = ord(ch)
+    if 0xDC80 <= code <= 0xDCFF:
+        return code - 0xDC00 == byte
+    if 0xD800 <= code <= 0xDFFF:
+        return False
+    return byte in ch.encode("utf-8")
+
+
 def _template_build_command(template: str, path: str) -> "str | None":
     """The per-file build command ``template`` gives ``path``, or None
     when no template stands for the file: none is configured, the file
