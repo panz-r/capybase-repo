@@ -564,19 +564,17 @@ def _enclosing_container(lines: list[str], idx: int) -> str | None:
 
 
 def _same_container_as_any(
-    changed: str, side_lines: list[str],
+    side_lines: list[str], side_idx: int,
     res_lines: list[str], res_indices: list[int],
 ) -> bool:
     """True when the changed side line lives in the SAME enclosing
     container as any candidate line at its anchor (or both are
-    top-level) — the exclusive-choice shape. A first-occurrence index
-    locates the changed line in its own side (duplicate lines share a
-    container by construction)."""
-    try:
-        sidx = side_lines.index(changed)
-    except ValueError:  # pragma: no cover - diff lines come from the side
-        return True
-    cont = _enclosing_container(side_lines, sidx)
+    top-level) — the exclusive-choice shape. The changed line is the
+    one at ``side_idx``, the walk's own index in its side: a text that
+    stands under two containers (the same key under two TOML tables) is
+    the copy the walk named, and a lookup by first occurrence would
+    read the other copy's container."""
+    cont = _enclosing_container(side_lines, side_idx)
     return any(_enclosing_container(res_lines, i) == cont
                for i in res_indices)
 
@@ -808,8 +806,10 @@ def derive_missing_obligations(
     other_sections = _toml_section_map(other_lines)
 
     obligations: list[BranchObligation] = []
-    seen_norm: set[str] = set()  # dedupe by normalized content (a line modified
-    #                                 in multiple contexts shouldn't appear twice)
+    # dedupe by normalized content AND table (a line modified in multiple
+    # contexts shouldn't appear twice; the same text added under two TOML
+    # tables is two additions, and each is judged in its own table)
+    seen_norm: set[tuple[str, str | None]] = set()
     # RR20-27: docstring spans classify WHOLE (opener+body+closer ride
     # the comment channel). RR35-06: the mask rides the REAL text
     # indices (see _iter_changed_with_doc_mask) — the n=0 diff's
@@ -825,19 +825,20 @@ def derive_missing_obligations(
         # in a struct definition + its constructor). Only the first occurrence
         # is an obligation; duplicates add noise without new signal. The cost
         # is the deletion union's frequency match (RR22-32 there): a removed
-        # line arrives once, so it never sees a repeated one.
+        # line arrives once, so it never sees a repeated one. Keyed with the
+        # table: the same text under a second TOML table is its own addition.
         norm = _norm(changed)
-        if norm in seen_norm:
+        hdr = (other_sections[side_idx]
+               if 0 <= side_idx < len(other_sections) else None)
+        if (norm, hdr) in seen_norm:
             continue
-        seen_norm.add(norm)
+        seen_norm.add((norm, hdr))
         # PRESENT if any whitespace-normalized form of the line is in the
         # candidate (re-indented additions count as accounted for) —
         # table-scoped for an addition under a TOML header, against the
         # candidate lines under the SAME header.
         status = "MISSING" if norm not in res_norm else "PRESENT"
         if op == "added" and status == "PRESENT":
-            hdr = (other_sections[side_idx]
-                   if 0 <= side_idx < len(other_sections) else None)
             if hdr is not None and norm not in res_by_section.get(hdr, ()):
                 status = "MISSING"
         if op == "added" and status == "MISSING":
@@ -857,7 +858,8 @@ def derive_missing_obligations(
                 exclusive = bool(
                     anchor and anchor in res_anchors
                     and _same_container_as_any(
-                        changed, other_lines, res_lines, res_anchors[anchor])
+                        other_lines, side_idx, res_lines,
+                        res_anchors[anchor])
                 )
                 # Additive refinement (import lists, derive traits, TOML
                 # lists — the same helper the genuine-merge path calls):
@@ -1074,7 +1076,7 @@ def _derive_missing_for_genuine_merge(
             anchor = _anchor_of(changed)
             if (anchor and anchor in res_anchors
                     and _same_container_as_any(
-                        changed, side_lines, res_lines,
+                        side_lines, side_idx, res_lines,
                         res_anchors[anchor])):
                 # Subtle case: the candidate line at this anchor might be a
                 # UNION of both sides' values (e.g. a merged list/set). If

@@ -617,13 +617,13 @@ def test_rr18_19_python_locals_in_different_fns_are_not_exclusive():
     assert _enclosing_container(side, 1) == "def fetch_data():"
     assert _enclosing_container(res, 4) == "def poll_worker():"
     assert _same_container_as_any(           # different fns: NOT
-        "    retries = 3", side, res, [4]) is False   # exclusive
+        side, 1, res, [4]) is False   # exclusive
     same = ["def fetch_data():", "    retries = 3"]
     assert _same_container_as_any(           # same fn: exclusive
-        "    retries = 3", same, same, [1]) is True
+        same, 1, same, [1]) is True
     top = ["retries = 3"]
     assert _same_container_as_any(           # module level law
-        "retries = 3", top, ["retries = 10"], [0]) is True
+        top, 0, ["retries = 10"], [0]) is True
     # braces inside strings do not open containers (RR46-36: the debug
     # print replaced by the container-IDENTITY assert — `is not None`
     # could not tell the correct fn container from brace-depth corruption)
@@ -1007,3 +1007,66 @@ def test_rr35_01_macro_rules_head_never_anchors_addition_not_exclusive():
     assert len(missing) == 1, [o.line for o in obs]
     assert "macro_rules! counters" in missing[0].line
     assert missing[0].exclusive is False
+
+
+def _two_table_texts(added: str) -> tuple[str, str, str]:
+    """A manifest whose current side adds one dependency under
+    ``[dependencies]`` and whose replayed side adds the same text under
+    both tables; the base has it under neither."""
+    base = ('[dependencies]\nregex = "1"\n\n'
+            '[dev-dependencies]\ntempfile = "3"\n')
+    current = ('[dependencies]\nregex = "1"\n' + added + '\n\n'
+               '[dev-dependencies]\ntempfile = "3"\n')
+    replayed = ('[dependencies]\nregex = "1"\n' + added + '\n\n'
+                '[dev-dependencies]\ntempfile = "3"\n' + added + '\n')
+    return base, current, replayed
+
+
+def _shape(obligations) -> list[tuple[str, str, bool]]:
+    return [(o.line, o.status, o.exclusive) for o in obligations]
+
+
+def test_the_same_text_added_under_two_tables_obliges_the_second_table():
+    """The candidate is the current side: it keeps the dependency under
+    ``[dependencies]`` and not under ``[dev-dependencies]``. The
+    single-branch walk deduplicated by text alone, before it consulted
+    the table: the first copy settled the text and the second-table
+    addition was skipped with no obligation — where the genuine-merge
+    walk on the same texts reports it. The copy shipped without the
+    dev-dependency and the preservation gate passed on an empty list."""
+    base, current, replayed = _two_table_texts('criterion = "0.3"')
+    assert _shape(derive_missing_obligations(
+        base, current, replayed, current)) == [
+        ('criterion = "0.3"', "MISSING", False)]
+    # the genuine-merge walk on the same texts, for contrast
+    merged = current.replace('regex = "1"\n', 'regex = "1"\n# merged\n')
+    assert _shape(derive_missing_obligations(
+        base, current, replayed, merged)) == [
+        ('criterion = "0.3"', "MISSING", False)]
+
+
+def test_an_addition_reads_the_container_the_walk_named():
+    """The dropped side adds ``serde = "1"`` under ``[dev-dependencies]``
+    and the candidate carries the same text under ``[dependencies]``.
+    The container comparison found the changed line at its first
+    occurrence in the side — under ``[dependencies]`` — so the addition
+    read as the candidate line's twin container: an exclusive choice
+    on the single-branch path, which the gate filters, and a swallowed
+    obligation on the genuine-merge path. The walk had already named
+    the line's own index; the comparison reads that now."""
+    base = ('[dependencies]\nserde = "1"\n\n'
+            '[dev-dependencies]\ntempfile = "3"\n')
+    replayed = ('[dependencies]\nserde = "1"\n\n'
+                '[dev-dependencies]\ntempfile = "3"\nserde = "1"\n')
+    assert _shape(derive_missing_obligations(
+        base, base, replayed, base)) == [('serde = "1"', "MISSING", False)]
+    merged = base + "\n# merged\n"
+    assert _shape(derive_missing_obligations(
+        base, base, replayed, merged)) == [('serde = "1"', "MISSING", False)]
+    # a different VALUE under the same table is still a choice: the
+    # candidate keeps the old version where the side wrote the new one
+    old = '[dependencies]\n\n[dev-dependencies]\nserde = "0.9"\n'
+    new = '[dependencies]\n\n[dev-dependencies]\nserde = "1"\n'
+    assert [s for s in _shape(
+        derive_missing_obligations(old, old, new, old))
+        if s[0] == 'serde = "1"'] == [('serde = "1"', "MISSING", True)]
