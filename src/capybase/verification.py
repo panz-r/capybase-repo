@@ -12190,7 +12190,7 @@ class VerificationEngine:
             whole_is_pristine=_whole_is_pristine, sides=pristine_side_texts)
         self._run_unreachable_code_check(
             path, language, whole, hard, features, original=original,
-            whole_is_pristine=_whole_is_pristine)
+            whole_is_pristine=_whole_is_pristine, sides=pristine_side_texts)
 
         # LSP / type-checker diagnostics (Phase B): reject NEW errors.
         self._run_lsp_diagnostics(
@@ -12901,6 +12901,7 @@ class VerificationEngine:
         *,
         original: str = "",
         whole_is_pristine: bool = False,
+        sides: list[str] | None = None,
     ) -> None:
         """Reject unreachable code after an unconditional terminator.
 
@@ -12923,6 +12924,12 @@ class VerificationEngine:
         blanking keeps the FIRST side's lines live and comments the SECOND
         side's out, so a probed second side's own dead code is absent from
         the baseline's findings and read as merge-introduced.
+
+        That law's other half is the twin's too (``sides``, the two stage
+        sides where the seat passes them): a composition that keeps a
+        side's function as it stands keeps the side's own dead line, and a
+        merge is held to no more of a (function, terminator) pair than the
+        most any one of the three texts carries.
         """
         features.setdefault("unreachable_code_checked", False)
         features.setdefault("unreachable_code_count", 0)
@@ -12955,15 +12962,24 @@ class VerificationEngine:
         # a kind is pre-existing only up to the baseline's COUNT of it.
         baseline_counts: dict[tuple[str, str], int] = {}
         baseline_lines: dict[tuple[str, str], set[int]] = {}
+        baseline_texts: list[str] = []
         if original:
-            baseline_text = (
+            baseline_texts.append(
                 _blank_markers(original, language or "python")
                 if contains_markers(original) else original)
+        # a side's own file: what it carried, the merge did not introduce
+        baseline_texts.extend(
+            t for t in (sides or ())
+            if t and t.strip() and t not in baseline_texts)
+        for baseline_text in baseline_texts:
             baseline_findings = _py_unreachable_code(baseline_text)
+            _per_key: dict[tuple[str, str], int] = {}
             for _f, _k, _l in (baseline_findings or []):
-                baseline_counts[(_f, _k)] = \
-                    baseline_counts.get((_f, _k), 0) + 1
+                _per_key[(_f, _k)] = _per_key.get((_f, _k), 0) + 1
                 baseline_lines.setdefault((_f, _k), set()).add(_l)
+            # the count is the most any one text carries (the twin's law)
+            for _key, _n in _per_key.items():
+                baseline_counts[_key] = max(baseline_counts.get(_key, 0), _n)
         # RR31-26: occurrence identity is the finding's OWN LINE, not
         # its file-order ordinal — the ordinal walk suppressed the
         # first baseline_count occurrences regardless of whose they

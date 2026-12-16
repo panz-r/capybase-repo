@@ -634,6 +634,49 @@ def test_c_two_real_definitions_still_caught():
 # Unreachable code (Python)
 # ---------------------------------------------------------------------------
 
+def test_a_side_s_own_dead_line_is_no_merge_introduction_for_the_unreachable_check(
+):
+    """REPLAYED adds a function and a debug line after its return; the base
+    never had the function; the merge keeps REPLAYED's function as it stands
+    and CURRENT's. The dead line is the side's own, carried before the
+    merge: the blanked base keeps the first side's lines live and comments
+    the second's out, so it has no row for it, and the check hard-failed a
+    merge that changed nothing there. The twin duplicate check's law — a
+    merge is held to no more of a name than the most any one of the three
+    texts carries — is this check's too."""
+    base = "def other():\n    return 0\n"
+    replayed = base + ("def added():\n    return 1\n"
+                       "    print('debug')\n")
+    current = base + "def extra():\n    return 2\n"
+    merged = (base + "def added():\n    return 1\n    print('debug')\n"
+              + "def extra():\n    return 2\n")
+    marked = (base + "<<<<<<< CURRENT\n" + "def extra():\n    return 2\n"
+              "=======\ndef added():\n    return 1\n    print('debug')\n"
+              ">>>>>>> REPLAYED\n")
+    res = _engine().verify_file(
+        "app.py", "python", marked, [], whole_text=merged,
+        pristine_side_texts=[current, replayed])
+    dead = [f for f in res.hard_failures if f.validator == "unreachable_code"]
+    assert dead == [], [f.message for f in dead]
+    assert res.features["unreachable_code_count"] == 0
+    # without the sides on record the blanked base is the only baseline
+    res = _engine().verify_file("app.py", "python", marked, [],
+                                whole_text=merged)
+    dead = [f.message for f in res.hard_failures
+            if f.validator == "unreachable_code"]
+    assert len(dead) == 1 and dead[0].endswith("after return in added()"), dead
+    # a stacked return the merge made is still the check's own target: two
+    # dead lines in a function no side carries two of
+    stacked = (base + "def added():\n    return 1\n    print('one')\n"
+               "    print('two')\n")
+    res = _engine().verify_file(
+        "app.py", "python", marked, [], whole_text=stacked,
+        pristine_side_texts=[current, replayed])
+    dead = [f.message for f in res.hard_failures
+            if f.validator == "unreachable_code"]
+    assert len(dead) == 1 and dead[0].endswith("after return in added()"), dead
+
+
 def test_unreachable_after_return_caught():
     """The py_simple live-eval failure: two stacked returns."""
     whole = "def greet():\n    return 'hi'\n    return 'howdy'\n"
