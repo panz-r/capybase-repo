@@ -165,10 +165,12 @@ def _scan_events(roots) -> "tuple[list, int]":
             # the id-less rows of every journal then shared one
             # dedup-key head and one session bucket — the second
             # journal's first anon/seq-less event read as a COPY of
-            # the first and vanished. The journal's directory name
-            # stands in, stamped on the event so the per-session
-            # grouping in the fold reads the same identity.
-            fallback_sid = session_dir.name
+            # the first and vanished. The journal's RESOLVED directory
+            # stands in — as the cost and policy folds key it, so two
+            # same-named session directories under different roots are
+            # two sessions here too — stamped on the event so the
+            # per-session grouping in the fold reads the same identity.
+            fallback_sid = str(session_dir)
             for sid, seq, _etype, _payload, raw in rows:
                 sid = sid or fallback_sid
                 if not str(raw.get("session_id") or ""):

@@ -132,3 +132,40 @@ def test_the_cost_fold_reads_a_journal_file_root(tmp_path):
     assert out["overall"]["sessions"] == 1
     assert out["overall"]["wall_ms"] == 12
     assert out["unreadable"] == 0
+
+
+def test_two_same_named_idless_journals_are_two_sessions(tmp_path):
+    """The id-less journal's fallback identity is the resolved directory
+    in the cost and policy folds — one journal is one session. The
+    routing, harvest and labels folds keyed the directory's BASENAME:
+    two same-named session directories under different roots shared
+    (sid, seq), the routing fold's journal-copies dedup ate the second
+    session's rows while the labels fold kept both, and the merged join
+    paired one session's rows with the other's labels."""
+    from capybase.contribution_labels import fold_contributions
+    from capybase.harvest_metrics import _scan_events
+    from capybase.routing_dataset import fold_routing_dataset
+
+    def session(root, mech):
+        _journal(root / "sess1", [
+            json.dumps({"seq": 1, "event_type": "mechanism_attempt",
+                        "unit_id": "u1", "path": "f.py",
+                        "payload": {"mechanism": mech, "outcome": "solved",
+                                    "wall_ms": 5}}),
+            json.dumps({"seq": 2, "event_type": "candidate_accepted",
+                        "unit_id": "u1", "payload": {"via": mech}}),
+        ])
+
+    session(tmp_path / "a", "alpha")
+    session(tmp_path / "b", "beta")
+    roots = [tmp_path / "a", tmp_path / "b"]
+    ds = fold_routing_dataset(roots)
+    assert sorted(r["mechanism"] for r in ds["rows"]) == ["alpha", "beta"], ds["rows"]
+    assert {r["session_id"] for r in ds["rows"]} == {
+        str((tmp_path / "a" / "sess1").resolve()),
+        str((tmp_path / "b" / "sess1").resolve())}
+    labels = fold_contributions(roots)
+    assert {r["session_id"] for r in labels["rows"]} == {
+        r["session_id"] for r in ds["rows"]}
+    events, unreadable = _scan_events(roots)
+    assert unreadable == 0 and len({e["session_id"] for e in events}) == 2

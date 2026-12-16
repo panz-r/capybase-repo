@@ -219,11 +219,11 @@ def fold_contributions(roots) -> dict:
             if session_dir in seen_dirs:
                 continue
             seen_dirs.add(session_dir)
-            # the session DIRECTORY stands in for an id-less
+            # the session's RESOLVED directory stands in for an id-less
             # event, keyed exactly as the routing fold keys its
             # rows (the join's two halves must carry ONE
             # identity, or every label here is a dead row)
-            fallback_sid = session_dir.name
+            fallback_sid = str(session_dir)
             attempts, acceptances = [], []
             counterfactuals = []
             events = []

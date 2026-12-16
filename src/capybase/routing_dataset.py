@@ -116,7 +116,12 @@ def fold_routing_dataset(roots) -> dict:
             # or truncated journals), every such session's rows
             # keyed ("", seq) collided, and sessions 2..N were
             # silently dropped from the training corpus.
-            fallback_sid = session_dir.name
+            # the RESOLVED directory, as the cost and policy folds key it:
+            # two same-named session directories under different roots
+            # are two sessions — keyed by the basename they shared
+            # (sid, seq), and this fold's journal-copies dedup ate
+            # the second's rows.
+            fallback_sid = str(session_dir)
             for ev in events:
                 sid = str(ev.get("session_id") or fallback_sid)
                 et = ev.get("event_type", "")

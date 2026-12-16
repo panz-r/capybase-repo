@@ -154,7 +154,8 @@ def test_rr18_59_envelope_session_id_not_state_machine(tmp_path):
     assert rep["sessions"] == 2
     assert sorted({r["session_id"] for r in rep["rows"]}) == \
         ["pod_a", "pod_b"]
-    # a journal with NO envelope ids at all: the directory names it
+    # a journal with NO envelope ids at all: its resolved directory
+    # names it, as the cost and policy folds name it
     d3 = tmp_path / "sess_dirid"
     d3.mkdir()
     (d3 / "journal.jsonl").write_text(json.dumps({
@@ -162,7 +163,7 @@ def test_rr18_59_envelope_session_id_not_state_machine(tmp_path):
         "payload": {"mechanism": "x", "outcome": "y",
                     "fingerprint": "z"}}) + "\n")
     rep2 = fold_routing_dataset([tmp_path])
-    assert any(r["session_id"] == "sess_dirid" for r in rep2["rows"])
+    assert any(r["session_id"] == str(d3.resolve()) for r in rep2["rows"])
 
 
 def test_rr23_34_seqless_attempts_are_rows_not_one_row():
