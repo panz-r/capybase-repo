@@ -300,7 +300,11 @@ WINDOW_MARGIN = 256
 
 def window_fits(prompt_tokens: int, output_tokens: int, window: int) -> bool:
     """Whether an ask of ``prompt_tokens`` can stand beside ``output_tokens``
-    inside ``window``, less the drift margin."""
+    inside ``window``, less the drift margin.
+
+    A window of 0 is none configured, and no ask is over it."""
+    if window <= 0:
+        return True
     return prompt_tokens + output_tokens <= window - WINDOW_MARGIN
 
 
@@ -311,12 +315,16 @@ def reply_budget(prompt_tokens: int, *, output_tokens: int, window: int,
     leaves the reply, and never under 256.
 
     The estimate is a floor for the budget, never a ceiling on the reply: a
-    fitting prompt is asked with whatever the window leaves. Every seat
-    that asks a model reads this — the run loop's through ``window_ask``,
-    the verifier critics through their own call — so the law has one
-    spelling."""
-    return max(256, min(window - prompt_tokens,
-                        max(output_tokens, int(model_max or 0))))
+    fitting prompt is asked with whatever the window leaves. A window of 0
+    is none configured, and it caps nothing: the budget is the larger of the
+    two, whole. Every seat that asks a model reads this — the run loop's
+    through ``window_ask``, the reopen rungs and the region merge through
+    their own guards, the verifier critics through their own call — so the
+    law has one spelling."""
+    budget = max(output_tokens, int(model_max or 0))
+    if window <= 0:
+        return budget
+    return max(256, min(budget, window - prompt_tokens))
 
 
 class ContextBundle(BaseModel):

@@ -408,10 +408,14 @@ def window_ask(orch, prompt: str, *, seat: str,
     journaled as ``<seat>_prompt_over_window``, or handed to
     ``decline`` — a seat that keeps its own decline record. A seat that
     fits its prompt by a budget law of its own passes ``preflight=False``
-    and takes the cap alone.
+    and takes the cap alone. Where the config states no window there is
+    neither: the ask is made, and its budget is the seat's estimate or the
+    configured maximum, whole.
     """
     _mc = getattr(getattr(orch, "resolution_engine", None), "config", None)
-    _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+    # a window the config does not state is no window: nothing is declined
+    # over it and no budget is capped by it (window_fits, reply_budget)
+    _window = int(getattr(_mc, "context_window", 0) or 0)
     _model_max = int(getattr(_mc, "max_tokens", 0) or 0) or 2048
     _ptok = estimate_tokens(prompt)
     if preflight and not window_fits(_ptok, output_tokens, _window):
@@ -28501,10 +28505,12 @@ attach_brief_advisory(prompt, _brief, _window)
         # the arithmetic that produced it. The completion estimate is
         # a HALF-arms merge (arms tokens // 2), also script-aware.
         _mc = getattr(self.resolution_engine, "config", None)
-        window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+        # a window the config does not state is no window: no prompt is
+        # declined over it (window_fits), and nothing caps the reply
+        window = int(getattr(_mc, "context_window", 0) or 0)
         prompt_tok = estimate_tokens(prompt)
         out_tok = max(256, arms_tok // 2 + 64)
-        if prompt_tok + out_tok > window - 256:
+        if not window_fits(prompt_tok, out_tok, window):
             _decline("prompt_over_window", {
                 "units": len(units),
                 "prompt_tokens~": prompt_tok,
@@ -28524,12 +28530,13 @@ attach_brief_advisory(prompt, _brief, _window)
         # max_tokens (RR57-18: int(x) is truthy — `x or 2048` never
         # caught it; the max floors the ask at the guarded estimate).
         _model_max = int(getattr(_mc, "max_tokens", 0) or 0) or 2048
-        _ask = min(window - prompt_tok, max(out_tok, _model_max))
+        _ask = reply_budget(prompt_tok, output_tokens=out_tok, window=window,
+                            model_max=_model_max)
         try:
             resp = round_complete(self, prompt,
                                   key=[u.unit_id for u in units],
                                   json_mode=False,
-                                  max_tokens=max(256, _ask))
+                                  max_tokens=_ask)
             # RR58-27 (the symmetry leg, adopted): the truncation gate
             # _component_merge_ask has carried since RR57-40 — a reply
             # cut mid-merge leaves the echoed-input fence as the last

@@ -1611,7 +1611,8 @@ class VerifierModelValidator:
         self.max_tokens = max_tokens or _CRITIC_DEFAULT_MAX_TOKENS
         # The model's configured window, where the config names one: the
         # reply budget of each call is the maximum above capped by what
-        # that window leaves (``_call``). Unstated (0) is no cap to read.
+        # that window leaves (``_call``). Unstated (0) is no window: no
+        # prompt is declined and no budget is capped.
         self.context_window = int(context_window or 0)
         # PoLL jury (§2.1): a second critic with a DIFFERENT prompt focus. The
         # default builder judges intent preservation; a jury member passes a
@@ -1628,24 +1629,21 @@ class VerifierModelValidator:
 
     def _call(self, ctx: VerificationContext, messages: list) -> "tuple[object, str]":
         """The critic's one call. Returns the response, or None with the
-        reason no verdict can be read: the call failed, or — where a
-        window is configured — the prompt cannot stand beside the verdict's
-        budget inside it, less the drift margin, and was not made. A server
+        reason no verdict can be read: the call failed, or the prompt
+        cannot stand beside the verdict's budget inside the configured
+        window, less the drift margin, and was not made. A server
         would refuse that call, and the refusal read as the critic's
         failure; the run loop's seats make the same pre-flight."""
-        window = self.context_window
-        if window > 0:
-            ptok = estimate_tokens(
-                "".join(str(m.get("content") or "") for m in messages))
-            # the verdict needs what a verdict needs, and never more than
-            # the budget configured for it
-            floor = min(self.max_tokens, _CRITIC_DEFAULT_MAX_TOKENS)
-            if not window_fits(ptok, floor, window):
-                return None, "verifier prompt over the window; skipped"
-            budget = reply_budget(ptok, output_tokens=0, window=window,
-                                  model_max=self.max_tokens)
-        else:
-            budget = self.max_tokens
+        ptok = estimate_tokens(
+            "".join(str(m.get("content") or "") for m in messages))
+        # the verdict needs what a verdict needs, and never more than the
+        # budget configured for it; with no window configured nothing is
+        # over a window and nothing is capped (window_fits, reply_budget)
+        floor = min(self.max_tokens, _CRITIC_DEFAULT_MAX_TOKENS)
+        if not window_fits(ptok, floor, self.context_window):
+            return None, "verifier prompt over the window; skipped"
+        budget = reply_budget(ptok, output_tokens=0, window=self.context_window,
+                              model_max=self.max_tokens)
         try:
             resp = self.client.complete(
                 messages,

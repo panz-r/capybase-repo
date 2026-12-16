@@ -78,7 +78,7 @@ from capybase.adapters.parsers import (
 )
 from capybase.adjudication_prompts import _fence_safe
 from capybase.composition_guard import region_base_texts
-from capybase.conflict_model import estimate_tokens
+from capybase.conflict_model import estimate_tokens, reply_budget, window_fits
 from capybase.diagnostic_text import _failure_summary
 from capybase.reopen_common import (
     CandidateFile,
@@ -722,24 +722,27 @@ def _reopen_path(orch, result, path, taken, failing,
         for (u, _s), b in zip(taken_arms, bases))
     engine = orch.resolution_engine
     cfg = getattr(engine, "config", None)
-    window = int(getattr(cfg, "context_window", 0) or 0) or 8192
+    # a window the config does not state is no window: no weave is declined
+    # over it, and nothing caps the reply
+    window = int(getattr(cfg, "context_window", 0) or 0)
     prompt_tok = estimate_tokens(prompt)
     out_tok = max(256, arms_tok // 2 + 64)
-    if prompt_tok + out_tok > window - 256 and original:
+    if not window_fits(prompt_tok, out_tok, window) and original:
         prompt = weave_prompt(
             path, language, taken_arms, bases, failing, stage=_stage,
             original="", flip_error=flip_error)
         prompt_tok = estimate_tokens(prompt)
-    if prompt_tok + out_tok > window - 256:
+    if not window_fits(prompt_tok, out_tok, window):
         _decline("model_weave", "prompt", "prompt_over_window",
                  prompt_tokens=prompt_tok, output_tokens=out_tok,
                  window=window)
         return False
     model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
-    ask = min(window - prompt_tok, max(out_tok, model_max))
+    ask = reply_budget(prompt_tok, output_tokens=out_tok, window=window,
+                       model_max=model_max)
     try:
         resp = round_complete(orch, prompt, key=_weave_units,
-                              json_mode=False, max_tokens=max(256, ask))
+                              json_mode=False, max_tokens=ask)
         finish = str(getattr(resp, "finish_reason", "") or "").lower()
         raw = resp.text if hasattr(resp, "text") else str(resp)
     except Exception as exc:  # noqa: BLE001 — a failed call declines
@@ -784,7 +787,7 @@ def _reopen_path(orch, result, path, taken, failing,
         f"identifier) and output ONLY the corrected {len(taken_arms)} fenced "
         f"```{language or ''} block(s).")
     retry_tok = estimate_tokens(retry_prompt)
-    if retry_tok + out_tok > window - 256:
+    if not window_fits(retry_tok, out_tok, window):
         _decline("model_weave_retry", "prompt", "prompt_over_window",
                  prompt_tokens=retry_tok, window=window)
     else:
@@ -792,9 +795,10 @@ def _reopen_path(orch, result, path, taken, failing,
         try:
             resp2 = round_complete(orch, retry_prompt, key=_weave_units,
                                    attempt=1, json_mode=False,
-                                   max_tokens=max(
-                                       256, min(window - retry_tok,
-                                                max(out_tok, model_max))))
+                                   max_tokens=reply_budget(
+                                       retry_tok, output_tokens=out_tok,
+                                       window=window,
+                                       model_max=model_max))
             finish2 = str(getattr(resp2, "finish_reason", "") or "").lower()
             raw2 = resp2.text if hasattr(resp2, "text") else str(resp2)
         # a failed call falls through to the decline with attempt 1

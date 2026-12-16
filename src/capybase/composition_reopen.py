@@ -91,7 +91,7 @@ from capybase.adapters.parsers import (
 )
 from capybase.cross_unit import _SEED_PROXIMITY_TOLERANCE
 from capybase.union_text import newline_lines
-from capybase.conflict_model import estimate_tokens
+from capybase.conflict_model import estimate_tokens, reply_budget, window_fits
 from capybase.reopen_common import (
     CandidateFile,
     emit as _emit,
@@ -817,7 +817,9 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
     from capybase.resolution_engine import build_resolve_prompt
     engine = orch.resolution_engine
     cfg = getattr(engine, "config", None)
-    window = int(getattr(cfg, "context_window", 0) or 0) or 8192
+    # a window the config does not state is no window: no ask is declined
+    # over it, and nothing caps the reply
+    window = int(getattr(cfg, "context_window", 0) or 0)
     model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
     budget = getattr(engine, "token_budget", None)
     try:
@@ -854,7 +856,7 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
                      f"prompt_failed: {type(exc).__name__}: {exc}"[:120], unit)
             continue
         prompt_tok = estimate_tokens(prompt)
-        if prompt_tok + out_tok > window - 256:
+        if not window_fits(prompt_tok, out_tok, window):
             # The whole ask does not fit this model's window: the resolution
             # around the lines the suite named, the count of what was left
             # out stated. The window is the smaller thing here, not the ask.
@@ -866,7 +868,7 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
                 continue
             if shorter != prompt:
                 prompt, prompt_tok = shorter, estimate_tokens(shorter)
-        if prompt_tok + out_tok > window - 256:
+        if not window_fits(prompt_tok, out_tok, window):
             _decline("model", "prompt", "prompt_over_window", unit,
                      prompt_tokens=prompt_tok, output_tokens=out_tok,
                      window=window)
@@ -875,9 +877,9 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
         try:
             resp = round_complete(orch, prompt, key=unit.unit_id,
                                   json_mode=False,
-                                  max_tokens=max(256, min(window - prompt_tok,
-                                                          max(out_tok,
-                                                              model_max))))
+                                  max_tokens=reply_budget(
+                                      prompt_tok, output_tokens=out_tok,
+                                      window=window, model_max=model_max))
             raw = resp.text if hasattr(resp, "text") else str(resp)
         except Exception as exc:  # noqa: BLE001 — a failed call declines
             _decline("model", "prompt", "model_call_failed", unit,

@@ -631,6 +631,28 @@ def test_a_reply_that_is_not_a_weave_declines_by_name(tmp_path, engine, reason):
         assert engine.asks == [] and decline["window"] == 600
 
 
+def test_no_configured_window_declines_no_weave(tmp_path):
+    """A config that states no context window states no cap: a weave is
+    asked whatever its arms weigh, with the larger of the guard's own
+    estimate and the configured maximum for its reply. The guard read an
+    unstated window as 8192, and declined the ask over a window nobody
+    named."""
+    big = "def a():\n" + "    x = 1\n" * 6000     # far over any assumed window
+    other = big.replace("x = 1", "y = 1")
+    u = _unit(cur=big, rep=other)
+    engine = _Engine(reply=RuntimeError("endpoint down"), window=0)
+    orch = _FakeOrch(tmp_path, verify=[False, True], gate=[False],
+                     engine=engine, on_disk=_spliced(big))
+    res = _result(_take(u, big, "current"))
+    assert try_reopen_side_taken(orch, res) is False
+    over = [e for e in _events(orch, DECLINED)
+            if e["reason"] == "prompt_over_window"]
+    assert over == []
+    # the guard's own estimate — half the arms — is past any window it
+    # assumed, and it is the reply's budget whole
+    assert len(engine.asks) == 1 and engine.asks[0][1] > 8192
+
+
 TWO_BLOCKS = ("x = 0\n<<<<<<< A\n" + CUR + "=======\n" + REP + ">>>>>>> B\n"
               "z = 0\n<<<<<<< A\ndef b():\n    return 5\n=======\n"
               "def b():\n    return 6\n>>>>>>> B\ny = 0\n")

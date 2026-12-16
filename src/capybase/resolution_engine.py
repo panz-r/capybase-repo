@@ -5479,9 +5479,13 @@ class ResolutionEngine:
         trim note claimed a doubling (the false journal), and for any
         configured cap above 8192 it actively SHRANK the completion
         budget (16384 -> 8192), guaranteeing the identical
-        re-truncation the once-only medicine exists to break."""
+        re-truncation the once-only medicine exists to break. A window
+        the config does not state bounds nothing: the cap doubles, whole
+        (it was read as 8192, which shrank the cap the same way)."""
         mt = int(self.config.max_tokens or 0)
-        window = int(getattr(self.config, "context_window", 0) or 0) or 8192
+        window = int(getattr(self.config, "context_window", 0) or 0)
+        if window <= 0:
+            return mt * 2
         return max(mt, min(mt * 2, max(window - 1024, 1024)))
 
     def build_attempt_prompt(

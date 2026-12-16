@@ -771,6 +771,38 @@ def test_region_merge_size_guard_declines_before_the_call():
     assert pl["window"] == 8192 and pl["units"] == 2
 
 
+def test_region_merge_with_no_configured_window_is_asked():
+    """A config that states no context window states no cap: arms past any
+    window the guard assumed are asked — no prompt is declined over a
+    window nobody named — and the reply's budget is the guard's own
+    estimate or the configured maximum, whole."""
+    big = "x = 1\n" * 9000
+    o = _route_orch([_U1_WOVEN, _U2_WOVEN])
+    o.resolution_engine.config.context_window = 0
+    budgets = []
+    inner = o.resolution_engine.raw_complete
+
+    def _raw(prompt, **k):
+        budgets.append(k.get("max_tokens"))
+        return inner(prompt, **k)
+
+    o.resolution_engine.raw_complete = _raw
+    units = _wf_units()
+    for u in units:
+        u.base.text = big
+        u.current.text = big
+        u.replayed.text = big
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", "base", {"current": "C", "replayed": "R"},
+        "buffer", "replayed", _ADJ, [(u, None) for u in units], "orig")
+    assert len(o.resolution_engine.calls) == 1, o.journal.events
+    assert "prompt_over_window" not in [
+        p["reason"] for et, p in o.journal.events
+        if et == "side_collapse_merge_declined"], o.journal.events
+    # the guard's own estimate: half the arms — past any window it assumed
+    assert len(budgets) == 1 and budgets[0] > 8192, budgets
+
+
 def test_region_merge_declines_block_count_mismatch():
     """The model returning fewer blocks than regions is a mismatch
     decline (never a misaligned splice), named with want/got."""

@@ -1528,6 +1528,34 @@ def test_an_ask_that_fits_in_no_form_declines_over_the_window(tmp_path):
     assert _declines(orch) == [("model", "prompt", "prompt_over_window")]
 
 
+def test_no_configured_window_declines_no_ask(tmp_path):
+    """A config that states no context window states no cap: the ask is made
+    whatever it weighs, and the reply's budget is the guard's own estimate
+    or the configured maximum, whole. The guard read an unstated window as
+    8192, and declined the ask over a window nobody named."""
+    from capybase.composition_reopen import try_reopen_composed
+    unit, on_disk, eng = _long(window=0)
+    budgets = []
+    inner = eng.raw_complete
+
+    def _complete(prompt, *, json_mode=False, max_tokens=None, **kw):
+        budgets.append(max_tokens)
+        return inner(prompt, json_mode=json_mode, max_tokens=max_tokens, **kw)
+
+    eng.raw_complete = _complete
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, engine=eng,
+                     evidence=(_LONG_LINE,))
+    orch.context_builder = NS(build=lambda u: ContextBundle(
+        primary_text="x = 1\n" * 30_000))
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1((tmp_path / PATH).read_bytes()).hexdigest()}
+    try_reopen_composed(orch, _result(_accepted(
+        unit, _LONG_CUR + _LONG_REP, "combination_search")))
+    assert "prompt_over_window" not in [d[2] for d in _declines(orch)]
+    assert len(eng.asks) == 1
+    assert budgets == [8192]            # the configured maximum, whole
+
+
 def test_an_ask_is_fitted_to_the_guards_own_number(tmp_path):
     """The engine's reserve can be the smaller holdback: sides large enough
     leave less room than the reserve keeps. The fitter then makes room to

@@ -221,7 +221,9 @@ class ModelConfig(_FloatWallBase):
     # ``context_length``) and stores it in the model profile; it can also be set
     # manually here. Never trim the conflict sides themselves: a unit whose sides
     # + boilerplate alone exceed the window is sent anyway (the model must see
-    # the actual conflict) with a logged warning.
+    # the actual conflict) with a logged warning. The reply side reads the same
+    # 0: no ask is declined over a window and no reply's budget is capped by
+    # one — the server's own limit is the only one.
     context_window: int = 0
     # Tokens to reserve for the completion when computing the usable input
     # budget: available_input = context_window - completion_reserve. Kept modest

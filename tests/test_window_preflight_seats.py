@@ -244,7 +244,35 @@ def test_window_ask_floors_the_budget_and_caps_it_by_the_window():
                       preflight=False) == 2048 - ptok
     assert window_ask(_orch(1500, 100), prompt, seat="s",
                       preflight=False) == 256
-    # a zero or absent window reads as 8192
-    assert window_ask(_orch(0, 60000), prompt, seat="s") == 8192 - ptok
+    # a zero or absent window is no window: nothing is capped by it
+    assert window_ask(_orch(0, 60000), prompt, seat="s") == 60000
     assert window_ask(NS(resolution_engine=NS(config=NS()), journal=None,
                          step=1), prompt, seat="s") == 2048
+
+
+def test_no_configured_window_declines_no_prompt():
+    """A config that states no context window states no cap: no prompt is
+    over a window nobody named, and the reply's budget is the seat's floor
+    or the configured maximum, whole. The seats read an unstated window as
+    8192 — a prompt larger than that was refused by its own harness, and a
+    fitting one had its reply cut to what 8192 left."""
+    from capybase.orchestrator import window_ask
+
+    def _seat(window, model_max):
+        return NS(resolution_engine=NS(config=NS(
+            context_window=window, max_tokens=model_max)),
+            journal=NS(emit=lambda *a, **k: None), step=1)
+
+    big = "x" * 200_000          # far over any window the seats assumed
+    assert window_ask(_seat(0, 60000), big, seat="s") == 60000
+    # absent altogether
+    bare = NS(resolution_engine=NS(config=NS(max_tokens=60000)),
+              journal=NS(emit=lambda *a, **k: None), step=1)
+    assert window_ask(bare, big, seat="s") == 60000
+    # through a seat: the ask is made, and nothing is journaled over a window
+    o = _orch(0)
+    out = o._adjudicate_raw("decide:\n" + BIG)
+    assert out == {"choice": "replayed", "confidence": 0.95,
+                   "reason": "the newer pass"}
+    assert o.calls == [2048]
+    assert not _over(o.events, "adjudication_prompt_over_window")

@@ -39,8 +39,9 @@ def _unit():
     )
 
 
-def _engine(max_tokens=2048):
-    return ResolutionEngine(ModelConfig(model="fake", max_tokens=max_tokens))
+def _engine(max_tokens=2048, window=0):
+    return ResolutionEngine(ModelConfig(model="fake", max_tokens=max_tokens,
+                                        context_window=window))
 
 
 class _B:
@@ -102,12 +103,15 @@ def test_r65_ic1_crowding_prompt_still_halves():
 def test_r65_ic1_boost_bounded_by_the_window():
     """RR58-28: the absolute-8192 ceiling is dead (it no-op'd at the
     default and SHRANK above it); the bound is the WINDOW (minus the
-    1024 prompt reserve) and never below the base."""
-    eng = _engine(max_tokens=6000)
+    1024 prompt reserve) and never below the base. The window is the one
+    the config states: this pin stated none and read 8192 into it; a
+    config that states no window bounds nothing (the boost's own file
+    pins that)."""
+    eng = _engine(max_tokens=6000, window=8192)
     assert eng._effective_max_tokens() == 6000
     eng._completion_boost = 2
-    assert eng._effective_max_tokens() == 7168   # 8192 window - 1024
-    eng2 = _engine(max_tokens=16384)
+    assert eng._effective_max_tokens() == 7168   # the 8192 window - 1024
+    eng2 = _engine(max_tokens=16384, window=8192)
     eng2._completion_boost = 2
     assert eng2._effective_max_tokens() == 16384  # never a shrink
 

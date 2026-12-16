@@ -56,6 +56,18 @@ def test_rr58_28_large_cap_never_shrinks():
     assert _engine(16384, window=8192)._effective_max_tokens() == 16384
 
 
+def test_rr58_28_no_configured_window_bounds_nothing():
+    """A config that states no context window states no bound: the cap
+    doubles, whole. The boost read an unstated window as 8192 and held a
+    16384 cap to it — the shrink this law exists to prevent."""
+    assert _engine(8192, window=0)._boosted_cap() == 16384
+    assert _engine(2048, window=0)._effective_max_tokens() == 4096
+    e = ResolutionEngine.__new__(ResolutionEngine)
+    e.config = NS(max_tokens=16384)          # the field absent altogether
+    e._completion_boost = 2
+    assert e._boosted_cap() == 32768
+
+
 def test_rr58_28_the_boost_is_once_only():
     """The medicine arms once: the second call returns the base cap."""
     e = _engine(2048)
