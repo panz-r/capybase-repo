@@ -28,7 +28,10 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from capybase.conflict_model import HistoricalExample
-from capybase.config import DEFAULT_EMBEDDING_MIN_SIMILARITY
+from capybase.config import (
+    DEFAULT_EMBEDDING_MIN_SIMILARITY,
+    FUSION_METHODS,
+)
 from capybase.memory.store import Experience, ExperienceStore
 from capybase.stats import mad as _mad, median as _median
 
@@ -752,7 +755,9 @@ class HybridRetriever:
     ) -> None:
         self.lexical = lexical
         self.embedding = embedding
-        self.fusion = fusion if fusion in ("rrf", "dbsf") else "rrf"
+        # the valid methods are the config's one spelling — a value the
+        # TOML and profile doors accept is a value here too
+        self.fusion = fusion if fusion in FUSION_METHODS else "rrf"
 
     def retrieve_scored(
         self, query: str, *, k: int = 3, language: str | None = None,

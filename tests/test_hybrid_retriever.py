@@ -361,3 +361,20 @@ def test_the_class_docstring_is_the_docstring():
     doc = HybridRetriever.__doc__
     assert doc and "Fuses lexical (BM25) and semantic (embedding) retrieval" in doc
     assert HybridRetriever.score_scale == "rank"     # the attribute stands
+
+
+def test_the_retriever_reads_the_fusion_methods_config_declares(monkeypatch):
+    """The valid fusion methods are spelled once, in the config module:
+    the TOML validator and the calibration profile's intake both read
+    that tuple. The hybrid retriever's constructor spelled its own
+    literal and silently substituted ``rrf`` for anything outside it.
+    The copies agree today; a method added to the tuple would pass both
+    doors and be substituted here. The retriever reads the tuple."""
+    from types import SimpleNamespace as NS
+    from capybase.memory import retriever as mod
+    monkeypatch.setattr(mod, "FUSION_METHODS", ("rrf", "dbsf", "example"),
+                        raising=False)
+    none = NS()
+    kept = mod.HybridRetriever(none, none, fusion="example")
+    assert kept.fusion == "example"
+    assert mod.HybridRetriever(none, none, fusion="other").fusion == "rrf"
