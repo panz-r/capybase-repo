@@ -232,6 +232,14 @@ def blame_ladder_skip(orch, result, both_sides) -> "str | None":
         diag = list(getattr(orch, "_last_gate_error_lines", None) or [])
     if not diag:
         return None
+    # A line passed on unread names no location: the suite failed in a
+    # format its reader knows not, and the output's failure-shaped lines
+    # ride the record for a repair to read — never this screen.
+    from capybase.suite_output import UNREAD_SUITE_PREFIX
+    diag = [d for d in diag if not str(getattr(d, "message", d)).startswith(
+        UNREAD_SUITE_PREFIX)]
+    if not diag:
+        return None
     # An error the gate itself attributed to a merged path is a
     # merged-file error whatever path it prints. A build that compiles a
     # generated amalgamation reports the artifact's name, and the gate's

@@ -259,7 +259,9 @@ class TestExecutionMixin:
 
         A failure hands the repair chains what the output says — compile
         and link errors of the test targets as located diagnostics, each
-        failed test as one root diagnostic — and always marks the gate
+        failed test as one root diagnostic; an output in a format the
+        reader knows not hands on its failure-shaped lines, marked unread —
+        and always marks the gate
         indicted: under an advisory gate the step would otherwise continue
         past it. The suite is the gate's own requirement, so its failures
         are read against a passing baseline: every one of them is the
@@ -275,7 +277,7 @@ class TestExecutionMixin:
             classify_delta,
             render_diagnostic,
         )
-        from capybase.suite_output import parse_suite_output
+        from capybase.suite_output import parse_suite_output, unread_failure_lines
         from capybase.verification import _run_shell_tree
         from capybase.worktree_content import worktree_content_sha
 
@@ -378,6 +380,14 @@ class TestExecutionMixin:
                 diags.extend(parse_suite_output(output, (repo,)))
             failing = [render_diagnostic(d)[:160] for d in diags
                        if d.role == ROLE_ROOT][:12]
+            unread: list[str] = []
+            if outcome == "fail" and not failing:
+                # The reader knows no format in this output, so no test is
+                # named. The output is still evidence: a repair shown
+                # nothing of a failing suite is asked blind. What says a
+                # failure goes on the record as unread suite output.
+                unread = unread_failure_lines(output)
+                failing = list(unread)
             if outcome == "fail" and diags:
                 # One classification for both stages: against the gate's
                 # requirement, so every root diagnostic is new and the
@@ -402,10 +412,17 @@ class TestExecutionMixin:
                     if errors:
                         delta = report
             if outcome == "fail":
-                reason = (SUITE_FAILED + ": " + "; ".join(failing[:5])
-                          if failing else
-                          f"{SUITE_FAILED} (exit {returncode}) with no "
-                          "readable failure")
+                if unread:
+                    reason = (
+                        f"{SUITE_FAILED} (exit {returncode}): the output "
+                        "names no test this reader knows; "
+                        f"{len(unread)} failure-shaped line(s) go on unread")
+                elif failing:
+                    reason = SUITE_FAILED + ": " + "; ".join(failing[:5])
+                else:
+                    reason = (
+                        f"{SUITE_FAILED} (exit {returncode}) with no "
+                        "readable failure")
             elif outcome == "timeout":
                 reason = f"suite gate timed out after {budget}s"
             elif note:

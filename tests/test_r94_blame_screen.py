@@ -623,6 +623,32 @@ def test_r95a_raw_fallback_fires_m_on_0204_shape():
     assert "enum_util.cpp" in evs[-1][1]["files"][0]
 
 
+def test_an_unread_suite_line_never_reaches_the_screen():
+    """The suite stage passes a failed run's failure-shaped lines on
+    unread when its format names no test. They ride the gate's raw lines
+    for the repair rungs, and a marked line is no located diagnostic: the
+    screen, which reads files and symbols out of locations, leaves them
+    alone — the ladder runs, and no ask is made."""
+    from capybase.blame_screen import blame_ladder_skip
+    from capybase.suite_output import UNREAD_SUITE_PREFIX
+
+    orch = _Orch(
+        merged=["src/common/serializer.cpp"],
+        staged={"src/common/serializer.cpp": "class Ser {};"},
+        both_sides={"src/common/serializer.cpp": ("class Ser { int a; };",
+                                                  "class Ser { int b; };")},
+        diag=[])
+    orch._seam_entry_diagnostics = []
+    orch._last_gate_error_lines = [
+        f"{UNREAD_SUITE_PREFIX} {SPECIMEN_0204}"]
+    assert blame_ladder_skip(orch, _NoOracleResult(), orch._both_sides) is None
+    assert orch.journal.events == []
+    # control: the same line unmarked is the screen's raw input, as before
+    orch._last_gate_error_lines = [SPECIMEN_0204]
+    out = blame_ladder_skip(orch, _NoOracleResult(), orch._both_sides)
+    assert out is not None and out.startswith("blame screen (M)")
+
+
 def test_r95a_seam_capture_still_wins():
     """The fallback is M+D's input ALONE: a present seam capture is
     used as-is (the seam's own consumers are untouched by design)."""

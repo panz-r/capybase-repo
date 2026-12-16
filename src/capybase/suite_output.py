@@ -298,3 +298,48 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
             # objective of its own
             role=ROLE_ROOT if failed else ROLE_DERIVATIVE))
     return diags
+
+
+#: The mark of a line the reader could not read and passes on: the suite
+#: failed, its output names no test in a format the reader knows, and this
+#: line says a failure in the output's own words. Nothing downstream may
+#: read a location into a marked line: it is not a located diagnostic.
+UNREAD_SUITE_PREFIX = "[unread suite output]"
+
+#: A line that says a failure, in no harness's own format.
+_FAILURE_WORDS_RE = re.compile(
+    r"(?i)\bfailed\b|\bfailures?\b|\berrors?\b|\bexception\b|\bfatal\b"
+    r"|\bassert\w*|\bnot ok\b|\babort(?:ed|ing)?\b|\bsegv\b"
+    r"|segmentation fault|core dumped|\bsignal\s+\d+\b|\[err\]")
+#: a count of nothing — a clean summary's words are not a failure's
+_ZERO_COUNT_RE = re.compile(
+    r"(?i)\b0\s+(?:failed|failures?|errors?|exceptions?)\b")
+_UNREAD_LINE_CHARS = 200
+_UNREAD_LINES = 12
+
+
+def unread_failure_lines(text: str, limit: int = _UNREAD_LINES) -> list[str]:
+    """The lines of a failing suite's output that say a failure, for a run
+    whose output names no test the reader knows.
+
+    The output is still evidence: a repair shown nothing of a failing
+    suite is asked blind, and over one trial fifty failing gates named no
+    test — a harness whose format no reading covers, numbered lines of
+    PASSED and FAILED and a count at the end. Each line comes back as it
+    stood under :data:`UNREAD_SUITE_PREFIX`. A clean count ("0 failed") is
+    not a failure; a line the run prints again stands once, where it last
+    printed; the last ``limit`` stand, where a run's failures and its
+    summary are. An output that says no failure yields nothing: the gate
+    then fails without a feed, as before."""
+    kept: list[str] = []
+    for raw in (text or "").splitlines():
+        ln = _ANSI_RE.sub("", raw).strip()
+        if not ln:
+            continue
+        if not _FAILURE_WORDS_RE.search(_ZERO_COUNT_RE.sub("", ln)):
+            continue
+        ln = ln[:_UNREAD_LINE_CHARS]
+        if ln in kept:
+            kept.remove(ln)
+        kept.append(ln)
+    return [f"{UNREAD_SUITE_PREFIX} {ln}" for ln in kept[-limit:]]

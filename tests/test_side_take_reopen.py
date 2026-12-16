@@ -1884,6 +1884,17 @@ def test_a_reopened_region_behind_a_repair_that_fails_leaves_the_repair_standing
         ("model_weave", "gate", "the gate still fails")]
 
 
+def test_the_weave_shows_the_suites_unread_lines_as_its_words():
+    """A suite whose format names no test still speaks: its failure-shaped
+    lines, marked unread, are the failing words the weave is asked over."""
+    from capybase.suite_output import UNREAD_SUITE_PREFIX
+
+    lines = [f"{UNREAD_SUITE_PREFIX} FAILED t2",
+             f"{UNREAD_SUITE_PREFIX} 120 tests, 117 passed, 3 failed"]
+    p = weave_prompt("lib.py", "python", [(_unit(), "current")], [None], lines)
+    assert all(line in p for line in lines)
+
+
 def test_weave_prompt_states_nonzero_agreed_arm_brace_depth():
     cur_c = "\tif (a) {\n\t\tif (b) {\n\t\t\tx = 1;\n"
     rep_c = "\tif (a) {\n\t\tif (b) {\n\t\t\tx = 2;\n"

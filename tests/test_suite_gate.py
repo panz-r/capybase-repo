@@ -276,6 +276,40 @@ def test_a_malformed_success_line_is_not_a_pass(tmp_path):
     assert "regular expression" in orch._last_gate_reason
 
 
+def test_a_suite_in_no_known_format_passes_its_failures_on_unread(tmp_path):
+    """The suite failed and its output names no test the reader knows. The
+    lines that say a failure go where the repair rungs read the suite's
+    words, marked unread, and the reason says so; nothing is located, so
+    the attribution stays empty and no chain is pointed at a file."""
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, suite="printf 'PASSED t1\\nFAILED t2\\nPASSED t3\\n"
+                    "FAILED t2\\n120 tests, 117 passed, 3 failed\\n'; exit 1",
+        suite_ok=OK_LINE)
+    assert ok is False
+    assert orch._last_gate_error_lines == [
+        "[unread suite output] FAILED t2",
+        "[unread suite output] 120 tests, 117 passed, 3 failed"]
+    assert orch._last_gate_reason == (
+        "suite gate failed (exit 1): the output names no test this reader "
+        "knows; 2 failure-shaped line(s) go on unread")
+    assert orch._last_causal_delta is None
+    assert orch._last_attributed_merge_errors == []
+    assert events[0]["failing"] == orch._last_gate_error_lines
+    assert orch._last_tests_compiler_indictment is True
+
+
+def test_a_suite_that_says_nothing_of_a_failure_still_fails_without_a_feed(
+        tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, suite="printf 'bye\\n'; exit 1", suite_ok=OK_LINE)
+    assert ok is False
+    assert orch._last_gate_error_lines == []
+    assert orch._last_gate_reason == (
+        "suite gate failed (exit 1) with no readable failure")
+
+
 def test_a_timed_out_suite_fails_without_a_feed(tmp_path):
     repo = _counting_repo(tmp_path)
     orch, result, ok, events = _gate(

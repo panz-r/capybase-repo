@@ -198,6 +198,31 @@ def test_an_output_in_no_known_shape_yields_nothing():
     assert parse_suite_output("something went wrong\n*** 1 failure\n") == []
 
 
+def test_an_unread_output_hands_its_failure_shaped_lines_on():
+    """A harness whose format no reading covers: numbered lines of PASSED
+    and FAILED and a count at the end. No test is named; the lines that
+    say a failure still go on the record, marked as what they are, so a
+    repair is shown the suite's own words instead of asked blind."""
+    from capybase.suite_output import UNREAD_SUITE_PREFIX, unread_failure_lines
+
+    text = ("[ok] 1\nPASSED test-1\nFAILED test-2\nPASSED test-3\n"
+            "FAILED test-2\n120 tests, 117 passed, 3 failed\n")
+    assert parse_suite_output(text) == []
+    assert unread_failure_lines(text) == [
+        f"{UNREAD_SUITE_PREFIX} FAILED test-2",
+        f"{UNREAD_SUITE_PREFIX} 120 tests, 117 passed, 3 failed"]
+    # a clean count is no failure, and nothing said yields nothing
+    assert unread_failure_lines(
+        "All tests passed\n120 tests, 120 passed, 0 failed\n") == []
+    assert unread_failure_lines("") == []
+    # the last lines stand, each once, at a bounded length
+    many = "\n".join(f"FAILED test-{i}" for i in range(20))
+    lines = unread_failure_lines(many)
+    assert len(lines) == 12 and lines[-1].endswith("FAILED test-19")
+    assert len(unread_failure_lines("x" * 500 + " failed")[0]) == (
+        len(UNREAD_SUITE_PREFIX) + 1 + 200)
+
+
 def test_doctest_names_the_check_and_its_file():
     diag = _one("src/x.cpp:123: ERROR: CHECK( x == y ) is NOT correct!\n"
                 "  values: CHECK( 1 == 2 )\n")
