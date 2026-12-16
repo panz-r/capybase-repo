@@ -771,9 +771,13 @@ def _reopen_path(orch, result, path, taken, failing,
     # over from the other arm).
     retried = False
     err1 = _failure_summary(val)
+    # The previous output is quoted, not restated: inside one fence
+    # longer than any run it carries, so the prose the model wrote
+    # around its block does not stand at the prompt's own level
+    _prev = fence_run_for(raw)
     retry_prompt = (
         f"{prompt}\n\n"
-        f"Your previous merged output:\n{raw.strip()}\n\n"
+        f"Your previous merged output:\n{_prev}\n{raw.strip()}\n{_prev}\n\n"
         f"Failed verification/build with:\n"
         f"```\n{_fence_safe(err1 or 'verify failed')}\n```\n"
         f"Fix the error (remove or adapt any undeclared or incompatible "

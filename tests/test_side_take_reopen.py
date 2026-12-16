@@ -2212,3 +2212,50 @@ def test_an_ordinary_pair_refuses_only_an_echo_or_an_empty_fence():
 def _show(repo: Path, spec: str) -> str:
     from tests.conftest import git
     return git(repo, "show", spec).stdout
+
+
+def test_the_retry_shows_the_previous_output_inside_one_fence(tmp_path):
+    """The weave's retry carries the model's previous output back with
+    the verification's error. It stood raw in the prompt: whatever prose
+    the model had written around its block sat at the prompt's own
+    level, a line above the instruction that follows, as if the prompt
+    had said it. The previous output rides inside one fence longer than
+    any run it carries, byte-identical — quoted, not restated."""
+    from capybase.adapters.parsers import _iter_fenced_blocks, fence_run_for
+
+    u = _unit()
+    bad_weave = "def a():\n    return old_flag + 3\n"
+    good_weave = "def a():\n    return 3\n"
+    # the model's own prose around its block
+    previous = ("Here is the merge, the other arm's identifier kept:\n"
+                f"```python\n{bad_weave}```\n")
+    replies = [previous, f"```python\n{good_weave}```"]
+
+    class _SeqEngine(_Engine):
+        def raw_complete(self, prompt, *, json_mode=False, max_tokens=None):
+            self.asks.append((prompt, max_tokens))
+            return LLMResponse(text=replies.pop(0), finish_reason="stop")
+
+    engine = _SeqEngine()
+    orch = _FakeOrch(tmp_path, verify=[False, False, True], gate=[True],
+                     engine=engine)
+    err_seq = ["'old_flag' undeclared", "'old_flag' undeclared"]
+    orig_v = orch.verification.verify_file
+
+    def _v(path, language, original, spans, **kw):
+        res = orig_v(path, language, original, spans, **kw)
+        if not res.passed:
+            return NS(passed=False, hard_failures=[err_seq.pop(0)])
+        return res
+
+    orch.verification = NS(verify_file=_v)
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is True
+    retry_prompt = engine.asks[1][0]
+    head = "Your previous merged output:\n"
+    tail = retry_prompt[retry_prompt.index(head) + len(head):]
+    opener = tail.split("\n", 1)[0]
+    assert opener == fence_run_for(previous)     # longer than any run it carries
+    lang, body, closed = next(_iter_fenced_blocks(tail))
+    assert closed is True and lang == ""
+    assert body == previous.strip()      # the whole output, its fence inside
+    assert retry_prompt.endswith("block(s).")
