@@ -10615,6 +10615,9 @@ class VerificationEngine:
         ``pristine_side_texts`` needs no separate statement. This keyword
         feeds those two checks alone: ``pristine_side_texts`` also feeds
         the brace doctrine and the repair rungs that borrow from a side.
+        To the duplicate-definition check the sides are a baseline too: a
+        name a side's own file already carries in several rows is not
+        introduced by the merge.
 
         Returns the same ``VerificationResult`` shape so ``RiskEngine.decide``
         and the orchestrator consume it unchanged. ``unit_id``/``candidate_id``
@@ -12184,7 +12187,7 @@ class VerificationEngine:
                 _pre_repair_whole == t for t in pristine_side_texts))
         self._run_duplicate_definition_check(
             path, language, whole, hard, features, original=original,
-            whole_is_pristine=_whole_is_pristine)
+            whole_is_pristine=_whole_is_pristine, sides=pristine_side_texts)
         self._run_unreachable_code_check(
             path, language, whole, hard, features, original=original,
             whole_is_pristine=_whole_is_pristine)
@@ -12698,6 +12701,7 @@ class VerificationEngine:
         *,
         original: str = "",
         whole_is_pristine: bool = False,
+        sides: list[str] | None = None,
     ) -> None:
         """Reject a merge that defines the same name twice in one scope.
 
@@ -12708,12 +12712,30 @@ class VerificationEngine:
         always a wrong merge — a deliberate redefinition is rare in a conflict
         region — so severity is ``error`` and feeds the whole-file repair loop.
 
+        WHERE THE COMPILER JUDGES THE FILE, THE COMPILER IS THE AUTHORITY ON
+        REDEFINITION. In a compiled language, when the compile stage of this
+        very gate ran and gave its verdict, the finding is advisory — a
+        warning for the risk engine, never the file's failure and never the
+        repair's prompt. rustc and the C/C++ compilers diagnose a redefinition
+        themselves, and what they pass is legal: the overloads, the template
+        and its specialization, the gtest ``TEST`` macro rows, the two
+        constructors of one struct — each keyed here by its name alone, each
+        filed against a merged file as a duplicate, beside the one real
+        compiler error the repair was shown (fmt-history-0005). A verdict the
+        compile stage never produced (no tool, an infrastructure abstain)
+        leaves the finding an error: the finder is then the file's only judge.
+        Python has no such stage to defer to and keeps the error.
+
         BASELINE-AWARE: duplicates that already existed in the pre-conflict file
         (the marker-blanked ``original``) are NOT flagged — they're pre-existing
         real-world patterns (config overrides, matplotlib fig reassignment, etc.)
         that the oracle itself contains. Only duplicates the MERGE INTRODUCES
         (not in the baseline) are flagged. This follows the same no-worse-than-
-        before principle as the syntax diagnostic-delta.
+        before principle as the syntax diagnostic-delta. A side's own file
+        (``sides``, the two stage sides where the seat passes them) is a
+        baseline in the same sense: rows of a name that side already carried
+        were there before the merge, and the merge is held to no more than
+        the most any one of the three texts carries.
 
         Python uses stdlib ``ast`` (catches classes/functions AND bare
         module-level assignments like ``FEATURE_FLAGS = {...}`` that
@@ -12787,11 +12809,18 @@ class VerificationEngine:
         # block-scoped copies hid a merge-ADDED third, the "both
         # sides concatenated" shape the check exists to catch.
         baseline_counts: dict[tuple[str, str], int] = {}
+        baseline_texts: list[str] = []
         if original:
-            baseline_text = (
+            baseline_texts.append(
                 _blank_markers(original, language or "python")
                 if contains_markers(original) else original
             )
+        # A side's own file is the base with its regions replaced by that
+        # side's arms: what it carries, the merge did not introduce.
+        baseline_texts.extend(
+            t for t in (sides or ())
+            if t and t.strip() and t not in baseline_texts)
+        for baseline_text in baseline_texts:
             if language == "python":
                 baseline_dupes = _py_duplicate_definitions(baseline_text)
             else:
@@ -12827,6 +12856,13 @@ class VerificationEngine:
         new_dupes = [(k, n, r) for k, n, r in dupes
                      if len(r) > baseline_counts.get((k, n), 0)]
         features["duplicate_definition_count"] = len(new_dupes)
+        # a compiled language whose file the compile stage judged: its
+        # verdict stands on redefinition (checked, and not the unknown
+        # contract, which takes syntax_passed away)
+        compiler_judged = (
+            language in ("rust", "c", "cpp", "c++")
+            and features.get("syntax_checked") is True
+            and "syntax_passed" in features)
         for kind, name, rows in new_dupes:
             # The leading row is the FIRST definition; the message leads with
             # the last duplicate's line so repair attribution (which parses
@@ -12839,8 +12875,10 @@ class VerificationEngine:
             # reassignment, state updates). Only FUNCTION/CLASS redefinition is a
             # genuine merge defect (the "both sides concatenated" failure shape).
             # Demote variable duplicates to WARNING (feed the risk engine but
-            # don't hard-reject + feed the repair loop).
-            sev = "warning" if kind == "variable" else "error"
+            # don't hard-reject + feed the repair loop), and every finding to
+            # a warning where the compiler judged the file.
+            sev = ("warning" if kind == "variable" or compiler_judged
+                   else "error")
             hard.append(
                 VerificationFailure(
                     validator="duplicate_definition",

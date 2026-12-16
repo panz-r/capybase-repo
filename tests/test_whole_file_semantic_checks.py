@@ -369,24 +369,32 @@ def test_side_derived_micro_repair_whole_takes_the_pristine_exemption(
                                         "cpp")
     assert patched is not None and patched != side
     # the re-verify WITHOUT the exemption — the seat's old spelling: the
-    # compile error is FIXED (no syntax failures), and what declines the
-    # whole is the side's own TEST rows read as merge-introduced
+    # compile error is FIXED, and the build oracle passed the file. The
+    # finder still reads the side's own TEST rows as duplicates; where the
+    # compiler judged the file it is advisory, and what declined the whole
+    # before — a false error beside a passing compile — declines nothing.
     pv_no_keyword = eng.verify_file("t.cc", "cpp", marked, [], repo_root=root,
                                     whole_text=patched)
     assert not [f for f in pv_no_keyword.hard_failures
                 if f.validator == "syntax"], (
         [str(f.message) for f in pv_no_keyword.hard_failures])
-    dupes = [f for f in pv_no_keyword.hard_failures
-             if f.validator == "duplicate_definition"]
-    assert dupes and all("TEST" in f.message for f in dupes), (
+    assert not [f for f in pv_no_keyword.hard_failures
+                if f.validator == "duplicate_definition"], (
         [str(f.message) for f in pv_no_keyword.hard_failures])
+    advisories = [w for w in pv_no_keyword.warnings
+                  if w.validator == "duplicate_definition"]
+    assert advisories and all("TEST" in w.message for w in advisories)
+    assert pv_no_keyword.passed, pv_no_keyword.hard_failures
     # with the exemption — the seat's fixed spelling — the side-derived
-    # whole is judged on the injection's own question: does it compile?
+    # whole is its own baseline: the same pass, and the finder has nothing
+    # to say of it
     pv = eng.verify_file("t.cc", "cpp", marked, [], repo_root=root,
                          whole_text=patched, whole_is_pristine_side=True)
     assert pv.passed, (
         f"the re-verify declined a side-derived whole: "
         f"{[str(f.message) for f in pv.hard_failures]}")
+    assert not [w for w in pv.warnings
+                if w.validator == "duplicate_definition"]
 
 
 # ---------------------------------------------------------------------------
@@ -502,11 +510,22 @@ def test_rust_duplicate_method_in_impl_caught():
         "}\n"
     )
     res = _verify_file(whole, language="rust", path="src/c.rs")
-    dup = [f for f in res.hard_failures if f.validator == "duplicate_definition"]
-    assert len(dup) == 1
-    assert dup[0].detail["name"] == "new"
-    # Note: without a Cargo.toml the syntax check can't run, so duplicate is
-    # the only failure (or whole_file_markers if markers leaked — they didn't).
+    assert not res.passed
+    if res.features.get("syntax_checked"):
+        # the standalone compile ran: rustc names the duplicate itself, and
+        # its line is the failure — the finder's copy of it is advisory
+        compiler = [f for f in res.hard_failures if f.validator == "syntax"]
+        assert compiler and "duplicate definitions with name `new`" in (
+            compiler[0].message), compiler
+        advisory = [w for w in res.warnings
+                    if w.validator == "duplicate_definition"]
+        assert len(advisory) == 1 and advisory[0].detail["name"] == "new"
+    else:
+        # no toolchain: the finder is the file's only judge
+        dup = [f for f in res.hard_failures
+               if f.validator == "duplicate_definition"]
+        assert len(dup) == 1
+        assert dup[0].detail["name"] == "new"
 
 
 @pytest.mark.skipif(
@@ -1135,3 +1154,135 @@ def test_duplicate_definition_function_is_error():
     assert len(dup) == 1
     assert dup[0].severity == "error"
 
+
+
+# ---------------------------------------------------------------------------
+# where the compiler judges the file, the compiler is the authority on
+# redefinition (fmt-history-0005: overloads, a template and its
+# specialization and gtest macro rows were filed as duplicates of themselves)
+# ---------------------------------------------------------------------------
+
+#: legal C++: two overloads of one name
+_OVERLOADS = ("int wrap(int a) { return a; }\n"
+              "double wrap(double a) { return a; }\n")
+#: a redefinition, in any C
+_REDEFINED = ("int compute(int n) { return n + 1; }\n"
+              "int compute(int n) { return n + 2; }\n")
+
+
+def _findings(whole, language, features, **kw):
+    """The check alone, as the gate's tail runs it: its findings by severity."""
+    hard = []
+    _engine()._run_duplicate_definition_check(
+        "f.c", language, whole, hard, features, **kw)
+    return [f.severity for f in hard]
+
+
+def _compiled(tmp_path, monkeypatch, text, *, language, flag, suffix):
+    """The whole-file gate over ``text`` with a compile-database entry for
+    the file, as a cmake project gives one: the compile stage judges."""
+    import json
+    import shutil
+    from capybase import verification as V
+
+    if shutil.which("gcc") is None:
+        pytest.skip("gcc not installed")
+    monkeypatch.setattr(V, "_COMPILE_COMMANDS_CACHE", {})
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src" / f"f.{suffix}").write_text(text)
+    (tmp_path / "compile_commands.json").write_text(json.dumps([
+        {"file": f"src/f.{suffix}",
+         "command": f"gcc -x {flag} -c src/f.{suffix}",
+         "directory": str(tmp_path)}]))
+    return _engine().verify_file(
+        f"src/f.{suffix}", language, "", [((0, 0), text)],
+        whole_text=text, repo_root=str(tmp_path))
+
+
+def test_where_the_compiler_passed_the_file_the_finder_is_advisory(
+        tmp_path, monkeypatch):
+    """Two overloads are one name to the finder and two functions to the
+    compiler. The compile stage passed the file: the finding is recorded
+    as a warning and is not the file's failure."""
+    if not _cc_available():
+        pytest.skip("the C++ parser is not available")
+    res = _compiled(tmp_path, monkeypatch, _OVERLOADS, language="cpp",
+                    flag="c++", suffix="cc")
+    assert (res.features["syntax_tool"],
+            res.features["syntax_passed"]) == ("compile_commands", True)
+    assert res.passed, [f.message for f in res.hard_failures]
+    assert _dup_failures(res) == []
+    advisory = [w for w in res.warnings
+                if w.validator == "duplicate_definition"]
+    assert len(advisory) == 1 and advisory[0].detail["name"] == "wrap"
+
+
+def test_where_the_compiler_failed_the_file_its_own_line_is_the_failure(
+        tmp_path, monkeypatch):
+    """A real redefinition: the compiler names it, the file fails on that
+    line, and the finder's copy of the finding is not filed beside it as a
+    second error for the repair to be shown."""
+    if not _cc_available():
+        pytest.skip("the C++ parser is not available")
+    res = _compiled(tmp_path, monkeypatch, _REDEFINED, language="c",
+                    flag="c", suffix="c")
+    assert res.features["syntax_passed"] is False
+    assert not res.passed
+    compiler = [f for f in res.hard_failures if f.validator == "syntax"]
+    assert compiler and "redefinition" in compiler[0].message
+    assert _dup_failures(res) == []
+    assert [w.detail["name"] for w in res.warnings
+            if w.validator == "duplicate_definition"] == ["compute"]
+
+
+def test_a_verdict_the_compile_stage_never_gave_leaves_the_finding_an_error():
+    """No compile stage ran — no tool, no entry for the file — or it ran and
+    could not say (the unknown contract takes the verdict away): the finder
+    is then the file's only judge, and its finding fails the file."""
+    if not _cc_available():
+        pytest.skip("the C++ parser is not available")
+    assert _findings(_REDEFINED, "c", {}) == ["error"]
+    assert _findings(_REDEFINED, "c", {"syntax_checked": True}) == ["error"]
+
+
+def test_python_keeps_the_error_whatever_its_syntax_stage_said():
+    assert _findings("def f():\n    return 1\n\n\ndef f():\n    return 2\n",
+                     "python", {"syntax_checked": True,
+                                "syntax_passed": True}) == ["error"]
+
+
+# ---------------------------------------------------------------------------
+# a side's own file is a baseline
+# ---------------------------------------------------------------------------
+
+_MARKED = ("int base(void) { return 0; }\n"
+           "<<<<<<< CURRENT\n=======\n>>>>>>> REPLAYED\n")
+
+
+def test_a_name_a_side_already_carried_is_not_introduced_by_the_merge():
+    """Both sides' files carry the two overloads; so does the merge. The
+    base with its regions blanked carries none, and the merge was filed as
+    introducing them. What a side carried before the merge is not the
+    merge's doing."""
+    if not _cc_available():
+        pytest.skip("the C++ parser is not available")
+    current = _OVERLOADS + "int feature_cur(void) { return 1; }\n"
+    replayed = _OVERLOADS + "int feature_rep(void) { return 2; }\n"
+    merged = (_OVERLOADS + "int feature_cur(void) { return 1; }\n"
+              "int feature_rep(void) { return 2; }\n")
+    assert _findings(merged, "cpp", {}, original=_MARKED,
+                     sides=[current, replayed]) == []
+    # without the sides on record the blanked base is the only baseline
+    assert _findings(merged, "cpp", {}, original=_MARKED) == ["error"]
+
+
+def test_a_name_the_merge_doubled_is_flagged_whatever_the_sides_carry():
+    """Control: each side defines the name once and the merge keeps both —
+    the shape the finder exists for. No side carries it twice."""
+    if not _cc_available():
+        pytest.skip("the C++ parser is not available")
+    current = "int calc(void) { return 1; }\n"
+    replayed = "int calc(void) { return 2; }\n"
+    merged = current + replayed
+    assert _findings(merged, "c", {}, original=_MARKED,
+                     sides=[current, replayed]) == ["error"]
