@@ -73,6 +73,41 @@ def test_rust_validator_abstains_on_the_declined_oracle(monkeypatch):
     assert res.features.get("syntax_passed") is not True
 
 
+def _py_marker_unit() -> ConflictUnit:
+    worktree = "def label():\n<<<<<<<\n    return 'x'\n=======\n    return 'y'\n>>>>>>>\n"
+    return ConflictUnit(
+        session_id="s", step_index=0, path="a.py", language="python",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="def label():\n    return 'x'\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="    return 'x'"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="    return 'y'"),
+        original_worktree_text=worktree, marker_span=(1, 5),
+    )
+
+
+def test_python_validator_abstains_on_the_declined_oracle(monkeypatch):
+    """The Python spelling of the same decline. A py_compile that outlives
+    its ceiling answers (True, "py_compile timed out (undecidable)") —
+    no "not checked" in the phrase — and the unit validator recorded a
+    syntax-checked pass no compile produced, where the rust seat records
+    the honest unknown. The sniff reads the constant the compiler answers."""
+    monkeypatch.setattr(V, "_compile_python",
+                        lambda source: (True, V._PY_COMPILE_UNDECIDABLE))
+    v = V.PythonSyntaxValidator()
+    ctx = V.VerificationContext(
+        unit=_py_marker_unit(),
+        candidate=CandidateResolution(
+            candidate_id="c", unit_id="u", model_name="m",
+            prompt_version="v", resolved_text="    return 'y'"),
+        config=V.ValidationConfig(), repo_root="")
+    res = v.verify(ctx)
+    assert res.passed is True            # an abstention, not a failure
+    assert res.unknown is True
+    assert res.features.get("python_syntax_checked") is False
+    assert res.features.get("syntax_outcome") == "unknown"
+    assert res.features.get("syntax_passed") is not True
+
+
 # --------------------------------------------------------------- py oracle
 
 _PY_UNDECIDABLE = "py_compile timed out (undecidable)"

@@ -6158,15 +6158,17 @@ class _StandaloneSyntaxValidator:
                 features={fk: False, "syntax_outcome": "unknown"},
                 unknown=True,
             )
-        if ok and "not checked" in (msg or ""):
-            # A declined oracle answers (True, "… not checked") — a pass
-            # it never ran to produce is no evidence, and UNKNOWN is not
-            # pass (the whole-file gate's rust branch and the repair-
-            # damage revert carry the same sniff). The rust pair is the
-            # shape today: _compile_rust declines when a copy carrying
+        if ok and ("not checked" in (msg or "")
+                   or (msg or "") == _PY_COMPILE_UNDECIDABLE):
+            # A declined oracle answers (True, its declined phrase) — a
+            # pass it never ran to produce is no evidence, and UNKNOWN is
+            # not pass (the whole-file gate's rust branch and the repair-
+            # damage revert carry the same sniff). Two spellings today,
+            # each read by what its compiler answers: _compile_rust
+            # declines with "… not checked" when a copy carrying
             # include_str!/include_bytes! cannot be judged from its temp
-            # location; the python and ccs compilations never answer
-            # ok=True with this phrase.
+            # location, and _compile_python with its own constant when a
+            # py_compile outlives its ceiling.
             return VerificationCheckResult(
                 name=self.name, passed=True,
                 message=msg,
