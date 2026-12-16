@@ -133,16 +133,20 @@ def _cunit(cur, replayed="int g(void);\n", lang="c", path="m.c",
 
 
 def test_weave_prompt_arms_are_fence_safe():
-    # The weave ask embeds the sides, the surrounding context, the
-    # region base and the compiler error RAW inside ``` arms: cargo
-    # carrying its own markdown fence closes the arm at that point and
-    # the region contract after it reads as fenced content — the reply
-    # then misses regions or echoes arms. The fence law rewrites
-    # interior ``` to acute-accent triples, so the prompt's structural
-    # fence count must not move when the cargo carries fences.
+    # The weave ask embeds the sides, the surrounding context, the region
+    # base and the compiler error RAW inside ``` arms: cargo carrying its
+    # own markdown fence closes the arm at that point and the region
+    # contract after it reads as fenced content — the reply then misses
+    # regions or echoes arms. The arms the model copies its regions from
+    # — the sides, the context, the base — take a fence run longer than
+    # any they carry, so their text rides byte-identical: a line shown
+    # only rewritten (a ```rust doctest rendered as acute triples) would
+    # come back in the weave and ship. The build error is evidence for
+    # the ask only and keeps the sanitizer.
     from capybase.side_take_reopen import weave_prompt
-    bad = _cunit("int f(void);\n```\nstray\n")
-    ok = _cunit("int f(void);\n[3]\nstray\n")
+    doctest = "/// ```rust\n/// let x = 1;\n/// ```\n"
+    bad = _cunit("int f(void);\n```\nstray\n" + doctest)
+    ok = _cunit("int f(void);\n[3]\nstray\n/// [3]rust\n/// let x = 1;\n/// [3]\n")
     original_bad = "```x\na\n<<<<<<<\nm\n>>>>>>>\n```y\nz\n"
     original_ok = original_bad.replace("```", "[3]")
     p_bad = weave_prompt(
@@ -151,9 +155,18 @@ def test_weave_prompt_arms_are_fence_safe():
     p_ok = weave_prompt(
         "m.c", "c", [(ok, "current")], ["int f(void);\n[3]\n"], [],
         original=original_ok, flip_error="err\n[3]")
-    assert p_bad.count("```") == p_ok.count("```"), (
-        p_bad.count("```"), p_ok.count("```"))
-    assert "\u00b4\u00b4\u00b4" in p_bad
+    assert doctest in p_bad                      # the doctest, byte-identical
+    assert "\u00b4\u00b4\u00b4rust" not in p_bad
+    bodies_bad, closed_bad, _ = _fenced_arms(p_bad)
+    bodies_ok, closed_ok, _ = _fenced_arms(p_ok)
+    # the same blocks, each closed, whether or not the cargo carries fences
+    assert len(bodies_bad) == len(bodies_ok) and len(bodies_bad) >= 5
+    assert closed_bad == closed_ok == [True] * len(bodies_bad)
+    for b_bad, b_ok in zip(bodies_bad, bodies_ok):
+        if "err\n" in b_ok:                     # the build error's arm
+            assert b_bad == "err\n\u00b4\u00b4\u00b4" and b_ok == "err\n[3]"
+        else:                                   # a source arm, verbatim
+            assert b_bad == b_ok.replace("[3]", "```"), (b_bad, b_ok)
 
 
 def test_f1_tier2_prompt_arms_are_fence_safe():

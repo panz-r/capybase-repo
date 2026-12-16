@@ -72,6 +72,7 @@ from pathlib import Path
 from capybase.adapters.llm_openai import TRUNCATED_FINISH
 from capybase.adapters.parsers import (
     _iter_fenced_blocks,
+    fence_run_for,
     normalize_model_nbsp,
     splice_all_resolutions,
 )
@@ -433,17 +434,23 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
         rep_a = side_text(unit, "replayed")
         before, after = _surrounding_context(
             original, getattr(unit, "marker_span", None))
+        # The region's arms and its context are the merge's source — the
+        # weave copies their lines — so each is fenced by a run longer
+        # than any it carries: a doc comment with a fenced doctest rides
+        # byte-identical instead of closing its arm there, and nothing is
+        # rewritten into the line the model may copy.
         before_sec = (
             "SURROUNDING CONTEXT BEFORE (read-only — do not repeat in output):\n"
-            f"```{lang}\n{_fence_safe(before)}\n```\n"
+            f"{fence_run_for(before)}{lang}\n{before}\n"
+            f"{fence_run_for(before)}\n"
             if before else "")
         base_sec = (
             f"BASE (the region's common ancestor):\n"
-            f"```{lang}\n{_fence_safe(base)}\n```\n"
+            f"{fence_run_for(base)}{lang}\n{base}\n{fence_run_for(base)}\n"
             if base else "")
         after_sec = (
             "\nSURROUNDING CONTEXT AFTER (read-only — do not repeat in output):\n"
-            f"```{lang}\n{_fence_safe(after)}\n```"
+            f"{fence_run_for(after)}{lang}\n{after}\n{fence_run_for(after)}"
             if after else "")
         depth_note = ""
         try:
@@ -479,9 +486,10 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
         parts.append(
             f"\n--- REGION {i} ({unit.unit_id}) --- first taken verbatim "
             f"from {side.upper()}\n{empty_note}{before_sec}{base_sec}"
-            f"CURRENT (upstream):\n```{lang}\n{_fence_safe(cur_a)}\n```\n"
+            f"CURRENT (upstream):\n{fence_run_for(cur_a)}{lang}\n{cur_a}\n"
+            f"{fence_run_for(cur_a)}\n"
             f"REPLAYED (the commit being applied):\n"
-            f"```{lang}\n{_fence_safe(rep_a)}\n```"
+            f"{fence_run_for(rep_a)}{lang}\n{rep_a}\n{fence_run_for(rep_a)}"
             f"{after_sec}{depth_note}")
     return "\n".join(parts) + (
         f"\n\nOutput exactly {len(taken)} fenced ```{lang} block(s), "
