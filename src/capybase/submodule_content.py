@@ -106,6 +106,9 @@ class PopulateResult:
     declined: list = field(default_factory=list)     # (path, reason)
     left_alone: list = field(default_factory=list)   # (path, reason)
     nested: list = field(default_factory=list)       # Gitlinks found inside
+    #: (path, reason) — the link's content landed and it is populated;
+    #: the links nested inside it could not be read
+    nested_unreadable: list = field(default_factory=list)
     skipped_members: int = 0
     tripwire: str = ""
     wall_s: float = 0.0
@@ -790,7 +793,16 @@ def populate(repo, links, *, cache_dir, watch=None,
     repo = Path(repo).resolve()
     res = PopulateResult()
     watch = list(watch) if watch is not None else list(links)
-    gitdir = _git_dir(repo)
+    try:
+        gitdir = _git_dir(repo)
+    except (OSError, subprocess.SubprocessError) as exc:
+        # The read is a failure of the whole call, not of any link: every
+        # link is declined under it, and populate still answers. Raised,
+        # the harness's blanket net replaced the module's whole outcome.
+        res.declined = [
+            (lk.path, f"repository unreadable: {type(exc).__name__}: "
+                      f"{str(exc)[:120]}") for lk in links]
+        return res
     if gitdir is None:
         res.declined = [(lk.path, "not a git repository") for lk in links]
         return res
@@ -808,7 +820,15 @@ def populate(repo, links, *, cache_dir, watch=None,
         unreadable = f"{type(exc).__name__}: {str(exc)[:120]}"
     plan = []
     for lk in links:
-        why = _target_refusal(repo, lk.path)
+        try:
+            why = _target_refusal(repo, lk.path)
+        except (OSError, subprocess.SubprocessError) as exc:
+            # a target the planner cannot read is declined by name, as
+            # the write leg below declines; the later links still plan
+            res.declined.append(
+                (lk.path, f"target unreadable: {type(exc).__name__}: "
+                          f"{str(exc)[:120]}"))
+            continue
         if why:
             res.left_alone.append((lk.path, why))
             continue
@@ -848,10 +868,6 @@ def populate(repo, links, *, cache_dir, watch=None,
             res.declined.append(
                 (lk.path, "low disk at the tree — below the free-space floor"))
             continue
-        # What a failure below is a failure OF: the write, until the
-        # content is recorded, and then the scan of the links nested
-        # inside it.
-        stage = "write failed"
         hid = False
         landed = False
         try:
@@ -880,12 +896,19 @@ def populate(repo, links, *, cache_dir, watch=None,
             landed = True
             written.append(lk.path)
             _record(gitdir, lk.path, lk.sha)
-            # The nested scan runs before the link counts as populated:
-            # a failure there declines the link once, under its own
-            # reason — not as a write that failed, and not in both lists.
-            stage = "nested links unreadable"
-            nested = _nested(cache, lk.sha, lk.path, lk.url)
+            # The content landed and is recorded: the link is populated.
+            # The scan of the links nested inside it is the next round's
+            # input, and says nothing about this link — a failure there
+            # is recorded on its own, and counted neither a failed write
+            # nor an unpopulated link (the rounds loop rebuilds on what
+            # landed).
             res.populated.append(lk.path)
+            try:
+                nested = _nested(cache, lk.sha, lk.path, lk.url)
+            except (OSError, subprocess.SubprocessError) as exc:
+                res.nested_unreadable.append(
+                    (lk.path, f"{type(exc).__name__}: {str(exc)[:120]}"))
+                nested = []
             res.nested.extend(nested)
         except (OSError, subprocess.SubprocessError) as exc:
             if hid and not landed:
@@ -894,7 +917,8 @@ def populate(repo, links, *, cache_dir, watch=None,
                 # the content that never came, as it does above.
                 _unhide(gitdir, lk.path)
             res.declined.append(
-                (lk.path, f"{stage}: {type(exc).__name__}: {str(exc)[:120]}"))
+                (lk.path, f"write failed: {type(exc).__name__}: "
+                          f"{str(exc)[:120]}"))
     if before is None:
         res.tripwire = f"tripwire could not run: {unreadable}"
     else:
@@ -921,6 +945,7 @@ def populate_rounds(repo, output: str, links, rebuild, *, cache_dir,
     out = RoundsOutcome()
     diag = {"trigger": "", "rounds": 0, "populated": 0, "declined": 0,
             "left_alone": 0, "paths": [], "declines": [], "left": [],
+            "nested_unreadable": [],
             "skipped_members": 0, "rebuilt_ok": None, "wall_s": 0.0,
             "tripwire": ""}
     t0 = time.monotonic()
@@ -940,6 +965,9 @@ def populate_rounds(repo, output: str, links, rebuild, *, cache_dir,
         diag["declines"] = (diag["declines"]
                             + [list(d) for d in res.declined])[:6]
         diag["left"] = (diag["left"] + [list(d) for d in res.left_alone])[:6]
+        diag["nested_unreadable"] = (
+            diag["nested_unreadable"]
+            + [list(d) for d in res.nested_unreadable])[:6]
         diag["skipped_members"] += res.skipped_members
         if res.tripwire:
             diag["tripwire"] = res.tripwire

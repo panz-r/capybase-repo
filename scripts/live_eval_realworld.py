@@ -1229,8 +1229,9 @@ class CaseResult:
     merge_introduced_errors: list = None
     # TRIAL-R41-FORENSICS fix 14: the submodule population when a
     # FAILED prepare called for it — {trigger, rounds, populated,
-    # declined, left_alone, paths, declines, left, skipped_members,
-    # rebuilt_ok, wall_s, tripwire} (submodule_content.populate_rounds).
+    # declined, left_alone, paths, declines, left, nested_unreadable,
+    # skipped_members, rebuilt_ok, wall_s, tripwire}
+    # (submodule_content.populate_rounds).
     # None when nothing ran (the disarmed flag, a passing prepare, no
     # demand, or no declared submodules).
     submodules: dict = None

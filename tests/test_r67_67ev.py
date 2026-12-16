@@ -266,3 +266,64 @@ def test_a_nested_scan_failure_is_no_failed_write(tmp_path, monkeypatch):
                 if path == "ext/lib" and why.startswith("write failed")], (
         res.declined)
     assert res.tripwire == "", res.tripwire
+
+
+_real_git_dir = sc._git_dir
+
+
+def _raises(message):
+    def _fn(*_a, **_k):
+        raise OSError(message)
+    return _fn
+
+
+def test_a_nested_scan_failure_leaves_the_link_populated(tmp_path, monkeypatch):
+    """The content landed and was recorded; only the scan of the links
+    nested inside it failed. The link then counted as not populated, and
+    the rounds loop — which ends on a round that populated nothing —
+    stopped without the rebuild the landed content asked for. The link
+    is populated; the scan's failure rides a record of its own."""
+    repo = _case_repo(tmp_path, declared={"ext/lib"})
+    monkeypatch.setattr(sc, "_nested", _raises("nested listing unreadable"))
+    bare, sha = _remote(tmp_path, "lib", {"README.md": "lib\n"})
+    rebuilds: list = []
+
+    def _rebuild():
+        rebuilds.append(1)
+        return True, "", object()
+
+    out = sc.populate_rounds(
+        repo, "make: git submodule update --init",
+        [sc.Gitlink("ext/lib", sha, str(bare))], _rebuild,
+        cache_dir=tmp_path / "cache", min_free_bytes=0,
+        allow_local_urls=True)
+    assert rebuilds == [1] and out.ok is True
+    assert out.diag["populated"] == 1 and out.diag["declined"] == 0
+    assert [path for path, _why in out.diag["nested_unreadable"]] == [
+        "ext/lib"]
+    assert "nested listing unreadable" in out.diag["nested_unreadable"][0][1]
+
+
+def test_a_repository_read_that_raises_declines_instead_of_raising(
+        tmp_path, monkeypatch):
+    """populate reads the repository's git directory at entry and each
+    link's target in its planning loop, both outside every guard. A
+    raise there — a git that cannot be spawned — raised out of populate,
+    and the harness's blanket net replaced the module's whole outcome:
+    no per-link reasons. Both reads decline by name, and populate still
+    answers."""
+    repo = _case_repo(tmp_path, declared={"ext/lib"})
+    monkeypatch.setattr(sc, "_git_dir", _raises("cannot spawn git"))
+    _bare, _sha, res = _populate_one(tmp_path, repo)
+    assert res.populated == []
+    assert [why for _p, why in res.declined] == [
+        "repository unreadable: OSError: cannot spawn git"]
+
+    monkeypatch.setattr(sc, "_git_dir", _real_git_dir)
+    monkeypatch.setattr(sc, "_target_refusal", _raises("cannot spawn git"))
+    (tmp_path / "second").mkdir()
+    repo2 = _case_repo(tmp_path / "second", declared={"ext/lib"})
+    _bare, _sha, res2 = _populate_one(tmp_path / "second", repo2)
+    assert res2.populated == []
+    assert dict(res2.declined)["ext/lib"] == (
+        "target unreadable: OSError: cannot spawn git")
