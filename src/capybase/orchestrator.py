@@ -21379,9 +21379,20 @@ attach_brief_advisory(prompt, _brief, _window)
             # window on the server that refuses an over-window
             # max_tokens, and every caller of this shared seat declines
             # as a generic failure where a capped ask returns a verdict.
+            # A prompt that cannot fit even beside the floor reply is
+            # declined BEFORE the call, the estimates journaled — the
+            # mid-band adjudicator's pre-flight, at this seat too.
             _mc = getattr(self.resolution_engine, "config", None)
             _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-            _ask = min(_window - estimate_tokens(prompt),
+            _ptok = estimate_tokens(prompt)
+            if _ptok + 2048 > _window - 256:
+                self.journal.emit(
+                    "adjudication_prompt_over_window",
+                    {"prompt_tokens~": _ptok, "output_tokens~": 2048,
+                     "window": _window, "estimator": ESTIMATOR_CLASS},
+                    step_index=self.step)
+                return None
+            _ask = min(_window - _ptok,
                        max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
                            or 2048))
             resp = round_complete(self, prompt, key="adjudication",
@@ -21428,10 +21439,22 @@ attach_brief_advisory(prompt, _brief, _window)
         # The ask honors the window, as the adjudication asks do: an
         # uncapped max_tokens is refused by the server that holds it to
         # the window, and a refused ask skips the component — a merge a
-        # capped ask would have produced is lost.
+        # capped ask would have produced is lost. A prompt that cannot
+        # fit even beside the floor reply is declined BEFORE the call,
+        # the estimates journaled (the mid-band adjudicator's
+        # pre-flight); the component takes the route it takes on any
+        # declined merge.
         _mc = getattr(self.resolution_engine, "config", None)
         _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-        _ask = min(_window - estimate_tokens(prompt),
+        _ptok = estimate_tokens(prompt)
+        if _ptok + 2048 > _window - 256:
+            self.journal.emit(
+                "component_merge_prompt_over_window",
+                {"prompt_tokens~": _ptok, "output_tokens~": 2048,
+                 "window": _window, "estimator": ESTIMATOR_CLASS},
+                step_index=self.step, path=unit.path)
+            return None
+        _ask = min(_window - _ptok,
                    max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
                        or 2048))
         resp = round_complete(self, prompt, key=unit.unit_id,
@@ -29823,10 +29846,21 @@ attach_brief_advisory(prompt, _brief, _window)
             # law): max(2048, config.max_tokens) uncapped asks past the
             # window on the server that refuses an over-window
             # max_tokens, and the ballot declines as a generic failure
-            # where a capped ask returns a verdict.
+            # where a capped ask returns a verdict. A prompt that cannot
+            # fit even beside the floor reply is declined BEFORE the
+            # call, the estimates journaled (the mid-band adjudicator's
+            # pre-flight).
             _mc = getattr(self.resolution_engine, "config", None)
             _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-            _ask = min(_window - estimate_tokens(prompt),
+            _ptok = estimate_tokens(prompt)
+            if _ptok + 2048 > _window - 256:
+                self.journal.emit(
+                    "f1_tier2_adjudication_prompt_over_window",
+                    {"prompt_tokens~": _ptok, "output_tokens~": 2048,
+                     "window": _window, "estimator": ESTIMATOR_CLASS},
+                    step_index=self.step, path=path)
+                return None
+            _ask = min(_window - _ptok,
                        max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
                            or 2048))
             resp = round_complete(self, prompt, key=path, json_mode=True,
@@ -29900,36 +29934,48 @@ attach_brief_advisory(prompt, _brief, _window)
             # max_tokens — the whole side texts are exactly the band
             # where the prompt plus the ask crosses it — and the
             # adjudication falls to the churn heuristic where a capped
-            # ask returns a verdict.
+            # ask returns a verdict. A prompt that cannot fit even
+            # beside the floor reply never makes the call: the estimates
+            # are journaled (the mid-band adjudicator's pre-flight) and
+            # the seat takes its heuristic, as on any failed ask.
             _mc = getattr(self.resolution_engine, "config", None)
             _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-            _ask = min(_window - estimate_tokens(prompt),
-                       max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
-                           or 2048))
-            resp = round_complete(self, prompt, key=path, json_mode=True,
-                                  max_tokens=max(256, _ask))
-            raw = resp.text if hasattr(resp, "text") else str(resp)
-            from capybase.adapters.parsers import parse_micro_json
-            parsed = parse_micro_json(raw)
-            if parsed is None:
-                raise ValueError("adjudication JSON unparseable "
-                                 "(think/fence)")
-            choice = str(parsed.get("choice", "")).strip().lower()
-            conf = _safe_conf(parsed.get("confidence"))
-            if choice in ("current", "replayed"):
-                llm_info = {
-                    "choice": choice,
-                    "confidence": round(conf, 2),
-                    "reason": str(parsed.get("reason", ""))[:200],
-                }
-                if conf >= ADJUDICATION_CONFIDENCE_FLOOR:
-                    self.journal.emit(
-                        "whole_side_adjudication",
-                        {"llm": llm_info, "heuristic": heuristic,
-                         "picked": choice, "via": "llm"},
-                        step_index=self.step, path=path,
-                    )
-                    return choice, "llm_adjudication"
+            _ptok = estimate_tokens(prompt)
+            if _ptok + 2048 > _window - 256:
+                self.journal.emit(
+                    "whole_side_adjudication_prompt_over_window",
+                    {"prompt_tokens~": _ptok, "output_tokens~": 2048,
+                     "window": _window, "estimator": ESTIMATOR_CLASS},
+                    step_index=self.step, path=path)
+            else:
+                _ask = min(_window - _ptok,
+                           max(2048, int(getattr(_mc, "max_tokens", 0) or 0)
+                               or 2048))
+                resp = round_complete(self, prompt, key=path,
+                                      json_mode=True,
+                                      max_tokens=max(256, _ask))
+                raw = resp.text if hasattr(resp, "text") else str(resp)
+                from capybase.adapters.parsers import parse_micro_json
+                parsed = parse_micro_json(raw)
+                if parsed is None:
+                    raise ValueError("adjudication JSON unparseable "
+                                     "(think/fence)")
+                choice = str(parsed.get("choice", "")).strip().lower()
+                conf = _safe_conf(parsed.get("confidence"))
+                if choice in ("current", "replayed"):
+                    llm_info = {
+                        "choice": choice,
+                        "confidence": round(conf, 2),
+                        "reason": str(parsed.get("reason", ""))[:200],
+                    }
+                    if conf >= ADJUDICATION_CONFIDENCE_FLOOR:
+                        self.journal.emit(
+                            "whole_side_adjudication",
+                            {"llm": llm_info, "heuristic": heuristic,
+                             "picked": choice, "via": "llm"},
+                            step_index=self.step, path=path,
+                        )
+                        return choice, "llm_adjudication"
         except Exception as exc:  # noqa: BLE001 — fallback to heuristic
             llm_info = None
             try:
