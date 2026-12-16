@@ -249,13 +249,14 @@ def inject_declaration(
 
     # Present-in-scope guard: a declaration within the local window before
     # the usage declines the injection. Declarations further up are in
-    # scopes the usage demonstrably cannot see (gcc said so).
+    # scopes the usage demonstrably cannot see (gcc said so). The cells
+    # are the mask's, as the aim's are: a declaration-shaped line inside
+    # a block comment is not code (RR39-92's law, which the aim already
+    # read and this guard did not), and a trailing comment is already
+    # blank — RR13-12's tolerance rides the mask.
     lo = max(0, target - local_window)
-    for line in lines[lo:target]:
-        # RR13-12: comment-tolerant — an existing declaration with a
-        # trailing comment still satisfies the present-in-scope guard.
-        _code = re.sub(r"//.*$|/\*.*?\*/", "", line).strip()
-        if pat.match(line) and _code.endswith(";"):
+    for i in range(lo, target):
+        if pat.match(masked[i]) and masked[i].strip().endswith(";"):
             return None
 
     usage = lines[target]
