@@ -15,6 +15,12 @@ entry and on into the repair ladder — which then judged a file holding
 another text than the composition in its hands; a raise in the verify
 unwound out of the step with the refused side on disk; and a side the
 targeted build refused was left there the same way.
+
+Two more probes in the same loop wrote before they verified bare: the
+signature-injection probe, whose raise unwound out of the step with the
+injected candidate left on disk; and the tier-2 ballot's other-side probe,
+whose except swallowed a raise without restoring, so the ladder went on
+over a file that held another text than the one in its hands.
 """
 from __future__ import annotations
 
@@ -41,6 +47,9 @@ _REPLAYED = _DECL + "int f(void) { return 1; }\nint b;\n"
 #: the conflict asks get the current side's region; nothing stands outside
 #: the conflict, so the composition is that side's text
 _COMPOSITION = _CURRENT
+#: the injection arm's candidate: the other side's declaration, set before
+#: the usage the gate named
+_INJECTED = _DECL + _COMPOSITION
 _GAP = "f.c:1:20: error: 'cache' was not declared in this scope"
 
 
@@ -223,3 +232,65 @@ def test_every_exit_that_keeps_no_portfolio_candidate_carries_the_restore():
         r"\s*_restore_wf_probe\(\)\n"
         r"\s*if _portfolio_passers:",
         src), "a candidate the build refused stays on disk"
+
+
+def test_a_raise_in_the_injection_probe_leaves_the_composition_on_disk(
+        tmp_path, monkeypatch):
+    """The composition uses an identifier only the other side declares;
+    the gate refuses it; the injection arm builds a candidate with the
+    declaration and writes it over the worktree file to verify it. The gate
+    raises there. The raise leaves the step — and the file must hold the
+    composition again, not the candidate no verdict judged."""
+    repo = _conflicted(tmp_path)
+    orch, seen = _refused_round(
+        tmp_path, monkeypatch, repo,
+        raising=lambda whole, _kinds: whole == _INJECTED)
+    assert seen[0] == (_COMPOSITION, _COMPOSITION)   # the refused composition
+    assert seen[-1] == (_INJECTED, _INJECTED)        # the probe wrote its candidate
+    kinds = _kinds(orch)
+    assert "whole_file_portfolio_candidate" in kinds     # the ladder reached the arm
+    assert "signature_injection_declined" not in kinds   # ... inside its window
+    assert (repo / _PATH).read_text() == _COMPOSITION
+
+
+def test_the_injection_probe_s_writes_its_candidate_only_to_judge_it(
+        tmp_path, monkeypatch):
+    """Control: a gate that refuses without raising. The arm did write its
+    candidate for the gate — the window the first pin's raise falls in —
+    and journaled its decline once the gate had answered."""
+    repo = _conflicted(tmp_path)
+    orch, seen = _refused_round(tmp_path, monkeypatch, repo)
+    assert seen[0] == (_COMPOSITION, _COMPOSITION)
+    assert (_INJECTED, _INJECTED) in seen
+    kinds = _kinds(orch)
+    assert "signature_injection_applied" not in kinds
+    assert kinds.index("whole_file_portfolio_candidate") < kinds.index(
+        "signature_injection_declined")
+
+
+def test_the_tier2_other_side_probe_puts_the_pre_probe_bytes_back():
+    """No stand-in drives the tier-2 ballot's other-side probe in a test —
+    it needs an adjudication that chooses a side its build then refuses,
+    and a second side to fall back on. The window is read as source: the
+    capture stands before the write, and the restore stands on every exit
+    that lands nothing — the gate's refusal, the landing's refusal and the
+    swallowed raise. The raise after a landing restores nothing: from the
+    landing on, the probed side is the state the ladder carries."""
+    src = Path(inspect.getsourcefile(Orchestrator)).read_text()
+    write = re.search(r"self\._write_worktree_only\(\s*"
+                      r"path, _ot, accepted=None\)", src)
+    assert write, "the tier-2 other-side probe's write moved"
+    captures = list(re.finditer(
+        r"_restore_pre_probe = self\._pre_probe_capture\(\s*path, buffer\)",
+        src[:write.start()]))
+    assert captures, "the probe captures no pre-probe bytes"
+    # the nearest capture, with no other write between it and this probe's
+    between = src[captures[-1].end():write.start()]
+    assert "_pre_probe_capture(" not in between
+    assert "_write_worktree_only(" not in between
+    passed = src.index("if _ov.passed:", write.end())
+    landing = src.index("if _takeover_land(", passed)
+    raised = src.index("— fallback is best-effort", landing)
+    assert src[landing:raised].count("_restore_pre_probe()") == 2
+    body = src[raised:raised + 200]
+    assert body.index("if not _ot_kept:") < body.index("_restore_pre_probe()")

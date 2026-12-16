@@ -13836,17 +13836,27 @@ attach_brief_advisory(prompt, _brief, _budget)
                             target_path=path,
                         )
                         if _inj_buf is not None:
-                            self._write_worktree_only(
-                                path, _inj_buf, accepted=accepted)
-                            _sig_spans = [
-                                (u.marker_span, c.resolved_text)
-                                for u, c in accepted if u.marker_span
-                            ]
-                            _sig_val = self.verification.verify_file(
-                                path, language, original, _sig_spans,
-                                repo_root=str(self.git.repo),
-                                whole_text=_inj_buf,
-                            )
+                            # The write→verify window carries the restore
+                            # belt the probe arms share: the pre-probe
+                            # bytes go back on disk on a raise too, not
+                            # only on the gate's decline below.
+                            _restore_sig = self._pre_probe_capture(
+                                path, buffer)
+                            try:
+                                self._write_worktree_only(
+                                    path, _inj_buf, accepted=accepted)
+                                _sig_spans = [
+                                    (u.marker_span, c.resolved_text)
+                                    for u, c in accepted if u.marker_span
+                                ]
+                                _sig_val = self.verification.verify_file(
+                                    path, language, original, _sig_spans,
+                                    repo_root=str(self.git.repo),
+                                    whole_text=_inj_buf,
+                                )
+                            except Exception:
+                                _restore_sig()
+                                raise
                             if _sig_val.passed:
                                 buffer = _inj_buf
                                 # The injected text is what ships; the
@@ -14634,6 +14644,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     # evidence was discarded and the case
                                     # escalated with a verified answer in
                                     # hand.
+                                    # The other side is probed on the worktree
+                                    # file. The pre-probe bytes — the
+                                    # composition the ladder carries — go
+                                    # back on every exit that lands nothing,
+                                    # the swallowed raise included; from the
+                                    # landing on the probed side is the state
+                                    # carried.
+                                    _restore_pre_probe = self._pre_probe_capture(
+                                        path, buffer)
+                                    _ot_kept = False
                                     try:
                                         _other = ("replayed"
                                                   if _f2_side == "current"
@@ -14688,6 +14708,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                         _ot, _sides_f1,
                                                         _base_f1,
                                                         "f1_tier2_fallback"):
+                                                    _ot_kept = True
                                                     accepted = [(_ou, _oc)]
                                                     # s27-72: map update (see tier-1)
                                                     accepted_by_path[path] = accepted
@@ -14697,8 +14718,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                         path, buffer, result,
                                                         accepted=accepted)
                                                     continue
+                                                _restore_pre_probe()
+                                            else:
+                                                _restore_pre_probe()
                                     except Exception:  # noqa: BLE001 — fallback is best-effort
-                                        pass
+                                        if not _ot_kept:
+                                            _restore_pre_probe()
                                 if (_f2_text.strip() and _f2_ok
                                         and _takeover_land(
                                             self, path, _f2_side,
