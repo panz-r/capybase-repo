@@ -58,8 +58,10 @@ def _failure_messages(failures) -> str:
     return "\n".join(
         getattr(f, "message", "") or str(f) for f in (failures or []))
 from capybase.diagnostic_text import _FIXIT_RE, _count_gcc_errors, _fixit_slice_bounds, _python_seam_delimiter_variants, _unescape_fixit_text
-from capybase.edit_patterns import _is_statement_line, _same_statement_head
-from capybase.langs import is_c_family
+from capybase.edit_patterns import (
+    _code_tokens, _is_statement_line, _same_statement_head,
+)
+from capybase.langs import canonical_language, is_c_family
 from capybase.marker_sides import _resolved_buffer
 from capybase.verification import _CC_HEADER_SUFFIXES, _braces_balanced
 from dataclasses import dataclass
@@ -1833,6 +1835,33 @@ def _comment_core(line: str, language: "str | None") -> str:
     return _strip_trailing_comment(stripped, language=language).strip()
 
 
+#: Languages whose lines say one thing however their tokens are spaced: no
+#: rule of the language reads the whitespace between tokens. Python is not
+#: here — its indentation is its block structure — and a language not named
+#: keeps the three identities below and gains no fourth.
+_FREE_FORM_LANGS = frozenset({
+    "c", "cpp", "rust", "php", "go", "java", "javascript", "typescript",
+    "csharp", "swift", "kotlin", "dart", "scala", "objc",
+})
+
+
+def _free_form(language: str | None) -> bool:
+    return canonical_language(language) in _FREE_FORM_LANGS
+
+
+@functools.lru_cache(maxsize=8192)
+def _token_core(line: str, language: "str | None") -> tuple:
+    """``line`` as its tokens: identifiers, numbers, runs of punctuation and
+    whole string literals, with the whitespace between them gone and a
+    trailing comment with them. A line with no token has none.
+
+    A run of punctuation is one token as the line spaces it — ``[(`` and
+    ``[ (`` are two readings — so no operator is split or joined by a
+    guess at the language's grammar: a spacing variant inside a run is
+    not this identity, and its line is restored as before."""
+    return tuple(_code_tokens(_comment_core(line, language)))
+
+
 def _restore_would_duplicate(line: str, cand_lines,
                              language: str | None = None) -> bool:
     """True when the candidate ALREADY carries a variant of ``line``.
@@ -1857,7 +1886,18 @@ def _restore_would_duplicate(line: str, cand_lines,
       sides wrote ``#endif /* NAME */`` and the answer ``#endif``: the
       commented line read as dropped, was inserted above the answer's
       own, and the whole-file gate refused a valid answer for the second
-      close (``_comment_core``).
+      close (``_comment_core``);
+
+    - the TOKENS: in a language that reads no whitespace between tokens
+      (``_FREE_FORM_LANGS``), a candidate line is the same tokens —
+      string literals whole, so their inner text is exact. The macro
+      list upstream rewrote with its own spacing held each entry again
+      in the other side's spacing: an aligned backslash, a space before
+      the parenthesis. None of the three identities above saw it, four
+      entries were put back beside their own near-copies, and the build
+      failed on the redeclaration (libuv-history-0082). A line inside a
+      multi-line literal reads by its words here too: one the answer
+      dropped is then left out, as an exact copy anywhere already is.
 
     A dropped line with NO variant in the candidate is untouched — the
     coverage mandate stands (a side's modification the merge lost is
@@ -1871,8 +1911,11 @@ def _restore_would_duplicate(line: str, cand_lines,
     if core and any(_punct_core(c) == core for c in cand_lines):
         return True
     code = _comment_core(line, language)
-    return bool(code) and any(
-        _comment_core(c, language) == code for c in cand_lines)
+    if code and any(_comment_core(c, language) == code for c in cand_lines):
+        return True
+    tokens = _token_core(line, language)
+    return (bool(tokens) and _free_form(language)
+            and any(_token_core(c, language) == tokens for c in cand_lines))
 
 def _try_restore_common_lines(
     candidate_text: str,

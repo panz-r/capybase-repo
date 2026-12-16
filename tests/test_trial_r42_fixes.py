@@ -281,6 +281,95 @@ def test_a_dropped_line_that_carries_a_comment_is_still_restored() -> None:
     assert out is not None and "log_start();" in out, out
 
 
+#: an errno list, in the shape of libuv-history-0082 under synthetic names:
+#: upstream aligned the backslashes and added one entry; the replayed commit
+#: added two entries in the base's spacing. The last entry's text reaches the
+#: alignment column, so its line is the same in every text.
+_LIST_COL = 62
+
+
+def _entry(name: str, num: int, message: str, aligned: bool) -> str:
+    text = f'    A({name}, {num}, "{message}")'
+    return text.ljust(_LIST_COL - 1) + " \\" if aligned else text + " \\"
+
+
+_LIST_BASE = ("#define UV_ERRNO_LIST(A) \\\n"
+              + _entry("EBADF", 9, "Bad file descriptor", False) + "\n"
+              + _entry("EAGAIN", 11, "Resource temporarily unavailable", False)
+              + "\n"
+              + '    A(EINVAL, 22, "Invalid argument")\n')
+_LIST_CURRENT = (
+    "#define UV_ERRNO_LIST(A)".ljust(_LIST_COL - 1) + " \\\n"
+    + _entry("EBADF", 9, "Bad file descriptor", True) + "\n"
+    + _entry("EAGAIN", 11, "Resource temporarily unavailable", True) + "\n"
+    + _entry("ESPIPE", 29, "Illegal seek", True) + "\n"
+    + '    A(EINVAL, 22, "Invalid argument")\n')
+_LIST_REPLAYED = (
+    _LIST_BASE[:-len('    A(EINVAL, 22, "Invalid argument")\n')]
+    + _entry("ESPIPE", 29, "Illegal seek", False) + "\n"
+    + _entry("EDOM", 33, "Math argument out of domain of func", False) + "\n"
+    + '    A(EINVAL, 22, "Invalid argument")\n')
+#: the answer: upstream's spacing, the replayed commit's second entry kept
+_LIST_CANDIDATE = (
+    _LIST_CURRENT[:-len('    A(EINVAL, 22, "Invalid argument")\n')]
+    + _entry("EDOM", 33, "Math argument out of domain of func", True) + "\n"
+    + '    A(EINVAL, 22, "Invalid argument")\n')
+
+
+def test_an_entry_the_answer_kept_in_another_spacing_is_not_put_back() -> None:
+    """The answer kept both of the replayed commit's entries, in upstream's
+    spacing. Each read as a one-side addition the answer lacked — the
+    lines differ in their inner spacing only — and was put back beside its
+    own near-copy: in a macro list that is a redeclaration. A line is
+    dropped only when no line of the answer is its own tokens."""
+    out = _try_restore_common_lines(
+        _LIST_CANDIDATE, _LIST_BASE, _LIST_CURRENT, _LIST_REPLAYED, "c")
+    assert out is None, out
+
+
+def test_the_same_tokens_are_one_line_in_a_language_that_reads_no_spacing(
+) -> None:
+    """A line's tokens, string literals whole, are its identity where no
+    rule of the language reads the whitespace between them."""
+    from capybase.deterministic_rungs import _restore_would_duplicate
+
+    # a space before the parenthesis, and a second space after the comma
+    kept = ['  XX (ECANCELED,  125, "Operation canceled"),   \\']
+    assert _restore_would_duplicate('XX(ECANCELED, 125, "Operation canceled"), \\',
+                                    kept, "c")
+    assert _restore_would_duplicate('XX(ECANCELED, 125, "Operation canceled"), \\',
+                                    kept, "cpp")
+    assert _restore_would_duplicate("use std::sync::Arc;", ["use std :: sync :: Arc ;"],
+                                    "rust")
+    assert _restore_would_duplicate("$n = count($rows);", ["$n = count ($rows);"],
+                                    "php")
+    # a space inside a run of punctuation splits the run: another token
+    # run, so not this identity — the line is restored as before
+    assert not _restore_would_duplicate("x[(i)] = 1;", ["x[ (i)] = 1;"], "c")
+    # the alias of a language reads its rule
+    assert _restore_would_duplicate('XX(ECANCELED, 125, "Operation canceled"), \\',
+                                    kept, "c++")
+    # a string literal's own text is exact
+    assert not _restore_would_duplicate('XX(ECANCELED, 125, "Operation cancel"), \\',
+                                        kept, "c")
+    # no variant of the line: still the restore's job
+    assert not _restore_would_duplicate('XX(EDOM, 33, "Math argument"), \\', kept, "c")
+
+
+def test_pythons_lines_keep_their_spacing_as_their_own() -> None:
+    """Control: Python reads the whitespace at a line's start as its block
+    structure, so it gains no token identity: the three identities stand,
+    and a line differing in its inner spacing is restored as before."""
+    from capybase.deterministic_rungs import _restore_would_duplicate
+
+    kept = ["x = compute( 1 )"]
+    assert not _restore_would_duplicate("x = compute(1)", kept, "python")
+    assert not _restore_would_duplicate("x = compute(1)", kept, None)
+    # the identities that held before still hold
+    assert _restore_would_duplicate("x = compute(1)", ["  x = compute(1)  # one"],
+                                    "python")
+
+
 def test_restore_common_lines_never_inserts_unreachable_dead_code() -> None:
     """php-history-0036: _try_restore_common_lines inserted `return fast;`
     directly after `return NULL;` inside the same block, injecting both
