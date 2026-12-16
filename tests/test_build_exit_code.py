@@ -121,3 +121,40 @@ def test_a_header_is_never_narrowed_to_a_build_target(repo):
     assert orch._resolve_per_file_build("src/main.c") == "sh -c 'echo main'"
     assert orch._resolve_per_file_build("include/api.h") == ""
     assert orch._resolve_per_file_build("include/api.hpp") == ""
+
+
+def test_a_template_that_does_not_format_narrows_no_file(repo, monkeypatch):
+    """The per-file build template is filled with the file's stem. A
+    template that cannot be — a placeholder the stem never fills, a
+    positional one, a brace left open — gave three answers at three
+    seats: the whole-file gate fell back to the full command on two of
+    the shapes and raised on the third, the rebase preflight counted any
+    non-empty template as coverage, and the per-file resolver raised on
+    all three. One derivation answers for all: no template stands for
+    the file, the full command decides, and nothing raises."""
+    from types import SimpleNamespace
+
+    import capybase.verification as V
+
+    for template in ("make {target}.o", "make {}.o", "make {stem"):
+        orch = _orch(repo, template=template)
+        assert orch._resolve_per_file_build("src/main.c") == "", template
+        run: list = []
+
+        def _record(cmd, **kw):
+            run.append(cmd)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(V, "_run_shell_tree", _record)
+        vcfg = ValidationConfig(cc_build_command="make all",
+                                enable_syntax_preflight=False)
+        # the bridge sets the template on the validation config
+        vcfg.cc_build_target_template = template
+        eng = VerificationEngine.default(vcfg)
+        eng.verify_file("src/main.c", "c", _SRC, [], repo_root=str(repo),
+                        whole_text=_SRC)
+        assert run and run[0] == "make all", (template, run)
+    # the stem template still narrows a source and never a header
+    orch = _orch(repo, template="make {stem}.o")
+    assert orch._resolve_per_file_build("src/main.c") == "make main.o"
+    assert orch._resolve_per_file_build("include/api.h") == ""

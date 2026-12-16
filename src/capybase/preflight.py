@@ -334,21 +334,18 @@ def sources_without_compile_command(
 
     A template is coverage only when it formats: the gate fills it with
     the file's stem and, when it cannot, falls back to the build command.
+    The derivation is the gate's own (_template_build_command).
     """
     from capybase.verification import (
-        _C_HEADER_SUFFIXES, _compile_command_for)
+        _compile_command_for, _template_build_command)
 
     build = configured_build_command(config)
     template = config.validation.cc_build_target_template or ""
-    try:
-        template.format(stem="")
-    except (KeyError, IndexError, ValueError):
-        template = ""
     root = str(git.repo)
     return sorted(
         path for path in sources
         if not build
-        and not (template and not path.endswith(_C_HEADER_SUFFIXES))
+        and _template_build_command(template, path) is None
         and _compile_command_for(root, path) is None)
 
 

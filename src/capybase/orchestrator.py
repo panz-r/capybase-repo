@@ -30166,17 +30166,12 @@ attach_brief_advisory(prompt, _brief, _window)
         would surface. Returns "" when no per-file target is available:
         none configured, or the file is a header — a header is not
         compiled to an object, so the target does not reach it (the
-        whole-file gate's own rule).
+        whole-file gate's own rule), or the template does not format.
+        The derivation is the gate's own.
         """
-        from pathlib import PurePosixPath as _P
-        template = self.config.validation.cc_build_target_template or ""
-        if not template:
-            return ""
-        from capybase.verification import _C_HEADER_SUFFIXES
-        if path.endswith(_C_HEADER_SUFFIXES):
-            return ""
-        stem = _P(path).stem
-        return template.format(stem=stem)
+        from capybase.verification import _template_build_command
+        return _template_build_command(
+            self.config.validation.cc_build_target_template or "", path) or ""
 
     def _run_raw_test(self, cmd: str) -> tuple[bool, str]:
         """Run a shell command in the repo root; return (passed, output).
