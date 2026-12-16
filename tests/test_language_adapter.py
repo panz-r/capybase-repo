@@ -721,7 +721,8 @@ def test_catalog_extension_map_matches_historical_literal():
     it replaced — proves the catalog migration didn't drop or re-map an
     extension. If this fails, a LanguageSpec entry's ``extensions`` is wrong.
     The PHP entry left with the language's handling: a ``.php`` path names
-    no language."""
+    no language. ``.hxx`` joined C++ after the migration: it was a header
+    to the catalog's predicate and no language's extension."""
     from capybase.adapters.language import EXTENSION_TO_LANGUAGE
     historical = {
         ".py": "python", ".rb": "ruby",
@@ -729,7 +730,8 @@ def test_catalog_extension_map_matches_historical_literal():
         ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript",
         ".tsx": "typescript", ".go": "go", ".java": "java",
         ".c": "c", ".h": "c", ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp",
-        ".hpp": "cpp", ".hh": "cpp", ".cs": "csharp", ".kt": "kotlin",
+        ".hpp": "cpp", ".hh": "cpp", ".hxx": "cpp",
+        ".cs": "csharp", ".kt": "kotlin",
         ".kts": "kotlin", ".swift": "swift", ".scala": "scala",
         ".dart": "dart", ".sh": "shell", ".bash": "shell",
         ".json": "json", ".yaml": "yaml", ".yml": "yaml", ".toml": "toml",

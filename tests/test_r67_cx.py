@@ -103,3 +103,22 @@ def test_the_build_narrowing_folds_the_suffix_case(tmp_path):
     assert sources_without_compile_command(
         NS(repo=str(tmp_path)), config,
         ["src/Main.CPP", "inc/Foo.HPP"]) == ["inc/Foo.HPP"]
+
+
+def test_an_hxx_path_names_the_language_its_headers_belong_to():
+    """`.hxx` was a declaration home to the header predicate and to the
+    seats that had held it in hand tuples, and no language's extension
+    in the catalog: a conflict in an `.hxx` file was verified as text,
+    outside the C++ gate and the compile-command law, while two seats
+    compensated for the lack with suffix lists of their own. It is a
+    C++ header's suffix; the catalog names it under C++."""
+    from capybase.adapters.language import (
+        EXTENSION_TO_LANGUAGE, is_header_path)
+    from capybase.conflict_extractor import detect_language
+    from capybase.langs import is_c_family
+
+    assert detect_language("inc/a.hxx") == "cpp"
+    assert is_header_path("inc/a.hxx") is True
+    assert is_c_family(detect_language("inc/a.hxx")) is True
+    assert EXTENSION_TO_LANGUAGE[".hxx"] == "cpp"
+    assert detect_language("inc/A.HXX") == "cpp"       # the catalog's fold

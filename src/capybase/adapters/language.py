@@ -93,7 +93,7 @@ _LANGUAGE_CATALOG: tuple[LanguageSpec, ...] = (
     LanguageSpec("c", "A", frozenset(), frozenset({".c", ".h"})),
     LanguageSpec(
         "cpp", "A", frozenset({"c++"}),
-        frozenset({".cpp", ".cc", ".cxx", ".hpp", ".hh"}),
+        frozenset({".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"}),
     ),
     LanguageSpec("csharp", "A", frozenset({"cs"}), frozenset({".cs"})),
     LanguageSpec("kotlin", "A", frozenset(), frozenset({".kt", ".kts"})),
@@ -188,9 +188,10 @@ def extensions_of(*language_ids: str) -> frozenset[str]:
 #: not in a per-call-site tuple that drifts from it. Every seat that
 #: asks whether a path is a header reads the predicate below: the retry
 #: cap and the unit compile carried hand tuples beside it, and the
-#: three disagreed on an upper-cased suffix. ``.hxx`` is a declaration
-#: home here, as the hand tuples had it; the catalog lists it under no
-#: language.
+#: three disagreed on an upper-cased suffix. Every member is a
+#: declaration home of the language the catalog names it under: ``.hxx``
+#: was a declaration home here and no language's extension there, until
+#: it joined C++'s.
 _HEADER_EXTENSIONS = (".h", ".hpp", ".hh", ".hxx")
 
 
