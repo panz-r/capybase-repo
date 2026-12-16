@@ -1291,20 +1291,20 @@ def fence_closes(open_token: str, line: str) -> bool:
     and tabs — a run carrying an info string is CONTENT, not a closer
     (accepting one truncated a merged document to its head fragment).
     ``open_token`` is the opener's FULL run: ``fence_opens`` returns the
-    3-char token, so the caller passes the opener line's actual run
-    (``fence_char * run_length``) — a four-tick opener is not closed by
-    a three-tick line. The closer was spelled three ways that disagreed
+    3-char token, so the caller passes ``fence_run`` of the opener line
+    — a four-tick opener is not closed by a three-tick line. The
+    candidate's own run is read from ``fence_run`` as well. The closer
+    was spelled three ways that disagreed
     (a bare prefix test, an inline run-length test, a per-line parity
     count): one fence, three verdicts on the same reply.
     """
     stripped = line.strip()
-    fence_char = open_token[0]
-    if not stripped.startswith(fence_char):
+    # the candidate's run, read where a line's run is spelled (fence_run):
+    # none when the line opens no fence or opens the other fence's char
+    run = fence_run(line)
+    if not run or run[0] != open_token[0] or len(run) < len(open_token):
         return False
-    run = len(stripped) - len(stripped.lstrip(fence_char))
-    if run < len(open_token):
-        return False
-    return not stripped[run:].strip()
+    return not stripped[len(run):].strip()
 
 
 def fence_run_for(*cargo: str, minimum: int = 3) -> str:
@@ -1340,8 +1340,8 @@ def _extract_fenced(raw: str) -> str | None:
         stripped = line.strip()
         tok = fence_opens(stripped)
         if tok:
-            _open_run = len(stripped) - len(stripped.lstrip(tok[0]))
-            _open_token = tok[0] * _open_run
+            _open_token = fence_run(stripped)
+            _open_run = len(_open_token)
             # RR39-80: a SINGLE-LINE fence pair (```json {... } ```)
             # carries its closer on the opener line — the multi-line
             # walk never found it and the extraction returned None.
@@ -1400,8 +1400,7 @@ def _iter_fenced_blocks(raw: str):
         # Detect an opening fence: a run of backticks or tildes (≥3 chars)
         # — the grammar lives in fence_opens.
         tok = fence_opens(stripped)
-        fence_char = tok[0] if tok else None
-        if fence_char is not None:
+        if tok is not None:
             # The opening fence's run length. Per CommonMark, a fence opened with
             # N chars is closed ONLY by a line whose run is N or longer AND uses
             # the SAME fence char — a shorter run inside the block is literal
@@ -1410,9 +1409,10 @@ def _iter_fenced_blocks(raw: str):
             # (Markdown/docs/config files, a code-comment with triple-backticks)
             # was prematurely closed and the block truncated to the fragment
             # after the inner fence (silent data loss).
-            open_run = len(stripped) - len(stripped.lstrip(fence_char))
+            # the opener's run, read where a line's run is spelled
+            open_run = fence_run(stripped)
             # info string = everything after the opening fence
-            info = stripped[open_run:].strip()
+            info = stripped[len(open_run):].strip()
             buf: list[str] = []
             j = i + 1
             closed = False
@@ -1421,7 +1421,7 @@ def _iter_fenced_blocks(raw: str):
                 # string after it (RR37-58: a run carrying an info string,
                 # ` ```js ` INSIDE the block, is CONTENT) — lives in
                 # fence_closes beside fence_opens.
-                if fence_closes(fence_char * open_run, lines[j]):
+                if fence_closes(open_run, lines[j]):
                     closed = True
                     break
                 buf.append(lines[j])

@@ -155,3 +155,48 @@ def test_truncation_closes_the_fence_still_open_not_an_inner_run():
     # an inner run carrying an info string is content as well
     info = "````md\n```js\ninner\nouter\nlast"
     assert _truncate_lines(info, max_lines=4).endswith("````\n...")
+
+
+def test_the_run_a_line_opens_with_is_read_where_it_is_spelled():
+    """Four fence readers spelled the run a line opens with as a
+    subtraction over lstrip — the closer, the two block walkers and the
+    streaming guard — beside fence_run, which exists to answer it. They
+    read fence_run now, and the arithmetic stands there alone."""
+    import inspect
+    import re as _re
+
+    import capybase.adapters.llm_openai as openai_adapter
+
+    arithmetic = _re.compile(r"lstrip\((?:fence_char|tok\[0\]|_tok\[0\])\)")
+    for module in (parsers, openai_adapter):
+        spelled = [ln.strip() for ln in inspect.getsource(module).split("\n")
+                   if arithmetic.search(ln)]
+        assert spelled == [], spelled
+    assert "lstrip(" in inspect.getsource(parsers.fence_run)   # the one place
+    for fn in (parsers.fence_closes, parsers._extract_fenced,
+               parsers._iter_fenced_blocks, openai_adapter._try_parse_complete):
+        assert "fence_run(" in inspect.getsource(fn), fn.__name__
+
+
+def test_the_closer_reads_a_candidates_run_by_the_openers_law():
+    """The closer's reading of its candidate line is fence_run's — the
+    run a line opens with — and it stays the closer it was: a line of
+    the other fence char closes nothing whatever its run, a run too
+    short to be a fence closes nothing, and a longer run of the opener's
+    own char closes."""
+    assert parsers.fence_closes(BT3, "~~~~~") is False
+    assert parsers.fence_closes("~~~", BT4) is False
+    assert parsers.fence_closes(BT3, "``") is False
+    assert parsers.fence_closes(BT3, "`x`") is False
+    assert parsers.fence_closes(BT4, BT3) is False
+    assert parsers.fence_closes(BT4, BT4 + "`") is True
+    assert parsers.fence_closes("~~~", "~~~ json") is False
+    # the walkers, on a four-tick fence around a three-tick run
+    doc = "intro\n````python\n```\ninner\n```\n````\nafter\n"
+    blocks = [(lang, closed) for lang, _b, closed
+              in parsers._iter_fenced_blocks(doc)]
+    assert blocks == [("python", True)], blocks
+    assert parsers._extract_fenced("````json\n```\n````") == "```"
+    # the guard: the three-tick line is content — the reply is still
+    # being written, and nothing is parsed
+    assert _try_parse_complete('{"resolved_text": "x"}\n````\n```\n') == ({}, [])

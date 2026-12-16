@@ -872,7 +872,8 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
     from capybase.adapters.parsers import (_extract_fenced,
                                            _find_balanced_objects,
                                            fence_closes,
-                                           fence_opens)
+                                           fence_opens,
+                                           fence_run)
 
     # RR25-25: an UNCLOSED trailing fence means the model is STILL
     # WRITING — the last closed fence may be a superseded draft it
@@ -898,9 +899,9 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
             # even fence count on the line is a closed pair.
             if _line.strip().count(_tok) % 2 == 0:
                 continue
-            _stripped = _line.strip()
-            _open_token = _tok[0] * (
-                len(_stripped) - len(_stripped.lstrip(_tok[0])))
+            # the opener's FULL run (fence_run): the closer law is the
+            # run-length one
+            _open_token = fence_run(_line)
     if _open_token is not None:
         return {}, []
 
