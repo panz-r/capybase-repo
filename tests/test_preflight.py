@@ -570,3 +570,27 @@ def test_the_preflight_and_the_gate_bridge_read_one_derivation(repo: Path):
         cfg.tests.pre_continue = command
         assert c_build_command_from_pre_continue(command) == ""
         assert not _compile_command_check(repo, cfg).ok, command
+
+
+def test_the_preflight_certifies_the_command_the_gate_runs():
+    """The gate's bridge lets a ``[tests] pre_continue`` that is a C build
+    runner stand as the whole-file gate's compile command, over the
+    validation section's own. The preflight's derivation of "the
+    configured build command" read the two the other way round: with
+    both set to different commands, the run was certified against a
+    command it does not run. One derivation, the bridge's order."""
+    from types import SimpleNamespace as NS
+    from capybase.preflight import configured_build_command
+
+    both = NS(validation=NS(cc_build_command="make check-all"),
+              tests=NS(pre_continue="make all"))
+    assert configured_build_command(both) == "make all"
+    only_own = NS(validation=NS(cc_build_command="make check-all"),
+                  tests=NS(pre_continue="pytest"))
+    assert configured_build_command(only_own) == "make check-all"
+    only_pre = NS(validation=NS(cc_build_command=""),
+                  tests=NS(pre_continue="make all"))
+    assert configured_build_command(only_pre) == "make all"
+    neither = NS(validation=NS(cc_build_command=""),
+                 tests=NS(pre_continue="true"))
+    assert configured_build_command(neither) == ""

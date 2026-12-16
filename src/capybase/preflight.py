@@ -309,14 +309,16 @@ def _check_ff_report(git: "GitBackend", target: str) -> PreflightCheck:
 
 
 def configured_build_command(config: "Config") -> str:
-    """The build command the configuration stands behind: the validation
-    section's own, else ``[tests] pre_continue`` when the gate's bridge
-    recognises it. The declared fields are read as such — a getattr
-    fallback would be a second spelling of each default."""
+    """The build command the configuration stands behind — the one the
+    whole-file gate runs: ``[tests] pre_continue`` when the gate's bridge
+    recognises it as a C build runner (the bridge lets it stand over the
+    validation section's own), else the validation section's. The
+    declared fields are read as such — a getattr fallback would be a
+    second spelling of each default."""
     from capybase.orchestrator import c_build_command_from_pre_continue
     return (
-        config.validation.cc_build_command
-        or c_build_command_from_pre_continue(config.tests.pre_continue))
+        c_build_command_from_pre_continue(config.tests.pre_continue)
+        or config.validation.cc_build_command)
 
 
 def sources_without_compile_command(
