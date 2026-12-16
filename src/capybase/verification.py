@@ -10620,8 +10620,9 @@ class VerificationEngine:
         regions blanked, which carries fewer rows of every name the regions
         repeat. A ``whole_text`` that is itself one of
         ``pristine_side_texts`` needs no separate statement. This keyword
-        feeds those two checks alone: ``pristine_side_texts`` also feeds
-        the brace doctrine and the repair rungs that borrow from a side.
+        feeds those two checks and the two diagnostics checks beside them
+        (LSP, clippy) alone: ``pristine_side_texts`` also feeds the brace
+        doctrine and the repair rungs that borrow from a side.
         To the duplicate-definition check the sides are a baseline too: a
         name a side's own file already carries in several rows is not
         introduced by the merge.
@@ -12209,7 +12210,8 @@ class VerificationEngine:
         # merge introduces. Rust-only; inert otherwise and when disabled.
         if language == "rust":
             self._run_clippy_check(
-                path, original, whole, repo_root, hard, features
+                path, original, whole, repo_root, hard, features,
+                whole_is_pristine=_whole_is_pristine
             )
 
         # Shadow tests (Phase B): best-effort run of tests for this module.
@@ -12619,6 +12621,8 @@ class VerificationEngine:
         repo_root: str,
         hard: list[VerificationFailure],
         features: dict[str, float | int | str | bool],
+        *,
+        whole_is_pristine: bool = False,
     ) -> None:
         """Run ``cargo clippy`` and flag NEW lint findings the merge introduces.
 
@@ -12633,6 +12637,14 @@ class VerificationEngine:
         review, don't hard-reject a compiling merge); ``"error"`` blocks
         lint-introducing merges. Opt-in via ``enable_clippy``. Inert when cargo
         is absent, there's no Cargo.toml, or the language isn't Rust.
+
+        A whole that is one of the file's pristine sides
+        (``whole_is_pristine``) is its own baseline whatever ``original``
+        holds: nothing in it is merge-introduced — the twin whole-file
+        checks' law. The blanked original keeps the FIRST side's lines live
+        and comments the SECOND side's out, so a probed second side's own
+        findings would be absent from that baseline and read as
+        merge-introduced.
         """
         features.setdefault("clippy_checked", False)
         features.setdefault("clippy_new_finding_count", 0)
@@ -12657,6 +12669,14 @@ class VerificationEngine:
             )
         if not after.checked:
             features["clippy_checked"] = False
+            return
+        if whole_is_pristine:
+            # its own baseline: nothing in a pristine side is merge-introduced
+            # (the twin whole-file checks' law). A probe of one side is not a
+            # crate — the side is exempt from the crate-wide baseline run
+            # below, which would only name the side's own lint as new.
+            features["clippy_checked"] = True
+            features["clippy_new_finding_count"] = 0
             return
         # Baseline: temporarily write the marker-blanked (one-side) original,
         # run clippy, then restore the saved worktree state.

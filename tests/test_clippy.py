@@ -147,3 +147,69 @@ def test_clippy_not_run_for_python(tmp_path):
     # never invoked — the key is absent (not checked, not a failure).
     assert not res.features.get("clippy_checked")
     assert not any(f.validator == "clippy" for f in res.hard_failures)
+
+
+def test_clippy_pristine_side_suppressed_against_the_marker_file(
+        tmp_path, monkeypatch):
+    """The clippy check gets the pristine-side exemption its three siblings
+    in the block carry: a whole the caller names as a pristine side is its
+    own baseline, whatever ``original`` holds. The baseline is the blanked
+    original — the FIRST side's lines live, the SECOND side's commented out
+    — so a probed second side's own lint is absent from it and reads as
+    merge-introduced, a hard veto at error severity. A merged whole is
+    still measured against the blanked base."""
+    import capybase.adapters.lsp as lsp_mod
+
+    def _stub_clippy(repo_root, *, cargo_path="cargo", deny_warnings=True,
+                     timeout=180):
+        source = (Path(repo_root) / "src" / "config.rs").read_text()
+        diags = [
+            lsp_mod.Diagnostic(
+                severity="error", line=i,
+                message="identity operation on port (`+ 0` applied)")
+            for i, line in enumerate(source.splitlines())
+            if "+ 0" in line and not line.lstrip().startswith("//")
+        ]
+        return lsp_mod.Diagnostics(checked=True, tool="stub",
+                                   diagnostics=diags)
+
+    monkeypatch.setattr(lsp_mod, "run_clippy", _stub_clippy)
+    side = (
+        "pub struct Config { pub port: u16 }\n"
+        "impl Config {\n"
+        "    pub fn new() -> Self { Config { port: 9090 + 0 } }\n"
+        "}\n"
+    )
+    marked = (
+        "pub struct Config { pub port: u16 }\n"
+        "impl Config {\n"
+        "<<<<<<< H\n"
+        "    pub fn new() -> Self { Config { port: 8080 } }\n"
+        "=======\n"
+        "    pub fn new() -> Self { Config { port: 9090 + 0 } }\n"
+        ">>>>>>> b\n"
+        "}\n"
+    )
+    _clippy = lambda res: [f for f in res.hard_failures
+                           if f.validator == "clippy"]
+    engine = VerificationEngine.default(
+        ValidationConfig(enable_clippy=True, clippy_severity="error"))
+    # the side named among the pristine side texts (the whole-side probes)
+    res = engine.verify_file("src/config.rs", "rust", marked, [],
+                             whole_text=side, pristine_side_texts=[side],
+                             repo_root=str(tmp_path))
+    assert not _clippy(res), [str(f.message) for f in _clippy(res)]
+    assert res.features["clippy_checked"] is True
+    assert res.features["clippy_new_finding_count"] == 0
+    # the side named by its own keyword (the F1 gates)
+    res = engine.verify_file("src/config.rs", "rust", marked, [],
+                             whole_text=side, whole_is_pristine_side=True,
+                             repo_root=str(tmp_path))
+    assert not _clippy(res), [str(f.message) for f in _clippy(res)]
+    assert res.features["clippy_checked"] is True
+    assert res.features["clippy_new_finding_count"] == 0
+    # control: a MERGED whole is still measured against the blanked base
+    res = engine.verify_file("src/config.rs", "rust", marked, [],
+                             whole_text=side, repo_root=str(tmp_path))
+    assert _clippy(res), "a side's own lint stopped flagging"
+    assert res.features["clippy_new_finding_count"] == 1
