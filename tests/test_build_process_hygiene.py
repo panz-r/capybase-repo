@@ -61,6 +61,39 @@ class TestRunShellTree:
                 continue
         assert not leaked, f"descendants survived the timeout: {leaked}"
 
+    def test_a_finished_command_s_leftover_tree_is_reaped_too(self, tmp_path):
+        # A command that exits on its own can still leave children in its
+        # group: a suite's runner stops the shell it started a hung test
+        # with, not the test. Nothing timed out, so the old runner reaped
+        # nothing, and the leftovers outlived their worktree by hours
+        # (php-history-0084, six processes of one hung test). The leftover
+        # writes nowhere: the command's pipes close when it exits.
+        marker = "sleep 3998"  # unique on the box for the scan below
+        proc = _run_shell_tree(
+            f"{marker} >/dev/null 2>&1 & sleep 0.3; exit 3",
+            cwd=str(tmp_path), timeout=30)
+        assert proc.returncode == 3
+        leaked = []
+        for _ in range(20):      # a killed process may linger as a zombie
+            leaked = []
+            for pid_dir in os.listdir("/proc"):
+                if not pid_dir.isdigit():
+                    continue
+                try:
+                    if marker in _proc_cmdline(int(pid_dir)):
+                        leaked.append(pid_dir)
+                except OSError:
+                    continue
+            if not leaked:
+                break
+            time.sleep(0.1)
+        for pid in leaked:       # the pin's own leftovers never outlive it
+            try:
+                os.kill(int(pid), 9)
+            except OSError:
+                pass
+        assert not leaked, f"descendants survived a finished command: {leaked}"
+
 
 class TestCcacheEnv:
     def test_shim_references_absolute_compiler(self, tmp_path, monkeypatch):

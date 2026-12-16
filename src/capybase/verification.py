@@ -8367,6 +8367,15 @@ def _run_shell_tree(
     ceiling, which carries the suite's own ceiling (none, by default) as its
     hard limit. Where the two limits are equal (no ceiling, a single-case
     run) it changes nothing.
+
+    A command that finishes on its own is reaped the same way once it has
+    been waited for. It can leave children in the group: a suite's runner
+    stops the shell it started a hung test with, not the test. Nothing
+    timed out there, so nothing reaped them, and they outlived the
+    worktree they ran from (php-history-0084, 2026-12-16: six processes of
+    one hung test, two and a half hours old, holding the trial's scope
+    open). The exit code and the output are the command's own and are read
+    before the group goes.
     """
     import os as _rst_os
     import signal
@@ -8402,6 +8411,12 @@ def _run_shell_tree(
         out, err = capped_communicate(proc, cmd, timeout,
                                       _deadline)
         proc.wait()
+        try:
+            # pid == pgid (own session); the group is empty when the command
+            # left nothing, and that is the common case
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
         return subprocess.CompletedProcess(
             cmd, proc.returncode, stdout=out, stderr=err)
     except subprocess.TimeoutExpired as exc:
