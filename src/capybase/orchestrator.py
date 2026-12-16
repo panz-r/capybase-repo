@@ -12825,6 +12825,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # resolution adds an import that already exists elsewhere
                     # in the file. The #1 cause of WHOLE_FILE_FAILED.
                     pre_dedup_buffer = buffer  # unconditional — referenced below
+                    _dedup_pairs = None
                     try:
                         from capybase.file_linker import deduplicate_imports
                         deduped, dedup_count = deduplicate_imports(buffer, language)
@@ -12838,7 +12839,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # fail-on-same-duplicates bug). Pass whole_text so
                             # verify_file bypasses its internal splice.
                             buffer = deduped
-                            accepted_by_path[path] = _repaired_buffer_pairs(
+                            # Held, not written: the pair says this text is the
+                            # file's resolution, and the gate below has not
+                            # judged it. On a round it refuses, the map keeps
+                            # the units' own pairs — a refused text recorded
+                            # as the file's accept is a false example for the
+                            # memory store. Promoted where the verdict passes.
+                            _dedup_pairs = _repaired_buffer_pairs(
                                 path, units, original, accepted, buffer,
                                 provenance="deterministic_import_dedup",
                                 model_name="import_dedup")
@@ -12869,6 +12876,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                     )
                     if self.config.journal.enabled and self.config.journal.store_validations:
                         self.journal.store_validation(file_validation)
+                    # The deduped buffer passed the gate: it is the file's
+                    # resolution, and its pair goes where the map is read. A
+                    # coherence-repaired text may replace it right below.
+                    if file_validation.passed and _dedup_pairs is not None:
+                        accepted_by_path[path] = _dedup_pairs
                     # D0 (s27): store the exact buffer this verdict applies
                     # to — the 0113 forensics couldn't re-derive the text a
                     # gate failure was computed on. On failure only (PASS

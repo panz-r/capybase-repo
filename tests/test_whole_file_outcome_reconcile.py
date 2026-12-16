@@ -250,4 +250,9 @@ def test_a_repaired_buffer_is_recorded_as_one_whole_file_pair():
     i = src.index("buffer = file_validation.resolved_text")
     assert "accepted_by_path[path] = _repaired_buffer_pairs(" in src[i:i + 700]
     j = src.index("buffer = deduped")
-    assert "accepted_by_path[path] = _repaired_buffer_pairs(" in src[j:j + 300]
+    # the dedup seat holds its pair until the gate has judged the text, and
+    # the map takes it where the verdict passes
+    assert "_dedup_pairs = _repaired_buffer_pairs(" in src[j:j + 900]
+    k = src.index("accepted_by_path[path] = _dedup_pairs")
+    assert ("if file_validation.passed and _dedup_pairs is not None:"
+            in src[k - 200:k])
