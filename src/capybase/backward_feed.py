@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 
 from capybase.series_counterexample import MODEL_CONTEXT
 from capybase.series_plan import SENSITIVE
+import re
 
 #: the admission decisions (closed)
 ADMITTED = "admitted"
@@ -317,7 +318,6 @@ def admission_over_trajectory(counterexample, touched_files,
     silent pass). The local verdict is the CALLER's (the
     probe's own structural precondition) — the gate never
     flips it."""
-    import re as _re
 
     # RR26-22: touched_files is read REPEATEDLY (the looks_path
     # membership at the top of the loop, the rename-chain `any` below,
@@ -393,7 +393,7 @@ def admission_over_trajectory(counterexample, touched_files,
             # comment in an unrelated touched file ('# calls
             # verify_token') maintain a constraint whose symbol was
             # deleted from its own source, admitting the dead end.
-            pat = _re.compile(rf"\b{_re.escape(name_part)}\b")
+            pat = re.compile(rf"\b{re.escape(name_part)}\b")
             target_texts = [texts[p] for p in _identities(path_part)
                             if p in texts]
             maintains[entity] = bool(target_texts) and any(
@@ -429,7 +429,7 @@ def admission_over_trajectory(counterexample, touched_files,
             from capybase.adapters.string_lexer import MIXED_LINE_COMMENTS
             from capybase.brace_utils import (
                 _mask_strings_and_comments as _msk)
-            pat = _re.compile(rf"\b{_re.escape(path_part)}\b")
+            pat = re.compile(rf"\b{re.escape(path_part)}\b")
             maintains[entity] = any(
                 pat.search(_msk(t, MIXED_LINE_COMMENTS))
                 for t in texts.values())

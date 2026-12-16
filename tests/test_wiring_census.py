@@ -249,3 +249,21 @@ def test_no_name_has_two_binding_times():
     assert not dups and not reimports, (
         f"module-level duplicate imports: {dups}; "
         f"function-level imports of module-bound names: {reimports}")
+
+
+def test_re_is_read_by_its_own_name():
+    """The standard ``re`` is bound once per module, as ``re``. An aliased
+    reimport — ``import re as _re`` — makes a reader check whether the
+    short name is something other than ``re``, and the double-binding
+    census above reads the alias as a binding of the short name, so the
+    spelling stood in module after module while every census passed. Two
+    passes converted the modules they were pointed at and each left the
+    rest; this census is what points at the rest."""
+    aliased = sorted(
+        f"{path.relative_to(_ROOT)}:{node.lineno}"
+        for path, tree in _trees().items()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == "re" and alias.asname not in (None, "re"))
+    assert aliased == [], aliased

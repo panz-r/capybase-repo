@@ -33,6 +33,7 @@ from capybase.import_union import parse_use_leaves, _parse_visibility_and_attrs
 from capybase.langs import is_c_family
 from capybase.brace_utils import \
     brackets_balanced, edit_preserves_balance
+import re
 
 
 
@@ -121,7 +122,6 @@ def deduplicate_imports(
             text, "rust").split("\n")
         import_indices: list[int] = []
         depth = 0
-        import re as _fl_re
         # RR39-74: ANY visibility scope (pub(super), pub(self),
         # pub(in crate::sub)) — the three hardcoded prefixes missed
         # them and the import skipped dedup; and the attribute check
@@ -130,12 +130,12 @@ def deduplicate_imports(
         # which does not start with "#[" — the conditional import was
         # deleted as a plain duplicate, breaking conditional
         # compilation).
-        _use_re = _fl_re.compile(
+        _use_re = re.compile(
             r"^(?:pub(?:\([^)]*\))?\s+)?use\s")
         # RR39-74: the item-level lines that END an attribute walk —
         # anything else non-blank above a use is attribute or doc
         # material riding the same stack.
-        _ITEM_START_RE = _fl_re.compile(
+        _ITEM_START_RE = re.compile(
             r"^(?:pub(?:\([^)]*\))?\s+)?(?:use\b|fn\b|struct\b|enum\b"
             r"|mod\b|impl\b|trait\b|type\b|const\b|static\b|unsafe\b"
             r"|extern\b|async\b|macro_rules!|}\s*;?\s*$)")
@@ -287,7 +287,6 @@ def _deduplicate_cpp_includes(text: str) -> tuple[str, int]:
 
     Returns ``(deduplicated_text, count)``.
     """
-    import re
     try:
         # the PHYSICAL axis (keepends on "\n" only) — the masked view
         # below splits on "\n", and splitlines() also breaks at

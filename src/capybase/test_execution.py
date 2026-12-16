@@ -21,6 +21,7 @@ from capybase.deterministic_rungs import _phase2_fallback_build_cmd
 from capybase.journal import exc_text
 from capybase.unit_outcomes import StepResult
 from pathlib import Path
+import re
 
 
 @dataclass
@@ -276,7 +277,6 @@ class TestExecutionMixin:
         past it. The suite is the gate's own requirement, so its failures
         are read against a passing baseline: every one of them is the
         candidate's to answer for."""
-        import re as _ss_re
         import subprocess
         import time as _ss_time
         from capybase.causal_validation import (
@@ -360,8 +360,8 @@ class TestExecutionMixin:
             pattern = str(self.config.tests.suite_ok or "")
             try:
                 matched = (not pattern
-                           or _ss_re.search(pattern, output) is not None)
-            except _ss_re.error as exc:
+                           or re.search(pattern, output) is not None)
+            except re.error as exc:
                 note = f"suite_ok is not a regular expression: {exc}"
                 matched = False
             if matched:
@@ -635,8 +635,7 @@ class TestExecutionMixin:
         # the real diagnostics. Cheap relative to a blind escalate.
         if (_is_build_gate and not run.passed and not run.timed_out
                 and cmd and not _error_lines):
-            import re as _re_d0
-            _serial_cmd = _re_d0.sub(r"-j\d+\s*", "", cmd).strip()
+            _serial_cmd = re.sub(r"-j\d+\s*", "", cmd).strip()
             if _serial_cmd and _serial_cmd != cmd:
                 _serial_ok, _serial_out = self._run_raw_test(_serial_cmd)
                 _error_lines = [

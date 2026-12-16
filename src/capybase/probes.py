@@ -46,6 +46,7 @@ from capybase.adapters.llm_openai import (
 )
 from capybase.calibration_profile import ModelProfile
 from capybase.config import ModelConfig, embeddings_client_config
+import re
 
 # Candidate max_tokens ladder, ascending. We probe small→large so the result is
 # the smallest budget that yields a complete, parseable answer (no over-provision).
@@ -2021,9 +2022,8 @@ def run_calibration(
     # raises "unknown url type") rode the note verbatim. The family
     # literal below is the guard's OWN vocabulary, mirrored under its
     # allow marker.
-    import re as _re_scrub
 
-    _HOST_SHAPE_RE = _re_scrub.compile(
+    _HOST_SHAPE_RE = re.compile(
         r"(?i:\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?)"
         r"|(?i:[\w.-]+\.local(?::\d{1,5})?)"
         r"|(?i:[a-z][a-z0-9+.-]*://[^\s,;\"')]+)"

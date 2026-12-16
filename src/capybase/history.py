@@ -42,6 +42,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+import re
 
 
 # ---------------------------------------------------------------------------
@@ -522,9 +523,8 @@ class HistoryQueryService:
         # RR57-91: \b-bounded — the old substring test matched region
         # "map" inside "hashmap" (recall without the boundary is a
         # false-touch).
-        import re as _re_touch
-        return (bool(_re_touch.search(
-            r"\b" + _re_touch.escape(name.lower()) + r"\b", haystack)),
+        return (bool(re.search(
+            r"\b" + re.escape(name.lower()) + r"\b", haystack)),
             "heuristic")
 
     def _diff_touches_span(self, commit: ReplayCommit, key: RegionKey) -> bool | None:
@@ -554,7 +554,6 @@ class HistoryQueryService:
             return None
         if not patch or not patch.strip():
             return None  # empty diff — can't tell (could be binary or fetch issue)
-        import re as _re
         region_lo, region_hi = key.start_line, key.end_line
         # RR39-62: an unresolvable RegionKey (line numbers never
         # extracted) declines — the comparison below raised
@@ -562,7 +561,7 @@ class HistoryQueryService:
         if region_lo is None or region_hi is None:
             return None
         found_any_hunk = False
-        for m in _re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+", patch, _re.MULTILINE):
+        for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+", patch, re.MULTILINE):
             found_any_hunk = True
             start = int(m.group(1))
             count = int(m.group(2)) if m.group(2) else 1
@@ -611,8 +610,7 @@ class HistoryQueryService:
             ).decode("utf-8", errors="replace")
         except Exception:  # noqa: BLE001 - advisory
             return False
-        import re as _re
-        pat = _re.compile(r"\b" + _re.escape(name) + r"\b")
+        pat = re.compile(r"\b" + re.escape(name) + r"\b")
         # RR38-07: the PHYSICAL axis — splitlines tears at \x0c/U+2028,
         # and the patch is decoded errors="replace" so exotic bytes
         # survive INTO this scan; a changed line whose symbol-bearing
@@ -942,8 +940,7 @@ def nonconflicting_commit_hunks(
     cur: dict[str, Any] | None = None
     for line in patch.split("\n"):
         if line.startswith("@@"):
-            import re as _re
-            m = _re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
+            m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)
             if not m:
                 cur = None
                 continue

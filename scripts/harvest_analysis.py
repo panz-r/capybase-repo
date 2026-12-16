@@ -53,6 +53,7 @@ import json
 import math
 import sys
 from pathlib import Path
+import re
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -454,7 +455,6 @@ def fold_state_view(events: list, session_to_case: dict,
 # metric.
 # ---------------------------------------------------------------------------
 
-import re as _re_dist
 
 #: The unit-id grammar inside escalation reasons. Real ids observed in
 #: the m9 flights: ``path:1:2``, ``path:1:0:core``, ``path:1:1:core:core``
@@ -464,13 +464,13 @@ import re as _re_dist
 #: parse — it classifies R4 (no bounded unit) by design. The anchor
 #: accepts the "(" detail suffix, a "; " separator (multi-phrase
 #: reasons), and end-of-string.
-_UNIT_ID = _re_dist.compile(
+_UNIT_ID = re.compile(
     r"could not resolve ([^:(]+?):(\d+:\d+(?::[a-z_]+)*?)"
     r"(?:\s*\(|\s*;|$)")
 
 #: The journal-side id grammar (the same bounded-ness test, anchored)
 #: for ids sourced from stop_decision events rather than the reason.
-_JOURNAL_UNIT = _re_dist.compile(
+_JOURNAL_UNIT = re.compile(
     r"^(.+?):(\d+:\d+(?::[a-z_]+)*)$")
 
 
@@ -1035,7 +1035,7 @@ def fold_paired_intersection(s29_rows, corpus_dir) -> dict:
     # must never inflate the v2 denominator
     v2 = sorted(
         p.stem for p in Path(corpus_dir).glob("*.json")
-        if _re_dist.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*-\d+", p.stem))
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*-\d+", p.stem))
     inter = sorted(set(s29) & set(v2))
     s29_only = sorted(set(s29) - set(v2))
     first_exposure = sorted(set(v2) - set(s29))

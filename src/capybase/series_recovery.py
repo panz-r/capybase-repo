@@ -10,6 +10,7 @@ from pathlib import Path
 
 from capybase.adoption import ADOPTED
 from capybase.journal import exc_text
+import re
 
 #: THE speculation worktree root, one name for every seat that mints
 #: or sweeps it: the cross-restart sweep matches, by string identity,
@@ -30,8 +31,7 @@ def series_store_path(orch) -> Path:
     if git_file.is_file():
         # a linked worktree: the pointer names its repo's
         # gitdir (<repo>/.git/worktrees/<name>)
-        import re as _re
-        m = _re.search(r"gitdir:\s*(.+)",
+        m = re.search(r"gitdir:\s*(.+)",
                        git_file.read_text(
                            encoding="utf-8",
                            errors="replace"))
@@ -60,7 +60,6 @@ def consult_series_lineage(orch, view: dict) -> None:
     shape: C2 edits C1's code). Journals series_lineage_used
     per consult (the funnel dedups by commit)."""
     import hashlib as _hl
-    import re as _re
     from capybase.series_lineage import (
         SeriesLineageStore,
         latest_lineages,
@@ -109,7 +108,7 @@ def consult_series_lineage(orch, view: dict) -> None:
         if not (1 <= cur[0] <= cur[1] <= len(lines)):
             stale += 1          # the region drifted away
             continue
-        m = _re.search(r"region sha256:([0-9a-f]+)",
+        m = re.search(r"region sha256:([0-9a-f]+)",
                        "\n".join(e.evidence))
         if m:
             current_digest = _hl.sha256(

@@ -36,6 +36,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 
 PROVENANCE_DETERMINISTIC_PROVEN = "DETERMINISTIC_PROVEN"
 PROVENANCE_MODEL_PLAN_CAUSALLY_VERIFIED = "MODEL_PLAN_CAUSALLY_VERIFIED"
@@ -115,7 +116,6 @@ class RepairExperience:
         flywheel's later mining; and the provider axis names the
         run's profile. P74's miner consumes the store UNCHANGED
         (from_dict's acceptance bar admits the shape)."""
-        import re as _re
 
         pairs: list[tuple[str, str]] = []
         # RR25-09: the mechanism is collected ALONGSIDE its pair.
@@ -139,7 +139,7 @@ class RepairExperience:
             # the conservative reading (new symbols rarely contain
             # arrows — and a first-arrow old form still round-trips
             # when no arrow follows).
-            m = _re.match(r"^(?:transform|registry):(.+)$", op.via)
+            m = re.match(r"^(?:transform|registry):(.+)$", op.via)
             if m and "->" in m.group(1):
                 old_sym, _, new_sym = m.group(1).rpartition("->")
                 pairs.append((old_sym, new_sym))

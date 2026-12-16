@@ -11,6 +11,7 @@ not confuse the depth tracker.
 """
 
 from __future__ import annotations
+import re
 
 
 def _mask_strings_and_comments(text: str, language: str | None = None) -> str:
@@ -68,8 +69,7 @@ def sub_word_boundary_literal(
       (length-preserving, so match indices splice into the raw text) and
       only matches that survive on the MASKED text are replaced.
     """
-    import re as _re
-    rx = _re.compile(rf"\b{_re.escape(old)}\b")
+    rx = re.compile(rf"\b{re.escape(old)}\b")
     if language is None:
         return rx.sub(lambda _m: new, text)
     masked = _mask_strings_and_comments(text, language)
@@ -93,9 +93,8 @@ def _undetected_family(text: str) -> "str | None":
     Python never begins a line with ``//``, and masking ``//`` there
     would blank floor division (``items[len(items) // 2]`` read
     unbalanced — the both-styles mask's false block)."""
-    import re as _re
     probe = _mask_strings_and_comments(text, None)
-    if _re.search(r"(?m)^[ \t]*(?://|/\*)", probe) \
+    if re.search(r"(?m)^[ \t]*(?://|/\*)", probe) \
             or "/*" in probe or "//! " in probe or "//!" in probe:
         # the re-review's residual: a rust file whose only comments are
         # /* */ blocks or //! docs casts no line-initial vote — any

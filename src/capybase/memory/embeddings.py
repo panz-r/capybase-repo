@@ -223,7 +223,6 @@ def probe_embeddings_support(client: EmbeddingsClient) -> bool:
 # Body normalization for semantic entity matching 
 # ---------------------------------------------------------------------------
 
-import re as _re  # noqa: E402 - stdlib, kept local to avoid top-import noise
 
 # Matches common string-literal quotes (single/double/triple, incl. f/r
 # prefixes). RR25-26 ordering: the RAW-string alternative rides FIRST —
@@ -235,7 +234,7 @@ import re as _re  # noqa: E402 - stdlib, kept local to avoid top-import noise
 # separator (1'000'000) — neither starts a char literal (the old form
 # ate 'a>(x: &' as a "string", obliterating code between two lifetimes).
 _q3, _a3 = '"' * 3, "'" * 3
-_STR_LITERAL = _re.compile("".join([
+_STR_LITERAL = re.compile("".join([
     "(?:[rbfu]{0,2})(?:",
     '#+"(?:.|\\n)*?"#+',
     "|" + _q3 + "(?:.|\\n)*?" + _q3,
@@ -251,8 +250,8 @@ _STR_LITERAL = _re.compile("".join([
 # RR25-26: BLOCK comments (/* ... */ across lines) ride too — C/C++/Rust/
 # JS/TS/Go/Java bodies kept them verbatim, so a reflowed comment shifted
 # the structural embedding while the code stood still.
-_LINE_COMMENT = _re.compile(
-    r"/\*.*?\*/|#[^\n]*|//[^\n]*", _re.DOTALL)
+_LINE_COMMENT = re.compile(
+    r"/\*.*?\*/|#[^\n]*|//[^\n]*", re.DOTALL)
 
 
 def normalize_body_for_embedding(text: str) -> str:

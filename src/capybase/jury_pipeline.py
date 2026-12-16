@@ -17,6 +17,7 @@ from capybase.escalation import write_review_bundle
 from capybase.journal import exc_text
 from capybase.langs import any_of as _lang_any_of
 from capybase.shadow_jury import juror_verdict_to_dict
+import re
 
 
 def _ledger_entity_texts(base_text, current_text, replayed_text,
@@ -1334,11 +1335,10 @@ class JuryPipelineMixin:
         # single-conflict case). Attribution is advisory: any fault
         # falls through to the next tier.
         def _unit_for_request(req: dict) -> int:
-            import re as _re
             anchor = req.get("anchor_symbol", "")
             if ":" not in anchor:
                 return 0
-            name = _re.split(r"::|\.", anchor.split(":", 1)[1])[-1]
+            name = re.split(r"::|\.", anchor.split(":", 1)[1])[-1]
             if not name:
                 return 0
             texts = [getattr(cand, "resolved_text", "") or ""
@@ -1364,14 +1364,14 @@ class JuryPipelineMixin:
                     return t
 
             masked = [_masked(t) for t in texts]
-            _defn = _re.compile(
+            _defn = re.compile(
                 r"(?<!\w)(?:def|fn|func|function|fun|sub|proc)\s+"
-                + _re.escape(name) + r"(?!\w)")
+                + re.escape(name) + r"(?!\w)")
             for idx, t in enumerate(masked):
                 if _defn.search(t):
                     return idx
-            _word = _re.compile(
-                r"(?<!\w)" + _re.escape(name) + r"(?!\w)")
+            _word = re.compile(
+                r"(?<!\w)" + re.escape(name) + r"(?!\w)")
             for idx, t in enumerate(masked):
                 if _word.search(t):
                     return idx

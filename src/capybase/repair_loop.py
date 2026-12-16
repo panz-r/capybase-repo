@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 # in fingerprints (EF13's consolidated fingerprint service); this module
 # binds it under the name the loop and the orchestrator read.
 from capybase.fingerprints import candidate_fingerprint
+import re
 
 #: Severity weights for the progress key's second component.
 SEVERITY_WEIGHT = {"fatal": 2, "nonfatal": 1}
@@ -153,7 +154,6 @@ class RootLineage:
         argument names in the new expression) do not join —
         over-broadening would mask genuine unrelated roots as
         downstream."""
-        import re as _re
         for old, new in rewrites or ():
             if not old:
                 continue
@@ -162,7 +162,7 @@ class RootLineage:
                 if new:
                     self.downstream_symbols.add(new)
                 continue
-            old_ids = set(_re.findall(r"[A-Za-z_]\w*", old))
+            old_ids = set(re.findall(r"[A-Za-z_]\w*", old))
             if old_ids & self.downstream_symbols:
                 # RR38-27 (RF-757): the NEW side joins through the
                 # FAMILY discipline — only SYMBOL-POSITION identifiers
@@ -180,7 +180,7 @@ class RootLineage:
                 # never names; the first form joined `if` and `while`
                 # into the family (noise in the unrelated-roots mask)
                 self.downstream_symbols |= {
-                    m for m in _re.findall(
+                    m for m in re.findall(
                         r"[A-Za-z_]\w*(?=\s*\()", new or "")
                     if m not in _CALL_POSITION_KEYWORDS}
                 # the member axis splits by the accessor: a `.`-member
@@ -194,12 +194,12 @@ class RootLineage:
                 # finding's own example, from the progress key)
                 from capybase.coalesce import _GENERIC_DIAG_SYMBOLS
                 self.downstream_symbols |= {
-                    m for m in _re.findall(
+                    m for m in re.findall(
                         r"(?<=[.])[A-Za-z_]\w*(?=\s*\()", new or "")
                     if m not in _CALL_POSITION_KEYWORDS
                     and m not in _GENERIC_DIAG_SYMBOLS}
                 self.downstream_symbols |= {
-                    m for m in _re.findall(
+                    m for m in re.findall(
                         r"(?<=[::])[A-Za-z_]\w*", new or "")
                     if m not in _GENERIC_DIAG_SYMBOLS}
 

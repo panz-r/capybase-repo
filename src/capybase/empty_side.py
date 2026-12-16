@@ -21,6 +21,7 @@ from pathlib import Path
 from capybase.conflict_model import CandidateResolution, ConflictUnit
 from capybase.unit_outcomes import UnitOutcome
 from capybase.verification import structural_gate_applies
+import re
 
 
 class EmptySideMixin:
@@ -253,10 +254,9 @@ class EmptySideMixin:
         HONEST ENRICHMENT, never removal: the model sees the subject
         AND the fact of its unrelatedness. Empty when no filename-like
         token appears (nothing to relate) or one matches (related)."""
-        import re as _sr
         if not subject:
             return ""
-        files = _sr.findall(
+        files = re.findall(
             r"\b[\w-]+\.(?:c|h|cc|cpp|hpp|hh|py|rs|ts|js|go|java|rb)\b",
             subject)
         if not files:
