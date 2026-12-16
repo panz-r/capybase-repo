@@ -236,6 +236,98 @@ def test_pristine_side_lsp_diagnostics_suppressed_against_the_marker_file(
     assert _lsp(res), "a side's own diagnostic stopped flagging"
 
 
+def test_an_error_a_side_already_carried_is_no_merge_introduction_for_the_lsp_check(
+        monkeypatch):
+    """REPLAYED adds a function that uses a name nothing declares; the base
+    never had the function; the merge keeps REPLAYED's function as it
+    stands and CURRENT's. The undefined name is the side's own, carried
+    before the merge: the blanked base keeps the first side's lines live
+    and comments the second's out, so it has no row for it, and the LSP
+    check hard-failed a merge that changed nothing there. The twin
+    checks' law — a side's own file is a baseline in the same sense — is
+    this check's too; each side is one more run of the tool. A side the
+    tool does not check abstains the check, as an unchecked base does:
+    deltaed without that side, its own errors read as new."""
+    import re as _re
+    import capybase.adapters.lsp as lsp_mod
+
+    checked_for: list[str] = []
+
+    class _StubRunner:
+        # a source carrying this text is one the tool fails to check
+        unchecked_token: "str | None" = None
+
+        def check(self, source, *, path, repo_root):
+            checked_for.append(source)
+            if self.unchecked_token and self.unchecked_token in source:
+                return lsp_mod.Diagnostics(checked=False, tool="stub")
+            diags = []
+            for i, line in enumerate(source.splitlines()):
+                if line.lstrip().startswith("#"):
+                    continue
+                hit = _re.search(r"undefined_\w+", line)
+                if hit:
+                    diags.append(lsp_mod.Diagnostic(
+                        severity="error", line=i,
+                        message=f"Undefined name '{hit.group(0)}'"))
+            return lsp_mod.Diagnostics(checked=True, tool="stub",
+                                       diagnostics=diags)
+
+    monkeypatch.setattr(lsp_mod, "runner_for",
+                        lambda language, config=None: _StubRunner())
+    base = "def other():\n    return 0\n"
+    replayed = base + "def added():\n    return undefined_own\n"
+    current = base + "def extra():\n    return 2\n"
+    merged = (base + "def added():\n    return undefined_own\n"
+              + "def extra():\n    return 2\n")
+    marked = (base + "<<<<<<< CURRENT\n" + "def extra():\n    return 2\n"
+              "=======\ndef added():\n    return undefined_own\n"
+              ">>>>>>> REPLAYED\n")
+    engine = VerificationEngine.default(
+        ValidationConfig(enable_lsp_diagnostics=True))
+    _lsp = lambda res: [f for f in res.hard_failures
+                        if f.validator == "lsp_diagnostics"]
+    res = engine.verify_file(
+        "app.py", "python", marked, [], whole_text=merged,
+        pristine_side_texts=[current, replayed])
+    assert not _lsp(res), [str(f.message) for f in _lsp(res)]
+    assert res.features["lsp_checked"] is True
+    assert res.features["lsp_new_error_count"] == 0
+    assert res.features["lsp_error_count"] == 1
+    # each side ran once, beside the blanked base and the whole
+    assert len(checked_for) == 4, checked_for
+    assert checked_for.count(replayed) == 1
+    assert checked_for.count(current) == 1
+    # without the sides on record the blanked base is the only baseline
+    del checked_for[:]
+    res = engine.verify_file("app.py", "python", marked, [], whole_text=merged)
+    assert len(_lsp(res)) == 1, [str(f.message) for f in _lsp(res)]
+    assert res.features["lsp_new_error_count"] == 1
+    assert len(checked_for) == 2, checked_for
+    # a name the merge itself left undefined is still the check's own
+    # target: a function no side carries
+    orphan = merged + "def made():\n    return undefined_merge\n"
+    res = engine.verify_file(
+        "app.py", "python", marked, [], whole_text=orphan,
+        pristine_side_texts=[current, replayed])
+    assert [str(f.message) for f in _lsp(res)] == [
+        "LSP introduced: 1 new error(s): "
+        "Undefined name 'undefined_merge' (line 8)"], [
+        str(f.message) for f in _lsp(res)]
+    assert res.features["lsp_new_error_count"] == 1
+    # a side the tool does not check: the base and the whole were checked
+    # and still the check abstains, rather than read the side's own
+    # errors as new (the token is in CURRENT's file alone)
+    _StubRunner.unchecked_token = "return 0\ndef extra"
+    del checked_for[:]
+    res = engine.verify_file(
+        "app.py", "python", marked, [], whole_text=merged,
+        pristine_side_texts=[current, replayed])
+    assert not _lsp(res), [str(f.message) for f in _lsp(res)]
+    assert res.features["lsp_checked"] is False
+    assert res.features["lsp_new_error_count"] == 0
+
+
 def test_the_pristine_side_seats_name_the_side_they_verify():
     """Every seat that verifies a PRISTINE side as the whole text against
     the marker-bearing original names that side for the duplicate check —

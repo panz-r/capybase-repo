@@ -10693,7 +10693,9 @@ class VerificationEngine:
         doctrine and the repair rungs that borrow from a side.
         To the duplicate-definition check the sides are a baseline too: a
         name a side's own file already carries in several rows is not
-        introduced by the merge.
+        introduced by the merge. To the LSP diagnostics check likewise: an
+        error a side's own file already carried is not introduced by the
+        merge (each side is one more run of the tool).
 
         Returns the same ``VerificationResult`` shape so ``RiskEngine.decide``
         and the orchestrator consume it unchanged. ``unit_id``/``candidate_id``
@@ -12278,7 +12280,7 @@ class VerificationEngine:
         # LSP / type-checker diagnostics (Phase B): reject NEW errors.
         self._run_lsp_diagnostics(
             path, language, original, whole, repo_root, hard, features,
-            whole_is_pristine=_whole_is_pristine
+            whole_is_pristine=_whole_is_pristine, sides=pristine_side_texts
         )
 
         # Clippy lint check (Phase B, opt-in): flag NEW clippy findings the
@@ -13136,6 +13138,7 @@ class VerificationEngine:
         features: dict[str, float | int | str | bool],
         *,
         whole_is_pristine: bool = False,
+        sides: list[str] | None = None,
     ) -> None:
         """Run an LSP and reject NEW errors introduced by the resolution.
 
@@ -13152,6 +13155,14 @@ class VerificationEngine:
         checks' law. The blanked original keeps the FIRST side's lines live
         and comments the SECOND side's out, so a probed second side's own
         findings are absent from that baseline and read as merge-introduced.
+
+        That law's other half is the twin's too (``sides``, the two stage
+        sides where the seat passes them): an error a side's own file already
+        carried was there before the merge, and a merged whole is held to no
+        error message the blanked original or either side carries. Each side
+        is one more run of the tool. A side the tool does not check abstains
+        the whole check as an unchecked baseline does: deltaed without that
+        side, its own errors read as new.
 
         For Rust, ``cargo check`` already runs as the DEFAULT syntax check in
         ``_run_cargo_syntax_check`` (crate-aware, no flag needed), so this LSP
@@ -13204,13 +13215,28 @@ class VerificationEngine:
             features["lsp_error_count"] = after.error_count
             features["lsp_new_error_count"] = 0
             return
+        baseline_errors = list(baseline.errors)
+        checked_texts = {baseline_src}
+        for side in (sides or ()):
+            if not side or not side.strip() or side in checked_texts:
+                continue
+            checked_texts.add(side)
+            side_result = runner.check(side, path=path, repo_root=repo_root)
+            if not side_result.checked:
+                # the side's errors are unknown; deltaed without them its
+                # own read as new, and the merge that kept them is rejected
+                features["lsp_checked"] = False
+                features["lsp_error_count"] = 0
+                features["lsp_new_error_count"] = 0
+                return
+            baseline_errors.extend(side_result.errors)
         features["lsp_checked"] = True
         features["lsp_error_count"] = after.error_count
         # New errors = after errors not present in baseline, via the shared
         # no-worse-than-before delta. Pass Diagnostics so code-keyed matching
         # engages, and thread rust_suppress_codes.
         new_errors = compute_diagnostic_delta(
-            list(baseline.errors),
+            baseline_errors,
             list(after.errors),
             suppress_codes=set(self.config.rust_suppress_codes or []),
         )
