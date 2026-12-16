@@ -489,20 +489,27 @@ def _manifest_codec():
         # identical line in an EARLIER table (dependencies vs
         # dev-dependencies) used to hijack the splice. The header must
         # exist in the candidate; absent -> decline (position unknown).
+        # Headers are read by the obligation producer's own test: a
+        # trailing comment on the header line (``[profile.release] #
+        # tuning``) is part of no table name, and the hand test that
+        # required the bare brackets refused the line — the scope stayed
+        # at the table before it and an identical anchor there took the
+        # insertion.
         target_header = None
         for hl in other_lines[:anchor_idx]:
-            hs = hl.strip()
-            if hs.startswith("[") and hs.endswith("]"):
-                target_header = hs
+            hdr = _is_toml_table_header(hl)
+            if hdr is not None:
+                target_header = hdr
         cand_lines = text.splitlines(keepends=True)
         header_seen = target_header is None
         for j, raw_line in enumerate(cand_lines):
             cl = raw_line.strip()
-            if target_header is not None and cl == target_header:
+            line_header = _is_toml_table_header(raw_line)
+            if target_header is not None and line_header == target_header:
                 header_seen = True
                 continue
             if (header_seen and target_header is not None
-                    and cl.startswith("[") and cl.endswith("]")):
+                    and line_header is not None):
                 # RR21-16: the target section ENDED without the
                 # anchor — header_seen never reset, so an identical
                 # anchor line in a LATER table (dev-dependencies)

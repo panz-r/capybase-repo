@@ -409,6 +409,36 @@ def test_rr21_16_anchor_scope_ends_at_the_next_table_header():
         'serde = "1.0"\nlog = "0.4"\n') is not None
 
 
+def test_a_commented_table_header_still_scopes_the_transplant():
+    """The other side's table header carries a trailing comment
+    (``[profile.release] # perf tuning``). The transplant's header walk
+    was a hand test that refused the commented line, so the scope stayed
+    at the table before it — here none at all: an identical anchor line
+    under [dependencies] took the insertion, and the item shipped under a
+    table the context never placed it in. The walk reads headers through
+    the obligation producer's own test now: the scope is the commented
+    table, the candidate lacks it, and the transplant declines."""
+    from capybase.manifest_union import _manifest_codec
+    codec = _manifest_codec()
+    commented = ('[profile.release] # perf tuning\n'
+                 'lto = true\n'
+                 'opt-level = 3\n')
+    cand = '[dependencies]\nlto = true\n'
+    assert codec.try_edit(cand, 'opt-level = 3', commented) is None
+    # the same context without the comment always declined
+    plain = commented.replace(' # perf tuning', '')
+    assert codec.try_edit(cand, 'opt-level = 3', plain) is None
+    # the candidate carries the table (under its own comment): spliced there
+    cand2 = ('[dependencies]\nlto = true\n\n'
+             '[profile.release] # tuned\nlto = true\n')
+    edit = codec.try_edit(cand2, 'opt-level = 3', commented)
+    assert edit is not None
+    start = edit[0]
+    out = cand2[:start] + edit[2] + cand2[edit[1]:]
+    assert out.index('opt-level = 3') > out.index('[profile.release] # tuned')
+    assert out.index('opt-level = 3') > out.index('lto = true\n', out.index('[profile.release]'))
+
+
 def test_rr22_09_quoted_feature_keys_read_as_present():
     """RR22-09 (fails pre-fix): TOML dependency keys may be quoted
     ("tokio-util" = { features = [...] }) — the array branch of
