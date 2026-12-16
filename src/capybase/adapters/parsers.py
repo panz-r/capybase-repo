@@ -1268,6 +1268,21 @@ def fence_opens(line: str) -> "str | None":
     return None
 
 
+def fence_run(line: str) -> str:
+    """The full fence run a line opens with — four ticks for a four-tick
+    opener — or ``""`` when the line opens no fence.
+
+    ``fence_opens`` answers the three-character token whatever the
+    opener's run. A caller that closes what a line opened carries this
+    run instead: a closing fence is at least as long as the opener's.
+    """
+    token = fence_opens(line)
+    if token is None:
+        return ""
+    stripped = line.strip()
+    return stripped[:len(stripped) - len(stripped.lstrip(token[0]))]
+
+
 def fence_closes(open_token: str, line: str) -> bool:
     """True if ``line`` closes the fence opened with ``open_token``.
 

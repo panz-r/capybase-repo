@@ -30,7 +30,12 @@ from capybase.adapters.llm_openai import (
     TRUNCATED_FINISH,
     coerce_candidate_dict,
 )
-from capybase.adapters.parsers import fence_opens, normalize_model_nbsp
+from capybase.adapters.parsers import (
+    fence_closes,
+    fence_opens,
+    fence_run,
+    normalize_model_nbsp,
+)
 #: Regex to strip characters that are unsafe in filenames across OSes.
 _UNSAFE_FNAME_CHARS = re.compile(r'[<>:"/\\|?*\s\[\](){}#]+')
 
@@ -65,13 +70,23 @@ def _truncate_lines(text: str, max_lines: int = 5) -> str:
     # cut by the truncation left the rest of the prompt inside the
     # fence (everything after it rendered as code, headers included,
     # and layout-following models drifted). One closing fence
-    # rebalances; an already-closed block is untouched. The opener
-    # test is fence_opens (the fence grammar's one home), and the
-    # closer rides the same grammar: the token the last opener
-    # answered, since a backtick run does not close a tilde fence.
-    opened = [tok for ln in head if (tok := fence_opens(ln))]
-    if len(opened) % 2 == 1:
-        head.append(opened[-1])
+    # rebalances; an already-closed block is untouched. The grammar is
+    # the fence's own home: fence_opens says a line opens one,
+    # fence_closes says a line closes the one open, and the closer
+    # appended is that fence's own run (fence_run) — a backtick run
+    # does not close a tilde fence, a three-tick run does not close a
+    # four-tick opener, and an inner shorter run is content.
+    open_run = ""
+    for ln in head:
+        run = fence_run(ln)
+        if not run:
+            continue
+        if open_run and fence_closes(open_run, ln):
+            open_run = ""
+        elif not open_run:
+            open_run = run
+    if open_run:
+        head.append(open_run)
     return "\n".join(head) + "\n..."
 
 

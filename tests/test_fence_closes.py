@@ -118,3 +118,40 @@ def test_truncated_tilde_fence_counts_as_open():
     out2 = _truncate_lines(balanced, max_lines=5)
     assert sum(1 for ln in out2.splitlines()
                if parsers.fence_opens(ln)) == 2
+
+
+def test_truncation_closes_a_wide_fence_with_its_own_run():
+    """An opener of four ticks is closed by a run of four or more — the
+    tree's own fence_closes refuses three against four. The truncator
+    appended the three-tick token fence_opens answers, whatever the
+    opener's run, and the rest of the prompt stood inside the fence the
+    appended line claimed to close."""
+    for fence in ("````", "~~~~"):
+        head = f"{fence}rust\n" + "".join(f"fn {c}() {{}}\n" for c in "abcde")
+        out = _truncate_lines(head, max_lines=5)
+        assert out.endswith(fence + "\n..."), out
+        assert parsers.fence_closes(fence, out.split("\n")[-2])
+        # the tree's own reader finds the block closed
+        blocks = [(lang, closed) for lang, _body, closed
+                  in parsers._iter_fenced_blocks(out)]
+        assert blocks == [("rust", True)], blocks
+    # the three-tick opener still closes with three
+    plain = "```rust\nfn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\nfn e() {}"
+    assert _truncate_lines(plain, max_lines=5).endswith("```\n...")
+
+
+def test_truncation_closes_the_fence_still_open_not_an_inner_run():
+    """The fence still open at the cut is found by pairing — a line
+    closes the open fence when fence_closes says so — not by counting
+    fence lines. A three-tick run inside a four-tick fence is content:
+    counted, it read as the fence's closer and a later one as a new
+    opener, and the line appended was an inner run that closes nothing."""
+    head = "````md\n```\ninner\n```\nouter\nlast"
+    out = _truncate_lines(head, max_lines=5)
+    assert out.endswith("````\n...")
+    blocks = [(lang, closed) for lang, _body, closed
+              in parsers._iter_fenced_blocks(out)]
+    assert blocks == [("md", True)], blocks
+    # an inner run carrying an info string is content as well
+    info = "````md\n```js\ninner\nouter\nlast"
+    assert _truncate_lines(info, max_lines=4).endswith("````\n...")
