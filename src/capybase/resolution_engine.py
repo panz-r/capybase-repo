@@ -7124,17 +7124,122 @@ def _lines_against(side_lines: "list[str]", cand_lines: "list[str]") -> "set[int
     return against if shared else None
 
 
+def _fragment_lines(unit, side: str) -> "list[str]":
+    lines = (getattr(getattr(unit, side, None), "text", None) or "").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _conflict_region(marked: "list[str]", unit) -> "tuple[int, int] | None":
+    """The unit's conflict in the marked text: its opening and its closing
+    marker line. By the unit's span when the span's lines are those markers;
+    else the one conflict whose two sides are the unit's fragments. None
+    when the marked text carries no such conflict — a whole-file unit's
+    sides are the files, and no conflict has those for sides."""
+    span = getattr(unit, "marker_span", None)
+    if (span and 0 <= span[0] < span[1] < len(marked)
+            and marked[span[0]].startswith("<<<<<<<")
+            and marked[span[1]].startswith(">>>>>>>")):
+        return span[0], span[1]
+    cur, rep = _fragment_lines(unit, "current"), _fragment_lines(unit, "replayed")
+    hits, start, mid = [], None, None
+    for i, line in enumerate(marked):
+        if start is None:
+            if line.startswith("<<<<<<<"):
+                start = i
+        elif mid is None and line.startswith("======="):
+            mid = i
+        elif line.startswith(">>>>>>>"):
+            if (mid is not None and marked[start + 1:mid] == cur
+                    and marked[mid + 1:i] == rep):
+                hits.append((start, i))
+            start, mid = None, None
+    return hits[0] if len(hits) == 1 else None
+
+
+def _context_line(cand_lines: "list[str]", marked: "list[str]", index: int,
+                  step: int) -> "int | None":
+    """The candidate's line that equals the marked text's line ``index``,
+    known by a window of the marked text's lines running AWAY from the
+    conflict (``step`` is -1 before it and +1 after it), widened until the
+    window is found once. None when the candidate does not carry those
+    lines: the unit's own text has neither the lines before its conflict
+    nor those after it."""
+    for width in range(2, 9):
+        window = [marked[index + step * k] for k in range(width)
+                  if 0 <= index + step * k < len(marked)]
+        if len(window) < 2:
+            return None
+        if step < 0:
+            found = [j for j in range(width - 1, len(cand_lines))
+                     if cand_lines[j - width + 1:j + 1] == window[::-1]]
+        else:
+            found = [j for j in range(0, len(cand_lines) - width + 1)
+                     if cand_lines[j:j + width] == window]
+        if len(found) > 1:
+            continue
+        return found[0] if found else None
+    return None
+
+
+def _conflict_is_marked(unit) -> bool:
+    """Whether the marked text carries the unit's conflict: a marker unit,
+    whose sides are its conflict's fragments — a whole-file unit's sides
+    are the files, and no conflict has those for sides."""
+    marked_text = getattr(unit, "original_worktree_text", None) or ""
+    return ("<<<<<<<" in marked_text and _conflict_region(
+        marked_text.split("\n"), unit) is not None)
+
+
+def _block_place(cand_lines: "list[str]", unit) -> "tuple[int, int] | None":
+    """Where the unit's conflict stands in a candidate that is the file: its
+    first line of the conflict's resolution and the first line after it.
+
+    A marker unit's sides are its conflict's fragments, and a whole-file
+    repair hands the builder the file. The conflict is found by the lines
+    the marked text has on either side of its markers, the nearest
+    non-blank one each way. None when the marked text carries no such
+    conflict or the candidate does not carry those lines (the unit's own
+    text, where no line needs placing)."""
+    marked_text = getattr(unit, "original_worktree_text", None) or ""
+    if "<<<<<<<" not in marked_text:
+        return None
+    marked = marked_text.split("\n")
+    region = _conflict_region(marked, unit)
+    if region is None:
+        return None
+    start, end = region
+    before = next((i for i in range(start - 1, -1, -1) if marked[i].strip()), None)
+    after = next((i for i in range(end + 1, len(marked)) if marked[i].strip()), None)
+    # a conflict at the file's first line has nothing before it: its
+    # resolution is the candidate's first line; at the last, nothing after
+    j_before = (-1 if before is None else
+                _context_line(cand_lines, marked, before, -1))
+    j_after = (len(cand_lines) if after is None else
+               _context_line(cand_lines, marked, after, +1))
+    if j_before is None or j_after is None or j_after < j_before + 1:
+        return None
+    return j_before + 1, j_after
+
+
 def _merge_decided_center(cand_lines: "list[str]", unit, err_msg: str
                           ) -> "int | None":
     """The middle line of the region the merge decided, for a failure that
     names no line of the candidate's own file.
 
-    The lines a merge wrote are the ones where its text stands against both
-    sides: neither parent carries them. A candidate that is one side's text
-    wrote none of its own; its decided lines are the ones where the other
-    side differs. Where the merge wrote in more than one place and the
-    compiler quoted a name, the lines carrying a quoted name go first; else
-    the first place in the file.
+    Where the candidate is the file and the unit's sides are its conflict's
+    fragments, the decided lines are inside the conflict (:func:`_block_place`
+    finds it): the lines neither side carries, or where the candidate is one
+    side's text, the lines the other side does not carry. Else the lines a
+    merge wrote are the ones where its text stands against both sides —
+    neither parent carries them — and a candidate that is one side's whole
+    text wrote none of its own: its decided lines are the ones where the
+    other side differs.
+
+    Where the merge wrote in more than one place and the compiler quoted a
+    name, the lines carrying a quoted name go first; else the first place in
+    the file.
 
     libuv-history-0082 (2026-12-17): the diagnostic named another file, so
     no line of the resolved header was located, and the window was the
@@ -7142,19 +7247,44 @@ def _merge_decided_center(cand_lines: "list[str]", unit, err_msg: str
     numbered alike that the compiler was reading. A failure the merge caused
     is in the lines the merge decided or nowhere the merge put it. None when
     a side is absent or shares nothing with the candidate."""
-    against = []
-    for side in ("current", "replayed"):
-        text = getattr(getattr(unit, side, None), "text", None)
-        if not isinstance(text, str) or not text.strip():
-            return None
-        got = _lines_against(text.split("\n"), cand_lines)
-        if got is None:
-            return None
-        against.append(got)
-    both = against[0] & against[1]
-    decided = sorted(both if both else against[0] ^ against[1])
-    if not decided:
+    place = _block_place(cand_lines, unit)
+    if place is None and _conflict_is_marked(unit):
+        # The marked text carries this unit's conflict and the candidate
+        # does not carry the lines around it: it is not the file. Nothing
+        # places the conflict's lines in it, and setting its text against
+        # the fragments called everything outside the conflict the lines
+        # the merge wrote.
         return None
+    if place is not None:
+        lo, hi = place
+        sides = [set(_fragment_lines(unit, side))
+                 for side in ("current", "replayed")]
+        both, one = [], []
+        for i in range(lo, hi):
+            if not cand_lines[i].strip():
+                continue
+            against = [cand_lines[i] not in side for side in sides]
+            if all(against):
+                both.append(i)
+            if any(against):
+                one.append(i)
+        decided = sorted(both or one)
+        if not decided:
+            return (lo + hi - 1) // 2 if hi > lo else None
+    else:
+        against = []
+        for side in ("current", "replayed"):
+            text = getattr(getattr(unit, side, None), "text", None)
+            if not isinstance(text, str) or not text.strip():
+                return None
+            got = _lines_against(text.split("\n"), cand_lines)
+            if got is None:
+                return None
+            against.append(got)
+        both = against[0] & against[1]
+        decided = sorted(both if both else against[0] ^ against[1])
+        if not decided:
+            return None
     regions: "list[tuple[int, int]]" = []
     start = prev = decided[0]
     for n in decided[1:]:
@@ -7229,7 +7359,8 @@ def build_shattered_repair_prompt(
                 break
     if not err_msg and failures:
         err_msg = failures[0].message
-    if err_line is not None and getattr(unit, "marker_span", None):
+    if (err_line is not None and getattr(unit, "marker_span", None)
+            and _block_place(lines, unit) is None):
         # RR-N-09: the compiler runs on the SPLICED FILE, so the parsed
         # line is file-relative; the candidate is the UNIT's own text.
         # marker_span[0] is the block's 0-based first line and the lines
@@ -7237,6 +7368,10 @@ def build_shattered_repair_prompt(
         # maps the error into candidate coordinates (the old clamp-only
         # arithmetic centered the window on the unit's TAIL whenever the
         # file error sat inside a marker-span unit's territory).
+        # A whole-file repair hands this builder the file itself in the
+        # unit's place (_block_place finds the conflict in it): there the
+        # line is already the candidate's, and the shift put the window a
+        # whole conflict away from the error.
         # Registered residual: a UNIT-level 'at line N' message reads as
         # file-level here — the window is advisory context; the
         # validators still judge the answer.

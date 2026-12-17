@@ -496,6 +496,89 @@ def test_a_take_is_shown_the_lines_it_chose_against_the_other_side():
     assert "current 41" in p and "plain 10" not in p
 
 
+def _marked_file(resolution_tail):
+    """A file with one conflict, a list of rows both sides extended: the
+    marked text, the two sides' fragments, the file resolved with the given
+    tail after the rows, and the conflict's span in the marked text."""
+    head = [f"head {i}" for i in range(80)]
+    tail = [f"tail {i}" for i in range(80)]
+    rows = [f"  row({n});" for n in range(10)]
+    cur = rows + ["  alpha;", "  beta;"]
+    rep = rows + ["  gamma;"]
+    marked = head + ["<<<<<<< A"] + cur + ["======="] + rep + [">>>>>>> B"] + tail
+    resolved = head + rows + resolution_tail + tail
+    span = (len(head), len(head) + 1 + len(cur) + 1 + len(rep))
+    return ("\n".join(marked) + "\n", "\n".join(cur) + "\n", "\n".join(rep) + "\n",
+            "\n".join(resolved) + "\n", span)
+
+
+def _fragment_unit(marked, cur, rep, span):
+    """A unit whose sides are its conflict's fragments."""
+    return ConflictUnit(
+        session_id="s", step_index=1, path="include/uv.h", language="c",
+        conflict_type="UU", unit_id="include/uv.h:1:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=marked, marker_span=span,
+    )
+
+
+def test_a_whole_file_candidate_is_shown_its_conflict_not_the_file_s_head():
+    """A marker unit's sides are its conflict's fragments, and a whole-file
+    repair hands the builder the file. The first form of this window set the
+    file against the fragments, called everything outside the conflict the
+    lines the merge wrote, and showed the file's head: in a live run the
+    model was shown the Windows export block of libuv-history-0082 and
+    edited a line there. The conflict is found in the file by the lines
+    around its markers — by its span, or where the marked text carries the
+    unit's two fragments — and the lines the merge wrote are inside it."""
+    marked, cur, rep, resolved, span = _marked_file(
+        ["  alpha;", "  alpha and gamma;", "  gamma;"])
+    for unit in (_fragment_unit(marked, cur, rep, span),
+                 _fragment_unit(marked, cur, rep, None)):
+        p = build_shattered_repair_prompt(
+            unit, _candidate(resolved),
+            [_fail("src/uv-common.c:97:39: error: duplicate case value")])
+        assert "the lines this merge decided are shown" in p
+        nums = _snippet_nums(p)
+        assert nums and nums[0] == 84 and nums[-1] == 100, nums
+        assert "alpha and gamma" in p
+        assert "head 5" not in p and "head 78" not in p     # the file's head is far away
+
+
+def test_a_located_line_is_not_shifted_when_the_candidate_is_the_file():
+    """A located line is shifted by the conflict's offset because the
+    candidate was the unit's own text. A candidate that is the file already
+    carries the line where the compiler found it."""
+    marked, cur, rep, resolved, span = _marked_file(["  alpha;", "  BOOM;", "  gamma;"])
+    p = build_shattered_repair_prompt(
+        _fragment_unit(marked, cur, rep, span), _candidate(resolved),
+        [_fail("include/uv.h:91:1: error: BOOM undeclared")])
+    assert "The failing region (line numbers are from your previous output):" in p
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 83 and nums[-1] == 99, nums     # the 91st line centred
+    assert "BOOM" in p and "head 5" not in p
+
+
+def test_a_conflict_the_candidate_does_not_carry_shows_the_middle():
+    """The marked text carries the unit's conflict and the candidate has no
+    line on either side of it: it is not the file. Nothing places the
+    conflict's lines in it, and the sides' fragments say nothing about the
+    rest. The window is the middle and the prompt says so; it does not name
+    the candidate's head the lines the merge decided."""
+    marked, cur, rep, _resolved, span = _marked_file(["  alpha;", "  gamma;"])
+    elsewhere = ([f"other {i}" for i in range(40)] + cur.splitlines()
+                 + [f"other {i}" for i in range(40, 80)])
+    p = build_shattered_repair_prompt(
+        _fragment_unit(marked, cur, rep, span), _candidate("\n".join(elsewhere)),
+        [_fail("src/uv-common.c:97:39: error: duplicate case value")])
+    assert "its middle is shown" in p
+    assert "the lines this merge decided are shown" not in p
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 39 and nums[-1] == 55, nums     # the middle of 92 lines
+
+
 def test_a_located_line_is_still_called_the_failing_region():
     p = build_shattered_repair_prompt(
         _header_unit(), _fifty_lines(),
