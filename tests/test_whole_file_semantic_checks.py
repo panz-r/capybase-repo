@@ -722,6 +722,87 @@ def test_c_two_real_definitions_still_caught():
     assert dup[0].detail["name"] == "compute"
 
 
+_C_TWO_DEFINITIONS = (
+    "int compute(int n);\n\n"
+    "int compute(int n) { return n + 1; }\n\n"
+    "int compute(int n) { return n + 2; }\n"
+)
+
+
+def _verify_with_build(tmp_path, cmd: str):
+    """The two-definitions file against a build command. The standalone
+    syntax preflight is off: the pin is about the build stage's own word,
+    and a single-file compile would judge this file on its own."""
+    eng = VerificationEngine.default(ValidationConfig(
+        cc_build_command=cmd, enable_syntax_preflight=False))
+    return eng.verify_file(
+        "src/c.c", "c", "", [(None, _C_TWO_DEFINITIONS)],
+        repo_root=str(tmp_path), whole_text=_C_TWO_DEFINITIONS)
+
+
+def _silent_cmake(tmp_path) -> str:
+    """A build command named as cmake that prints nothing and exits 0 —
+    what `cmake --build build` does on a tree whose default target
+    compiles nothing."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    exe = bindir / "cmake"
+    exe.write_text("#!/bin/sh\nexit 0\n")
+    exe.chmod(0o755)
+    return f"{exe} --build build"
+
+
+@pytest.mark.skipif(
+    not _cc_available(), reason="abstract parser unavailable for c/cpp"
+)
+def test_the_finder_stays_the_judge_where_the_build_ran_no_recipe(tmp_path):
+    """nlohmann-json-history-0030: both sides added one function, the merge
+    spliced the two headers one inside the other's body, and the file
+    gate's build tree compiles no translation unit that reads the header
+    (a header-only library, its tests off) — the build printed nothing,
+    exited 0, and that pass was taken for the compiler's verdict. The
+    finder saw the duplicate and filed it as a warning; the file passed the
+    gate; the suite could not compile it. The case had passed at similarity
+    1.0 while the finder's finding was its failure.
+
+    A build that ran no recipe gave the compiler no file to judge. There
+    the finder is the file's only judge and its finding is an error, in
+    the driver's silence and in each build tool's own word for idleness.
+    A compiler's silence is not among them: it succeeds silently."""
+    for cmd in (
+            _silent_cmake(tmp_path),
+            "echo \"make: Nothing to be done for 'all'.\"",
+            "echo '[100%] Built target c'",
+            "echo 'ninja: no work to do.'"):
+        res = _verify_with_build(tmp_path, cmd)
+        errors = [f for f in res.hard_failures
+                  if f.validator == "duplicate_definition"]
+        assert len(errors) == 1 and errors[0].detail["name"] == "compute", (
+            cmd, [(f.validator, f.severity) for f in res.hard_failures],
+            res.features)
+        assert res.features.get("syntax_build_ran_nothing") is True, (
+            cmd, res.features)
+        assert not res.passed
+
+
+@pytest.mark.skipif(
+    not _cc_available(), reason="abstract parser unavailable for c/cpp"
+)
+def test_where_a_recipe_ran_the_compiler_stays_the_authority(tmp_path):
+    """The other side of the law, unchanged: a build that ran a recipe read
+    the file and its exit 0 is the compiler's verdict — the finder's
+    finding is advisory there, whatever the tool's idle notices say."""
+    res = _verify_with_build(tmp_path, "echo 'CC src/c.o'")
+    assert "syntax_build_ran_nothing" not in res.features
+    assert not [f for f in res.hard_failures
+                if f.validator == "duplicate_definition"], (
+        [str(f.message) for f in res.hard_failures])
+    advisories = [w for w in res.warnings
+                  if w.validator == "duplicate_definition"]
+    assert len(advisories) == 1, res.warnings
+    assert res.passed, [str(f.message) for f in res.hard_failures]
+
+
 # ---------------------------------------------------------------------------
 # Unreachable code (Python)
 # ---------------------------------------------------------------------------

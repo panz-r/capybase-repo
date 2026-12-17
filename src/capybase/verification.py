@@ -9498,22 +9498,61 @@ _MAKE_IDLE_NOTICE_RE = re.compile(
     r"|['`].+['`] is up to date)\.$")
 _MAKE_DIRECTORY_NOTICE_RE = re.compile(
     r"^make(?:\[\d+\])?: (?:Entering|Leaving) directory '.+'$")
+#: cmake's Makefile generator closes a target's rule with "Built target",
+#: whether or not that target did work in this build; the work prints its
+#: own line first ("[ 50%] Building CXX object ..."). A target asked for
+#: by name is closed without the percentage.
+_CMAKE_BUILT_TARGET_RE = re.compile(
+    r"^(?:\[\s*\d+%\] )?Built target \S.*$")
+#: ninja's own notice; its work is numbered ("[1/2] Building ...").
+_NINJA_IDLE_NOTICE_RE = re.compile(r"^ninja: no work to do\.$")
+_BUILD_IDLE_LINE_RES = (
+    _MAKE_IDLE_NOTICE_RE, _CMAKE_BUILT_TARGET_RE, _NINJA_IDLE_NOTICE_RE)
+#: The commands whose silence is their own word for "nothing to do": a
+#: build-system driver. A compiler named as the build command prints
+#: nothing when it succeeds, so its silence says the opposite, and a
+#: command the gate does not recognize is never read through its silence.
+_BUILD_DRIVER_RE = re.compile(
+    r"^(?:\S*/)?(?:cmake|make|gmake|ninja)(?:\s|$)")
 
 
-def _build_ran_no_recipe(stdout: str, stderr: str) -> bool:
-    """Whether a passing build's whole output is make's own notice that
-    there was nothing to do. No recipe ran — one that ran prints its own
-    line beside the notice — so the exit 0 is no word on any source file.
+def _build_ran_no_recipe(stdout: str, stderr: str, build_cmd: str = "") -> bool:
+    """Whether a passing build's whole output is the build tool's own word
+    that there was nothing to do. No recipe ran — one that ran prints its
+    own line: make echoes its command, cmake prints its progress line,
+    ninja numbers it — so the exit 0 is no word on any source file.
     sqlite-history-0053: no rule builds the resolved file, the gate's
     fallback was the project's default target, up to date, and the idle
-    pass was recorded as the file's syntax pass. A build that prints
-    nothing at all is not marked: the gate cannot know what it did."""
+    pass was recorded as the file's syntax pass.
+
+    An output with no line at all is the tool's word too, when the command
+    is a build-system driver (cmake, make, ninja): the gate had just
+    written the resolved file, so a rule that read it would have run and
+    said so. nlohmann-json-history-0030's build tree — a header-only
+    library, its tests off — is configured by cmake and prints nothing,
+    and that idle pass was read as the compiler's verdict on a file the
+    suite could not compile. The shapes were measured the same day on a
+    synthetic tree under cmake's Makefile generator and under ninja: idle
+    builds print only the notices matched here, a touched header brings
+    the Building and Linking lines before them. Any other line — a
+    command, a progress line of work, a recipe's own output, a line the
+    gate does not know — says a recipe ran: a build is idle only when the
+    whole of its output is the tool's own word for it. Silence from any
+    other command is not marked: a compiler succeeds silently, and the
+    gate cannot know what such a build did. A driver silenced at the tool
+    level (``make -s``, ``.SILENT``) prints nothing while it compiles and
+    would be marked idle here; no registered build command is silenced.
+    """
     lines = [ln.strip()
              for ln in ((stdout or "").splitlines()
                         + (stderr or "").splitlines())]
     lines = [ln for ln in lines
              if ln and not _MAKE_DIRECTORY_NOTICE_RE.match(ln)]
-    return bool(lines) and all(_MAKE_IDLE_NOTICE_RE.match(ln) for ln in lines)
+    if not lines:
+        return bool(_BUILD_DRIVER_RE.match((build_cmd or "").strip()))
+    return all(
+        any(rx.match(ln) for rx in _BUILD_IDLE_LINE_RES)
+        for ln in lines)
 
 
 def _phase2_error_lines(build_output: str, path: str) -> list[str]:
@@ -11587,14 +11626,17 @@ class VerificationEngine:
                         # compiler flagged UNKNOWN; this oracle ran)
                         _cc_syntax_unknown = False
                         syntax_ok = proc.returncode == 0
-                        # A passing build whose whole output is make's
-                        # idle notice read no file: its pass is the
-                        # tree's, not the resolved file's word. Marked
-                        # for the record; which seats may trust it is
-                        # not decided here.
+                        # A passing build whose whole output is the tool's
+                        # idle word — or a driver's silence — read no file:
+                        # its pass is the tree's, not the resolved file's
+                        # word. The duplicate finder reads the mark (a
+                        # build that ran no recipe gave the compiler no
+                        # file to judge); the coherence-repair guard
+                        # still takes the pass, which is the user's
+                        # question to settle.
                         if (proc.returncode == 0
                                 and _build_ran_no_recipe(
-                                    proc.stdout, proc.stderr)):
+                                    proc.stdout, proc.stderr, build_cmd)):
                             features["syntax_build_ran_nothing"] = True
                         if not syntax_ok:
                             stderr = (proc.stderr or "").strip()
@@ -12869,8 +12911,12 @@ class VerificationEngine:
         constructors of one struct — each keyed here by its name alone, each
         filed against a merged file as a duplicate, beside the one real
         compiler error the repair was shown (fmt-history-0005). A verdict the
-        compile stage never produced (no tool, an infrastructure abstain)
-        leaves the finding an error: the finder is then the file's only judge.
+        compile stage never produced (no tool, an infrastructure abstain, a
+        build that ran no recipe — its exit 0 is the tree's and is marked
+        ``syntax_build_ran_nothing``; nlohmann-json-history-0030: a header no
+        default target compiles, a duplicate filed as a warning over that
+        pass, a file the suite could not compile) leaves the finding an
+        error: the finder is then the file's only judge.
         Python has no such stage to defer to and keeps the error.
 
         BASELINE-AWARE: duplicates that already existed in the pre-conflict file
@@ -13005,11 +13051,14 @@ class VerificationEngine:
         features["duplicate_definition_count"] = len(new_dupes)
         # a compiled language whose file the compile stage judged: its
         # verdict stands on redefinition (checked, and not the unknown
-        # contract, which takes syntax_passed away)
+        # contract, which takes syntax_passed away). A build that ran no
+        # recipe gave the compiler no file to judge, and its exit 0 is no
+        # verdict: the finder is then the file's only judge.
         compiler_judged = (
             language in ("rust", "c", "cpp", "c++")
             and features.get("syntax_checked") is True
-            and "syntax_passed" in features)
+            and "syntax_passed" in features
+            and not features.get("syntax_build_ran_nothing"))
         for kind, name, rows in new_dupes:
             # The leading row is the FIRST definition; the message leads with
             # the last duplicate's line so repair attribution (which parses

@@ -15,6 +15,7 @@ from capybase.config import ValidationConfig
 from capybase.verification import (
     VerificationEngine,
     _brace_imbalance_line,
+    _build_ran_no_recipe,
 )
 
 # ---------------------------------------------------------------------------
@@ -616,6 +617,18 @@ def _verify_c_build(tmp_path, cmd: str):
     )
 
 
+def _silent_driver(tmp_path, name: str = "cmake") -> str:
+    """A build command named as a build-system driver that prints nothing
+    and exits 0 — what `cmake --build build` does on a tree whose default
+    target compiles nothing."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    exe = bindir / name
+    exe.write_text("#!/bin/sh\nexit 0\n")
+    exe.chmod(0o755)
+    return f"{exe} --build build"
+
+
 def test_a_build_that_ran_no_recipe_is_marked(tmp_path):
     """sqlite-history-0053: no make rule builds the resolved file, so the
     gate's build was the project's default target, up to date — make
@@ -631,6 +644,87 @@ def test_a_build_that_ran_no_recipe_is_marked(tmp_path):
     quiet = _verify_c_build(tmp_path, "true")
     assert quiet.passed, [f.message for f in quiet.hard_failures]
     assert "syntax_build_ran_nothing" not in quiet.features
+
+
+def test_a_driver_s_silence_and_a_compiler_s_silence_are_read_apart(tmp_path):
+    """nlohmann-json-history-0030: the family's build tree is a header-only
+    library with its tests off; `cmake --build build` has no rule that
+    reads the resolved header, prints nothing, exits 0 — and that silence
+    was taken for the compiler's verdict on a file the suite could not
+    compile. A build-system driver's silence is its word for "nothing to
+    do": the gate had just written the resolved file, so a rule that read
+    it would have run and said so. A compiler named as the build command
+    succeeds silently: its silence says a recipe ran, and the gate cannot
+    know what an unknown command did."""
+    driver = _verify_c_build(tmp_path, _silent_driver(tmp_path))
+    assert driver.passed, [f.message for f in driver.hard_failures]
+    assert driver.features.get("syntax_build_ran_nothing") is True, (
+        driver.features)
+    compiler = _verify_c_build(tmp_path, "gcc -fsyntax-only src/f.c")
+    assert "syntax_build_ran_nothing" not in compiler.features
+    unknown = _verify_c_build(tmp_path, "true")
+    assert "syntax_build_ran_nothing" not in unknown.features
+
+
+def test_the_build_tools_idle_word_is_marked(tmp_path):
+    """Each build tool says in its own words that there was nothing to do,
+    and says so in its own words when a recipe ran. cmake's Makefile
+    generator closes a target with "Built target" whether or not that
+    target did work in this build — the work prints "Building"/"Linking"
+    lines first; ninja says "no work to do" and numbers its work [n/m].
+    Measured 2026-12-17 on a synthetic tree with both generators. A line
+    the gate does not know is never taken for idleness."""
+    cmake_idle = _verify_c_build(
+        tmp_path, "echo '[ 50%] Built target a'; echo '[100%] Built target b'")
+    assert cmake_idle.features.get("syntax_build_ran_nothing") is True, (
+        cmake_idle.features)
+    cmake_work = _verify_c_build(
+        tmp_path,
+        "echo '[ 50%] Building CXX object a.cpp.o'; echo '[100%] Built target a'")
+    assert "syntax_build_ran_nothing" not in cmake_work.features
+    ninja_idle = _verify_c_build(tmp_path, "echo 'ninja: no work to do.'")
+    assert ninja_idle.features.get("syntax_build_ran_nothing") is True, (
+        ninja_idle.features)
+    ninja_work = _verify_c_build(
+        tmp_path, "echo '[1/2] Building CXX object a.cpp.o'")
+    assert "syntax_build_ran_nothing" not in ninja_work.features
+    unknown = _verify_c_build(tmp_path, "echo 'a line the gate does not know'")
+    assert "syntax_build_ran_nothing" not in unknown.features
+    stderr_idle = _verify_c_build(
+        tmp_path,
+        "echo \"make: Entering directory '/x'\" >&2; "
+        "echo \"make: Nothing to be done for 'all'.\" >&2")
+    assert stderr_idle.features.get("syntax_build_ran_nothing") is True, (
+        stderr_idle.features)
+
+
+def test_the_idle_word_is_read_from_the_whole_output():
+    """The word itself, on the build tools' measured shapes: a driver that
+    ran a recipe prints that recipe's line under any of its notices, and
+    a line the gate does not know is a recipe's."""
+    assert _build_ran_no_recipe("", "", "cmake --build build")
+    assert _build_ran_no_recipe("", "", "/usr/bin/make -j1 CFLAGS='-std=gnu99'")
+    assert _build_ran_no_recipe("", "", "ninja")
+    assert not _build_ran_no_recipe("", "", "true")
+    assert not _build_ran_no_recipe("", "", "gcc -fsyntax-only t.c")
+    assert not _build_ran_no_recipe("", "", "")
+    assert _build_ran_no_recipe(
+        "[ 50%] Built target a\n[100%] Built target b\n", "", "cmake --build build")
+    assert not _build_ran_no_recipe(
+        "[ 50%] Building CXX object a.cpp.o\n[100%] Built target a\n", "",
+        "cmake --build build")
+    assert _build_ran_no_recipe("ninja: no work to do.\n", "", "ninja")
+    assert not _build_ran_no_recipe(
+        "[1/2] Building CXX object a.cpp.o\n", "", "ninja")
+    assert _build_ran_no_recipe(
+        "make: Entering directory '/x'\n", "make: Nothing to be done for 'all'.\n",
+        "make")
+    assert _build_ran_no_recipe(
+        "make: Entering directory '/x'\nmake: Leaving directory '/x'\n", "", "make")
+    assert not _build_ran_no_recipe(
+        "make: Nothing to be done for 'docs'.\nCC f.lo\n", "", "make")
+    assert not _build_ran_no_recipe(
+        "a line the gate does not know\n", "", "cmake --build build")
 
 
 def test_only_an_idle_whole_output_marks_the_build(tmp_path):
