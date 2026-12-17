@@ -23,15 +23,23 @@ _LOCATION = re.compile(
     r":(\d+)(?::\d+)?")
 
 
+#: A compiler line that is not an error's: a note's or a warning's. The gate
+#: collects every line carrying the word "error", and a note can carry it in
+#: a name — GCC's "in expansion of macro 'UV_STRERROR_GEN'", pointing back
+#: into the header that defines the macro.
+_NOTE_OR_WARNING = re.compile(r"\b(?:note|warning):", re.I)
+
+
 def _build_error_lines(failure) -> "list[str]":
-    """A build failure's own text and the error lines its detail carries."""
+    """A build failure's own text and the error lines its detail carries,
+    without the notes and the warnings among them."""
     detail = getattr(failure, "detail", None)
     lines = [str(getattr(failure, "message", "") or "")]
     if isinstance(detail, dict):
         lines.extend(
             text for value in detail.values() if isinstance(value, list)
             for text in value if isinstance(text, str))
-    return lines
+    return [text for text in lines if not _NOTE_OR_WARNING.search(text)]
 
 
 def _located_files(text: str) -> "set[str]":
@@ -112,9 +120,12 @@ class _BetterBufferTracker:
         A failure of the flow's own validators judges that file, so it is
         the file's. A build's failure is read by where the compiler located
         its errors: the file's when one of them locates there, another
-        file's when every one locates elsewhere. An error that locates
-        nowhere the reader can tell, and a file the caller does not name,
-        are not known to be another's, and count as the file's.
+        file's when every one locates elsewhere. A note or a warning locates
+        nothing here — it explains an error, and the first form of this rule
+        read the notes of libuv-history-0082 as errors in the repaired
+        header, and reverted its repair again. An error that locates nowhere
+        the reader can tell, and a file the caller does not name, are not
+        known to be another's, and count as the file's.
 
         libuv-history-0082 (2026-12-17): a header carrying a stray
         backslash reported one error — the compiler's stop in that header.

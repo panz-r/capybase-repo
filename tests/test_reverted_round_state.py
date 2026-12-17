@@ -176,6 +176,39 @@ def test_where_a_round_fails_is_read_from_the_locations_its_errors_name():
     assert _BetterBufferTracker.fails_in_file(_in_the_build(elsewhere), None) is True
 
 
+def test_a_note_or_a_warning_does_not_say_a_round_fails_in_the_file():
+    """The gate collects every compiler line that carries the word "error",
+    and a note can carry it in a name: GCC's "in expansion of macro
+    'UV_STRERROR_GEN'" points back into the header that defines the macro.
+    The repaired header of libuv-history-0082 failed in the switches that
+    read it; its notes were read as errors in the file, and the repair was
+    reverted again (a live run on the first form of this law). Only a
+    compiler's errors say where a text fails."""
+    from capybase.orchestrator import _BetterBufferTracker
+    header = "include/uv.h"
+    switches = [
+        "src/uv-common.c:97:39: error: duplicate case value",
+        "src/uv-common.c:109:39: error: duplicate case value",
+        header + ":126:3: note: in expansion of macro 'UV_STRERROR_GEN'",
+        header + ":125:3: note: in expansion of macro 'UV_STRERROR_GEN'"]
+    assert _BetterBufferTracker.fails_in_file(
+        _in_the_build(switches), header) is False
+    assert _BetterBufferTracker.fails_in_file(
+        _in_the_build(switches[:2] + [header + ":130:1: warning: unused variable"]),
+        header) is False
+    # an error the compiler locates in the file is the file's, notes or not
+    assert _BetterBufferTracker.fails_in_file(
+        _in_the_build(switches + [header + ":125:35: error: stray '\\' in program"]),
+        header) is True
+    # and so the repair of the stray backslash is kept, four lines or not
+    stray = _in_the_build([header + ":125:35: error: stray '\\' in program"])
+    t = _BetterBufferTracker()
+    assert t.observe("stray", 1, [("u", "stray")], stray, path=header) is None
+    assert t.observe("switches", 4, [("u", "switches")], _in_the_build(switches),
+                     path=header) is None
+    assert t.best_buffer == "switches"
+
+
 def test_the_loop_hands_the_tracker_the_file_it_repaired():
     import capybase.orchestrator as orch
     src = Path(orch.__file__).read_text()
