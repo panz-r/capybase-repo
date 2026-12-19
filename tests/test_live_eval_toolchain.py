@@ -152,8 +152,9 @@ class TestProbe:
         probe = _M._toolchain_era_probe(
             repo, _case(), has_crate=True)
         assert probe is not None and probe["toolchain_dead"] is True
-        assert probe["gate"] == "cargo check"
+        assert probe["gate"] == _M._rust_gate_command(_case())
         assert len(fake.calls) == 3  # current, replayed, oracle
+        assert all(c["cmd"] == probe["gate"] for c in fake.calls)
         assert target.read_bytes() == conflicted  # byte-exact restore
 
     def test_oracle_compiles_declines(self, tmp_path, monkeypatch):
@@ -197,6 +198,78 @@ class TestProbe:
         monkeypatch.setattr(_M, "_DETECTED_BUILD_CMD", {c.id: "true"})
         assert _M._toolchain_era_probe(repo, c, has_crate=False) is None
         assert not fake.calls  # nothing ran — all skips are pre-gate
+
+
+#: the registered Rust gate of a family whose suite is the plain
+#: ``cargo test --workspace``: the same workspace and one job, and the
+#: targets that suite compiles.
+_CARGO_GATE = "cargo check -j1 --workspace --lib --bins --tests --examples"
+
+
+class TestRustGate:
+    """The harness's own Rust gates judge a tree by the family's REGISTERED
+    build. A bare ``cargo check`` is none: it takes the root package's
+    library with its default features and no environment of the tree's own,
+    and so refused every tree of a registered family (serde-history-0005 to
+    -0023 read "toolchain dead" on a lint their trees deny, and sea-orm's
+    oracle read "does not build") while the registered suite built them.
+    """
+
+    def test_a_registered_family_s_gate_is_its_suite_under_check(self):
+        gate = _M._rust_gate_command(_case())
+        assert gate == _CARGO_GATE
+        # the probe's gate is this one, and it is what the probe runs
+        repo_gates = [_M._rust_gate_command(_case(dataset=d)) for d in (
+            "clap-history", "axum-history", "tokio-history", "sea-orm-history")]
+        assert repo_gates == [_CARGO_GATE] * 4
+
+    def test_a_family_s_environment_rides_its_gate(self):
+        # serde's trees deny their own lints and hold a crate no stable
+        # compiler builds: the suite caps the one and leaves out the other,
+        # and the gate runs under both
+        gate = _M._rust_gate_command(_case(dataset="serde-history"))
+        suite = _M.family_registration("serde-history")["test"]
+        assert gate.startswith("export RUSTFLAGS=--cap-lints=warn; ")
+        assert gate[:gate.index("cargo check")] == suite[:suite.index("cargo test")]
+        assert gate.endswith(
+            'cargo check -j1 --workspace --lib --bins --tests --examples '
+            '${N:+--exclude "$N"}')
+
+    def test_a_family_without_a_gate_keeps_the_bare_check(self):
+        # nothing was verified for such a family: its gate is what it was
+        assert _M._rust_gate_command(_case(dataset="swc-history")) == "cargo check"
+
+    def test_the_probe_classifies_under_the_registered_gate(
+            self, tmp_path, monkeypatch):
+        repo, target, _ = TestProbe()._repo(tmp_path)
+        fake = _fake_gate([(1, _ERA_ERR)] * 3)
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        probe = _M._toolchain_era_probe(
+            repo, _case(dataset="serde-history"), has_crate=True)
+        assert probe is not None and probe["toolchain_dead"] is True
+        assert probe["gate"].startswith("export RUSTFLAGS=--cap-lints=warn; ")
+        assert all(c["cmd"] == probe["gate"] for c in fake.calls)
+        # the row's reason names the cargo command, not the environment
+        r = _M._mark_toolchain_dead(
+            _M.CaseResult(id="x", language="rust", dataset="d"), probe, 0.0)
+        assert r.reason.endswith(
+            'identical compile errors (cargo check -j1 --workspace --lib '
+            '--bins --tests --examples ${N:+--exclude "$N"})')
+        assert _M._classify_terminal_reason(r.reason) == "TOOLCHAIN_ERA"
+
+    def test_the_text_gate_runs_the_registered_gate(self, tmp_path, monkeypatch):
+        fake = _fake_gate([(0, "")])
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        assert _M._text_gate(tmp_path, _case(), "fn a() {}\n", tmp_path) == (True, "")
+        assert _M._text_gate(tmp_path, _case(dataset="serde-history"),
+                             "fn a() {}\n", tmp_path) == (True, "")
+        assert [c["cmd"] for c in fake.calls] == [
+            _CARGO_GATE, _M._rust_gate_command(_case(dataset="serde-history"))]
+        # a tree that does not build under it is a tree that does not build
+        fake2 = _fake_gate([(101, _ERA_ERR)])
+        monkeypatch.setattr(_M, "_run_shell_tree", fake2)
+        assert _M._text_gate(tmp_path, _case(), "fn a() {}\n", tmp_path) == (
+            False, "cargo_check_failed")
 
 
 class TestCensus:

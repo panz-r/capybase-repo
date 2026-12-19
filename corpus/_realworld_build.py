@@ -466,9 +466,16 @@ def _libuv_suite_command() -> str:
 #: second ``--`` are the binaries' own, and they reach the doctests too.
 _CARGO_SUITE = "cargo test -j1 --workspace -- --test-threads=1"
 
-def _serde_suite_command() -> str:
-    """serde's own suite over the workspace, with today's rustc kept to
-    warnings.
+#: What ``cargo test --workspace`` compiles, as ``cargo check`` names it: the
+#: library, the binaries, the examples and the tests of every member (cargo
+#: test builds no bench, and no check runs a doc test). One job, as the suite.
+_CARGO_CHECK = "cargo check -j1 --workspace --lib --bins --tests --examples"
+
+
+def _serde_tree_env() -> str:
+    """What every cargo run in a serde tree of this corpus needs before its
+    command: today's rustc kept to warnings, and the name of the crate no
+    stable compiler builds (empty where the tree has none).
 
     The trees deny their own lints (``#![deny(missing_docs,
     unused_imports)]`` in ``serde/src/lib.rs``), and today's rustc reports a
@@ -480,14 +487,21 @@ def _serde_suite_command() -> str:
     The trees of 2017-04 carry a crate that no stable compiler builds,
     ``test_suite/no_std`` (``#![feature(start)]``): it is built to show that
     the derive works without std on a nightly compiler, it holds no test, and
-    the workspace's suite stops on it. The command leaves it out where the
-    tree has it, by the name its manifest gives.
+    the workspace's suite stops on it. A cargo command leaves it out where
+    the tree has it, by the name its manifest gives (``$N``).
     """
     return (
         "export RUSTFLAGS=--cap-lints=warn; "
         "N=$(sed -n 's/^name = \"\\(.*\\)\"/\\1/p' "
-        "test_suite/no_std/Cargo.toml 2>/dev/null); "
-        "cargo test -j1 --workspace ${N:+--exclude \"$N\"} -- --test-threads=1")
+        "test_suite/no_std/Cargo.toml 2>/dev/null); ")
+
+
+def _serde_suite_command() -> str:
+    """serde's own suite over the workspace, under the tree's environment
+    (``_serde_tree_env``), read by cargo's summary."""
+    return (_serde_tree_env()
+            + "cargo test -j1 --workspace ${N:+--exclude \"$N\"} "
+              "-- --test-threads=1")
 
 
 def _nlohmann_suite_command() -> str:
@@ -782,6 +796,43 @@ def suite_verdict(dataset: str, returncode: "int | None",
 def suite_command(dataset: str) -> str:
     """The family's registered test command, as a case is given it."""
     return (C_TEST_COMMANDS.get(dataset) or "").strip()
+
+
+#: The gate of the eval harness's OWN Rust checks — the toolchain-era probe
+#: before a session, the oracle probe, the pristine baseline and the shipped
+#: text's build state. It is the family's registered suite with ``cargo test``
+#: replaced by the ``cargo check`` that compiles the same targets, under the
+#: same environment: a tree is judged by the build the corpus registered for
+#: it, and by no other.
+#:
+#: A bare ``cargo check`` is no such build. It takes the root package's
+#: library with its default features and no environment of the tree's own.
+#: serde's trees refuse it on a lint they deny (with it, every case of the
+#: family read "toolchain dead" on an unused import while the registered suite
+#: builds them). sea-orm's library alone does not compile: a match's arms wait
+#: on backend features that only the suite's test targets turn on, so even
+#: ``--workspace`` without the targets fails where the suite passes. A family
+#: is entered here beside its suite.
+CARGO_CHECK_COMMANDS: dict[str, str] = {
+    "clap-history": _CARGO_CHECK,
+    "axum-history": _CARGO_CHECK,
+    "sea-orm-history": _CARGO_CHECK,
+    "tokio-history": _CARGO_CHECK,
+    "serde-history": (
+        _serde_tree_env()
+        + "cargo check -j1 --workspace --lib --bins --tests --examples "
+        "${N:+--exclude \"$N\"}"),
+}
+
+
+def cargo_check_command(dataset: str) -> str:
+    """The gate the eval harness's own Rust checks run in a family's tree.
+
+    ``CARGO_CHECK_COMMANDS`` has it; empty for a family that registers none,
+    where nothing has been verified and the harness's bare ``cargo check``
+    stands as it did.
+    """
+    return (CARGO_CHECK_COMMANDS.get(dataset) or "").strip()
 
 
 def family_registration(dataset: str) -> "dict | None":

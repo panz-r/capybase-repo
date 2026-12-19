@@ -109,6 +109,7 @@ from corpus._realworld_build import (  # noqa: E402
     C_TEST_COMMANDS,
     C_TEST_OK,
     C_TEST_TIMEOUT,
+    cargo_check_command,
     clamp_build_jobs,
     family_registration,
     harness_jobs,
@@ -3895,6 +3896,19 @@ def _cargo_dep_source_errors(output: str, language: str = "rust") -> bool:
     return all(ln.startswith("/") for ln in locs)
 
 
+def _rust_gate_command(case: "Case") -> str:
+    """The command the harness's own Rust gates run in a case's tree.
+
+    The family's registered gate (``cargo_check_command``): its suite under
+    ``cargo check``, the same environment and the same targets, at the
+    harness's build parallelism. A bare ``cargo check`` only where the family
+    registers none. The toolchain-era probe, the oracle probe, the pristine
+    baseline and the shipped text's build state all run this one command, so
+    each says of a tree what the registered suite would say of it.
+    """
+    return clamp_build_jobs(cargo_check_command(case.dataset)) or "cargo check"
+
+
 def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict | None:
     """Sprint-20 S20.2: compile both pristine sides + the oracle in the
     materialized worktree BEFORE the resolution pipeline runs.
@@ -3920,7 +3934,7 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
     if case.language == "rust" and not has_crate:
         return None
     if case.language == "rust":
-        gate = "cargo check"
+        gate = _rust_gate_command(case)
     else:
         gate = clamp_build_jobs(
             _DETECTED_BUILD_CMD.get(case.id)
@@ -4159,9 +4173,12 @@ def _mark_toolchain_dead(res: "CaseResult", probe: dict, t0: float) -> "CaseResu
     res.escalated = True
     res.toolchain_dead = True
     res.toolchain_probe = probe
+    # the cargo command itself; what the tree's environment set before it
+    # rides the probe's record
+    _gate = str(probe.get('gate', '')).rsplit("; ", 1)[-1]
     res.reason = (
         "toolchain-era: both pristine sides and the oracle fail the gate "
-        f"with identical compile errors ({probe.get('gate', '')})"
+        f"with identical compile errors ({_gate})"
     )
     return res
 
@@ -4686,8 +4703,8 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
             _saved_tcl = _tcl.read_bytes() if _tcl.exists() else None
             try:
                 _tcl.write_text(case.expected_resolved)
-                _oc = _run_shell_tree("cargo check", cwd=str(repo),
-                                      timeout=None)
+                _oc = _run_shell_tree(_rust_gate_command(case),
+                                      cwd=str(repo), timeout=None)
                 if _oc.returncode != 0:
                     _out = (_oc.stderr or "") + (_oc.stdout or "")
                     _stem = _P(case.path).stem
@@ -6184,8 +6201,8 @@ def _text_gate(repo: Path, case: Case, text: str, crate_source) -> "tuple[bool |
         if crate_source is None:
             return None, "no_crate"
         try:
-            proc = _run_shell_tree("cargo check --quiet", cwd=str(repo),
-                                   timeout=1800)
+            proc = _run_shell_tree(_rust_gate_command(case),
+                                   cwd=str(repo), timeout=1800)
         except subprocess.TimeoutExpired:
             return None, "build_timeout"
         except Exception as exc:  # noqa: BLE001 — the gate could not run

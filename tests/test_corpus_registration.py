@@ -547,6 +547,47 @@ def test_serde_suite_caps_the_lints_and_leaves_out_the_nightly_crate():
     assert _B.suite_verdict("serde-history", 101, green) is False
 
 
+#: Every Rust family whose suite is registered.
+RUST_FAMILIES = ["clap-history", "axum-history", "tokio-history",
+                 "sea-orm-history", "serde-history"]
+
+
+@pytest.mark.parametrize("family", RUST_FAMILIES[:-1])
+def test_the_rust_gate_is_the_suite_under_check(family):
+    """The eval harness's own Rust checks — the toolchain-era probe, the
+    oracle probe, the pristine baseline — judge a tree by the family's
+    registered build: the suite's workspace at one job, and the targets
+    ``cargo test`` compiles. A bare ``cargo check`` built the root package's
+    library alone, and refused trees the suite builds."""
+    suite = _B.family_registration(family)["test"]
+    gate = _B.cargo_check_command(family)
+    assert suite == "cargo test -j1 --workspace -- --test-threads=1"
+    assert gate == "cargo check -j1 --workspace --lib --bins --tests --examples"
+    assert _B.clamp_build_jobs(gate) == gate
+
+
+def test_serde_s_gate_runs_under_its_suite_s_environment():
+    """serde's trees deny their own lints, which today's rustc reports. The
+    suite caps them before its command, and the gate is composed of the same
+    environment: under a bare check every case of the family read "toolchain
+    dead" on an unused import."""
+    suite = _B.family_registration("serde-history")["test"]
+    gate = _B.cargo_check_command("serde-history")
+    assert suite[:suite.index("cargo test")] == gate[:gate.index("cargo check")]
+    assert gate.endswith(
+        "cargo check -j1 --workspace --lib --bins --tests --examples "
+        '${N:+--exclude "$N"}')
+    assert _B.clamp_build_jobs(gate) == gate
+
+
+def test_every_rust_family_with_a_suite_registers_its_gate():
+    """The gate is entered beside the suite, never left to the bare check."""
+    assert set(_B.CARGO_CHECK_COMMANDS) == set(RUST_FAMILIES)
+    assert set(RUST_FAMILIES) <= set(_B.C_TEST_COMMANDS)
+    # a family with no gate of its own has none: nothing was verified for it
+    assert _B.cargo_check_command("php-history") == ""
+
+
 def test_nlohmann_suite_is_read_by_either_summary():
     """nlohmann/json's suite builds inside the command, one job, and leaves
     out the test today's C++ library rejects and the tests that fetch from
