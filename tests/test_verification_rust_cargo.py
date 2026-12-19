@@ -307,6 +307,47 @@ def test_cargo_project_without_cargo_binary_uses_rustc(monkeypatch, tmp_path):
     assert res.features["syntax_checked"] is True
 
 
+@skip_no_cargo
+def test_cargo_abstention_is_kept_not_rejudged_by_rustc(monkeypatch, tmp_path):
+    """A cargo run that gives no verdict — a timeout, a declined write —
+    abstains. The gate used to fall from that abstention into the standalone
+    rustc arm, whose own comment says it false-positives on crate paths: a
+    workspace leaf that merely timed out was hard-failed on E0433, and a
+    correct merge entered a phantom repair loop. The abstention stands now:
+    no verdict was produced, and none is invented.
+    """
+    member = tmp_path / "member"
+    (member / "src").mkdir(parents=True)
+    (member / "Cargo.toml").write_text(
+        '[package]\nname = "wsmember"\nversion = "0.1.0"\nedition = "2021"\n'
+    )
+    (member / "src" / "lib.rs").write_text("pub mod config;\npub mod leaf;\n")
+    (member / "src" / "config.rs").write_text(_CRATE_CONFIG)
+    import capybase.adapters.lsp as lsp_mod
+
+    # cargo is attempted (it resolves) and both of its runs come back unchecked
+    monkeypatch.setattr(
+        "capybase.adapters.lsp.RustAnalyzerRunner.check",
+        lambda self, source, *, path, repo_root: lsp_mod.Diagnostics(
+            checked=False, tool="cargo"),
+    )
+    # a correct leaf: standalone rustc cannot resolve crate:: and fails it
+    correct = (
+        "use crate::config::Config;\n"
+        "pub fn leaf(c: Config) -> u16 { c.port }\n"
+    )
+    eng = VerificationEngine.default(ValidationConfig())
+    res = eng.verify_file(
+        "member/src/leaf.rs", "rust", correct, [],
+        repo_root=str(tmp_path),
+    )
+    assert res.features.get("syntax_outcome") == "unknown"
+    assert "syntax_passed" not in res.features
+    assert res.features["syntax_checked"] is False
+    assert not any(f.validator == "syntax" for f in res.hard_failures), [
+        f.message for f in res.hard_failures]
+
+
 # ---------------------------------------------------------------------------
 # Cargo.toml manifest verification (closes the manifest-verification gap)
 # ---------------------------------------------------------------------------

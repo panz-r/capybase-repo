@@ -11108,7 +11108,8 @@ class VerificationEngine:
                 _has_cargo_manifest(repo_root)
                 or nearest_cargo_manifest_dir(repo_root, path) is not None
             )
-            if in_cargo and _resolve(self.config.cargo_path):
+            cargo_attempted = bool(in_cargo and _resolve(self.config.cargo_path))
+            if cargo_attempted:
                 used_cargo, cargo_repaired = self._run_cargo_syntax_check(
                     path, original, whole, repo_root, hard, features
                 )
@@ -11121,7 +11122,7 @@ class VerificationEngine:
                     whole = cargo_repaired
                 syntax_checked = features.get("syntax_checked", False)
                 syntax_ok = features.get("syntax_passed", True)
-            else:
+            elif not cargo_attempted:
                 # Loose .rs (no Cargo.toml) or cargo absent: standalone rustc is
                 # the only option and is correct here (no crate paths to resolve).
                 rustc = _resolve(self.config.rustc_path)
@@ -11212,6 +11213,19 @@ class VerificationEngine:
                     # withhold credit; risk adds the unknown bump explicitly.
                     features.pop("syntax_passed", None)
                     features["syntax_outcome"] = "unknown"
+            else:
+                # Cargo was attempted and gave no verdict: a run that timed
+                # out, a declined write, a runner that could not be built. The
+                # abstention stands — an undecidable delta abstains, never
+                # fails. The standalone re-judge this arm used to fall into
+                # cannot resolve crate paths: it hard-fails a correct leaf on
+                # E0432/E0433 and starts a phantom repair loop on it, or with
+                # those codes suppressed it passes a broken import.
+                syntax_checked = False
+                features["syntax_checked"] = False
+                features.pop("syntax_passed", None)
+                features["syntax_outcome"] = "unknown"
+                features["syntax_scope"] = "file"
         elif is_c_family(language):
             # UNKNOWN is not pass (P3-slice): the vanished-tool path marks it
             # (the init itself moved to the dispatch head — RR39-22).
@@ -12525,8 +12539,9 @@ class VerificationEngine:
         when cargo actually ran — ``repaired_text`` carries the use rung's
         validated repair when its re-gate went clean (else None), so the
         caller can propagate it as the file's validated text. Returns
-        ``(False, None)`` when cargo was absent or the check didn't run —
-        the caller then falls back to standalone rustc for loose files.
+        ``(False, None)`` when the check did not run — the caller then keeps
+        the abstention, and falls back to standalone rustc only for a loose
+        file or an absent cargo.
         """
         try:
             from capybase.adapters import lsp as lsp_mod
