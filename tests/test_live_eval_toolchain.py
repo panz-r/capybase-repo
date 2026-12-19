@@ -271,6 +271,25 @@ class TestRustGate:
         assert _M._text_gate(tmp_path, _case(), "fn a() {}\n", tmp_path) == (
             False, "cargo_check_failed")
 
+    def test_the_oracle_probe_runs_the_registered_gate(self, tmp_path, monkeypatch):
+        # the probe's "real gate" leg: with the diagnostic delta quiet, the
+        # command that runs on the oracle text is the registered one
+        from capybase.adapters import lsp as lsp_mod
+
+        class _QuietRunner:
+            def __init__(self, timeout=None):
+                pass
+
+            def check(self, text, path=None, repo_root=None):
+                return SimpleNamespace(checked=True, errors=[])
+
+        monkeypatch.setattr(lsp_mod, "RustAnalyzerRunner", _QuietRunner)
+        repo, target, _ = TestProbe()._repo(tmp_path)
+        fake = _fake_gate([(0, "")])
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        assert _M._oracle_builds_uncached(repo, _case(), tmp_path) is True
+        assert [c["cmd"] for c in fake.calls] == [_CARGO_GATE]
+
 
 class TestCensus:
     def test_census_classifies_toolchain(self, tmp_path, capsys):
