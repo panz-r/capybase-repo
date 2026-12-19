@@ -290,6 +290,29 @@ class TestRustGate:
         assert _M._oracle_builds_uncached(repo, _case(), tmp_path) is True
         assert [c["cmd"] for c in fake.calls] == [_CARGO_GATE]
 
+    def test_the_bare_check_says_so_where_no_gate_is_registered(
+            self, tmp_path, monkeypatch):
+        # a family with no gate of its own is judged by the bare check, and
+        # the row says so: in the text gate's cause, on the era probe, and in
+        # the era cause when the pristine tree is refused
+        c = _case(dataset="swc-history")
+        repo, target, _ = TestProbe()._repo(tmp_path)
+        monkeypatch.setattr(_M, "_run_shell_tree", _fake_gate([(101, _ERA_ERR)]))
+        assert _M._text_gate(repo, c, "fn a() {}\n", tmp_path) == (
+            False, "bare_cargo_check_failed")
+        assert _M._toolchain_era_probe(repo, c, has_crate=True)["gate_registered"] is False
+        assert _M._toolchain_era_probe(
+            repo, _case(), has_crate=True)["gate_registered"] is True
+        # the pristine tree, refused by the bare check: the era cause names it
+        r = _M.CaseResult(id=c.id, language="rust", dataset=c.dataset)
+        r.baseline_build, r.baseline_tests = _M._pristine_baseline(repo, c, tmp_path)
+        assert r.baseline_build is False
+        assert _M._era_cause_detail(r) == \
+            "pristine_tree_does_not_build_under_bare_check"
+        r2 = _M.CaseResult(id="x", language="rust", dataset="tokio-history")
+        r2.baseline_build = False
+        assert _M._era_cause_detail(r2) == "pristine_tree_does_not_build"
+
 
 class TestCensus:
     def test_census_classifies_toolchain(self, tmp_path, capsys):

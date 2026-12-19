@@ -4162,6 +4162,10 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                         & set(probes["replayed"].get("cc_keys") or []))
         and probes["oracle"].get("first_party"))
     return {"toolchain_dead": dead, "gate": gate, "probes": probes,
+            # whether the gate is the family's registered one (a Rust case);
+            # False is the bare check, which nothing verified for the family
+            "gate_registered": (bool(cargo_check_command(case.dataset))
+                                if case.language == "rust" else None),
             "environmental": _environmental,
             "conflict_target_probe": target_probe,
             "tree_unbuildable": tree_unbuildable,
@@ -6211,7 +6215,10 @@ def _text_gate(repo: Path, case: Case, text: str, crate_source) -> "tuple[bool |
             return True, ""
         if proc.returncode in (126, 127):
             return None, "cargo_unavailable"
-        return False, "cargo_check_failed"
+        # where the family registers no gate the bare check spoke: its
+        # refusal is named, never passed off as the registered build's
+        return False, ("cargo_check_failed" if cargo_check_command(case.dataset)
+                       else "bare_cargo_check_failed")
     return None, "no_compile_step"
 
 
@@ -6269,6 +6276,12 @@ def _run_registered_tests(repo: Path, case: Case) -> "tuple[bool | None, str]":
     return suite_verdict(case.dataset, proc.returncode, out), out[-600:]
 
 
+#: Why the pristine baseline's gate failed, per case: the era cause names the
+#: bare check where that, and no registered gate, refused the human's
+#: resolution.
+_BASELINE_GATE_CAUSE: dict[str, str] = {}
+
+
 def _pristine_baseline(repo: Path, case: Case,
                        crate_source) -> "tuple[bool | None, bool | None] | None":
     """The PRISTINE tree under the case's own build gate and registered suite.
@@ -6285,6 +6298,7 @@ def _pristine_baseline(repo: Path, case: Case,
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(case.expected_resolved, encoding="utf-8")
         built, _why = _text_gate(repo, case, case.expected_resolved, crate_source)
+        _BASELINE_GATE_CAUSE[case.id] = _why
         tests = (_run_registered_tests(repo, case)[0]
                  if built is True and case.test_command else None)
         return built, tests
@@ -6318,6 +6332,8 @@ def _baseline_contradicted(reading, output_tests_result: bool | None) -> bool:
 def _era_cause_detail(r: "CaseResult") -> str:
     """Why a verified-nowhere row is ERA_DEAD, from the baseline's facts."""
     if r.baseline_build is False:
+        if _BASELINE_GATE_CAUSE.get(r.id) == "bare_cargo_check_failed":
+            return "pristine_tree_does_not_build_under_bare_check"
         return "pristine_tree_does_not_build"
     if r.baseline_build is None:
         return "pristine_tree_build_undecided"
