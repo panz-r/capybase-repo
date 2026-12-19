@@ -818,10 +818,7 @@ CARGO_CHECK_COMMANDS: dict[str, str] = {
     "axum-history": _CARGO_CHECK,
     "sea-orm-history": _CARGO_CHECK,
     "tokio-history": _CARGO_CHECK,
-    "serde-history": (
-        _serde_tree_env()
-        + "cargo check -j1 --workspace --lib --bins --tests --examples "
-        "${N:+--exclude \"$N\"}"),
+    "serde-history": _serde_tree_env() + _CARGO_CHECK + ' ${N:+--exclude "$N"}',
 }
 
 
