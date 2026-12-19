@@ -547,12 +547,14 @@ def test_serde_suite_caps_the_lints_and_leaves_out_the_nightly_crate():
     assert _B.suite_verdict("serde-history", 101, green) is False
 
 
-#: Every Rust family whose suite is registered.
-RUST_FAMILIES = ["clap-history", "axum-history", "tokio-history",
-                 "sea-orm-history", "serde-history"]
+#: Every Rust family whose suite is registered — read off the suite table,
+#: never written by hand: a family added there and not to the gate table is
+#: the case the next test exists to catch.
+RUST_SUITES = {d for d, c in _B.C_TEST_COMMANDS.items() if "cargo test" in c}
 
 
-@pytest.mark.parametrize("family", RUST_FAMILIES[:-1])
+@pytest.mark.parametrize("family", sorted(d for d in RUST_SUITES
+                                          if d != "serde-history"))
 def test_the_rust_gate_is_the_suite_under_check(family):
     """The eval harness's own Rust checks — the toolchain-era probe, the
     oracle probe, the pristine baseline — judge a tree by the family's
@@ -581,9 +583,12 @@ def test_serde_s_gate_runs_under_its_suite_s_environment():
 
 
 def test_every_rust_family_with_a_suite_registers_its_gate():
-    """The gate is entered beside the suite, never left to the bare check."""
-    assert set(_B.CARGO_CHECK_COMMANDS) == set(RUST_FAMILIES)
-    assert set(RUST_FAMILIES) <= set(_B.C_TEST_COMMANDS)
+    """The gate is entered beside the suite, never left to the bare check:
+    a Rust family registered by its suite and not by its gate would be judged
+    by the bare check again, with no red test. The membership is the suite
+    table's own — a list written beside it would pass the day it mattered."""
+    assert RUST_SUITES, "no Rust suite is registered: the table has changed"
+    assert RUST_SUITES <= set(_B.CARGO_CHECK_COMMANDS)
     # a family with no gate of its own has none: nothing was verified for it
     assert _B.cargo_check_command("php-history") == ""
 
