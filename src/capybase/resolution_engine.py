@@ -1052,10 +1052,16 @@ def _function_local_context(unit: ConflictUnit) -> str:
                 brace_depth -= 1
             elif ch == '}':
                 brace_depth += 1
-        if brace_depth <= 0:
-            # We're at or above depth 0 — this might be the function signature
-            # or a line before it. Check if this line or a nearby line looks
-            # like a function definition.
+        # The gate is the function's own brace: depth 0 holds on every
+        # body line (the walk is inside the body until it crosses that
+        # brace, which takes the depth only to -1). Gated on <= 0, the
+        # walk stopped at the first line above the conflict, and a
+        # braceless control head there — if (y > 0), while (running), a
+        # for head, switch (x) — was named the enclosing function.
+        if brace_depth < 0:
+            # The function's opening brace is behind us — this line, or
+            # one a few lines above it, is the signature. Check whether it
+            # looks like a function definition.
             stripped_line = line.strip()
             if '(' in stripped_line and not stripped_line.startswith('#'):
                 # Check if it looks like a function signature

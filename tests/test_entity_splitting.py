@@ -376,6 +376,54 @@ def test_subunit_function_context_derived_from_side_text():
     assert "<<<<<<<" not in joined and "=======" not in joined
 
 
+def _c_unit(worktree: str) -> ConflictUnit:
+    """The worktree's one marker block as a C marker unit."""
+    wt = worktree.split("\n")
+    start = next(i for i, ln in enumerate(wt) if ln.startswith("<<<<<<<"))
+    end = next(i for i, ln in enumerate(wt) if ln.startswith(">>>>>>>"))
+    return _make_unit(worktree, (start, end), "        return y;\n",
+                      "        return -y;\n")
+
+
+def test_the_function_walk_names_the_signature_not_a_control_line():
+    """The main walk (a marker unit, no sub-units). Walking up from the
+    conflict with open braces counted negative, the walk is inside the
+    function body until it crosses the function's own ``{``. Depth 0
+    holds on every body line, so a ``<= 0`` gate fired on the first line
+    above the conflict: any body line with an unmatched ``(`` and no
+    trailing ``;`` — ``if (y > 0)``, ``while (running)``, a ``for`` head,
+    ``switch (x)`` — was rendered as the enclosing function, and the
+    signature collected body lines. The gate is the function's own
+    brace."""
+    from capybase.resolution_engine import _function_local_context
+
+    block = ["<<<<<<< HEAD", "        return y;", "=======",
+             "        return -y;", ">>>>>>> feat"]
+    # a braceless control line above the conflict
+    ctx = _function_local_context(_c_unit("\n".join([
+        "int compute(int x)", "{", "    int y = x * 2;", "    if (y > 0)",
+        *block, "    return 0;", "}"])))
+    first = ctx.splitlines()[0] if ctx else ""
+    assert "int compute(int x)" in first, ctx        # pre-fix: if (y > 0)
+    assert "if (y > 0)" not in first, ctx
+    # the same below a while head
+    ctx = _function_local_context(_c_unit("\n".join([
+        "int compute(int x)", "{", "    while (running)",
+        *block, "    return 0;", "}"])))
+    assert "int compute(int x)" in (ctx.splitlines() or [""])[0], ctx
+    # the conflict directly after the opening brace
+    ctx = _function_local_context(_c_unit("\n".join([
+        "int compute(int x)", "{", *block, "    return 0;", "}"])))
+    assert "int compute(int x)" in (ctx.splitlines() or [""])[0], ctx
+    # a K&R one-line header fires, on itself
+    ctx = _function_local_context(_c_unit("\n".join([
+        "int compute(int x) {", *block, "    return 0;", "}"])))
+    assert "int compute(int x)" in (ctx.splitlines() or [""])[0], ctx
+    # a top-level conflict above only ;-terminated lines names nothing
+    assert _function_local_context(_c_unit("\n".join([
+        "int a = 1;", *block, "int b = 2;"]))) == ""
+
+
 # ---------------------------------------------------------------------------
 # Sub-unit identity + traceability
 # ---------------------------------------------------------------------------
