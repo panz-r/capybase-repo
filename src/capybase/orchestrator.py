@@ -30541,7 +30541,7 @@ attach_brief_advisory(prompt, _brief, _window)
         twice); ~2 rounds; a stall escalates. Returns True only when
         the re-gate is clean — the loop never weakens the gate."""
         from capybase.repair_loop import (
-            CONTINUE, LoopState, RootLineage, candidate_fingerprint,
+            CONTINUE, PROCEED, LoopState, RootLineage, candidate_fingerprint,
             delta_progress_key, lineage_progress_key)
         # P54: a snapshot from a PREVIOUS invocation must never be
         # restored against the CURRENT candidate — clear it before
@@ -30997,7 +30997,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     projected[a.file] = a.new_text
                 fp = candidate_fingerprint(projected)
                 verdict = state.verdict(fp, len(applications))
-                if verdict != "proceed":
+                if verdict != PROCEED:
                     self.journal.emit(
                         "causal_repair_stalled",
                         {"round": state.rounds + 1, "verdict": verdict},

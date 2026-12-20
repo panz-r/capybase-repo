@@ -1179,13 +1179,11 @@ def test_wall_ceiling_stops_the_ladder(tmp_path, monkeypatch):
     assert stop and stop[0]["payload"]["elapsed_s"] <= 0.5
 
 
-def test_rr_f28_banked_mutation_restored_on_later_decline(
-        tmp_path, monkeypatch):
-    """RR-F-28: round 0 applies a plan and earns CONTINUE (progress);
-    round 1 declines. The old flow exited False with round 0's banked,
-    gate-failing mutation STAGED on disk and in the index — the caller
-    judged a mutated tree. The invocation-level snapshot restores the
-    pre-seam state byte/OID-identically at every decline exit."""
+def _banked_round_orch(tmp_path, monkeypatch, round_word):
+    """The causal loop on a golden repo, its graph, plan and verification
+    stubbed: round 0 applies a plan and earns CONTINUE, round 1 declines.
+    The pre-apply round gate answers ``round_word`` — a word, or a
+    callable answering one."""
     import capybase.cluster_repair as cr_mod
     import capybase.coalesce as co_mod
     import capybase.orchestrator as orch_mod
@@ -1236,7 +1234,7 @@ def test_rr_f28_banked_mutation_restored_on_later_decline(
             self.max_rounds = 2
 
         def verdict(self, fp, n):
-            return "proceed"
+            return round_word() if callable(round_word) else round_word
 
         def record(self, fp, key):
             self.rounds += 1
@@ -1264,6 +1262,17 @@ def test_rr_f28_banked_mutation_restored_on_later_decline(
     orch._run_tests = lambda label, result, causal_decides=False: False
     orch._last_causal_delta = NS(root_new_diagnostics=[_diag])
     orch._last_gate_cmd = "true"
+    return orch, repo
+
+
+def test_rr_f28_banked_mutation_restored_on_later_decline(
+        tmp_path, monkeypatch):
+    """RR-F-28: round 0 applies a plan and earns CONTINUE (progress);
+    round 1 declines. The old flow exited False with round 0's banked,
+    gate-failing mutation STAGED on disk and in the index — the caller
+    judged a mutated tree. The invocation-level snapshot restores the
+    pre-seam state byte/OID-identically at every decline exit."""
+    orch, repo = _banked_round_orch(tmp_path, monkeypatch, "proceed")
 
     before_tree = git(repo, "write-tree").stdout.strip()
     before_bytes = (repo / "manager.py").read_bytes()
@@ -1279,6 +1288,32 @@ def test_rr_f28_banked_mutation_restored_on_later_decline(
     assert (repo / "manager.py").read_bytes() == before_bytes
     assert git(repo, "write-tree").stdout.strip() == before_tree
     assert git(repo, "status", "--porcelain").stdout == before_status
+
+
+def test_the_healthy_round_is_read_in_the_module_s_own_word(
+        tmp_path, monkeypatch):
+    """The round gate's sixth decision is the repair-loop module's word
+    for a healthy round, and the orchestrator reads that word — it
+    used to keep a spelling of its own beside the module's closed
+    vocabulary. Rename either and every healthy round restored the
+    initial state as a stall."""
+    import capybase.repair_loop as rl_mod
+    monkeypatch.setattr(rl_mod, "PROCEED", "go on", raising=False)
+    orch, _repo = _banked_round_orch(
+        tmp_path, monkeypatch, lambda: rl_mod.PROCEED)
+    orch._try_causal_repair(StepResult(step_index=1))
+    kinds = [e["event_type"] for e in _spin_journal_events(orch)]
+    assert "causal_repair_round" in kinds, kinds      # round 0 applied
+    assert "causal_repair_stalled" not in kinds, kinds
+    assert "causal_repair_declined" in kinds          # round 1 declined
+
+
+def test_the_round_gate_answers_the_module_s_own_word(monkeypatch):
+    """``LoopState.verdict`` speaks the constant, not a literal."""
+    import capybase.repair_loop as rl_mod
+    state = LoopState(max_rounds=2)
+    monkeypatch.setattr(rl_mod, "PROCEED", "go on", raising=False)
+    assert state.verdict("fp1", applications=1) == "go on"
 
 
 def test_a_rollback_puts_the_gate_s_stashes_back_with_the_tree(

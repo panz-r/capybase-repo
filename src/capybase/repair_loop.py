@@ -61,6 +61,7 @@ STALL = "stall"            # no lexicographic progress; escalate
 EXHAUSTED = "exhausted"    # rounds cap reached
 NOVELTY = "novelty"        # the candidate was already attempted
 DECLINED = "declined"      # no repair application this round
+PROCEED = "proceed"        # the pre-apply gate: the round may run
 
 
 def progress_key(*, root_new: int, severity_weight: int,
@@ -289,7 +290,7 @@ class LoopState:
             return DECLINED
         if fingerprint in self.seen:
             return NOVELTY
-        return "proceed"
+        return PROCEED
 
     def post_repair_verdict(self, new_key: tuple, prev_key: tuple,
                             *, lineage=None,
