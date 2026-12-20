@@ -330,15 +330,15 @@ def find_exact_reuse(
             # No `or 'any'` fallbacks: the strict gates above continue on
             # any absent language/region kind/path, so all three are
             # present here and 'any' would spell a tolerance no gate
-            # accepts.
+            # accepts. The evidence spells no fallback either: condition
+            # 6 has already let only an experience with evidence here.
             f"language={exp.language}",
             f"region_kind={exp.region_kind}",
             f"path={exp.path}",
             "outcome=accepted",
             "evidence=" + (
                 "tests_passed" if (exp.validator_features or {}).get("tests_passed") is True
-                else "clean" if _validation_evidence(exp)
-                else "unknown"
+                else "clean"
             ),
         ]
         return ReuseCandidate(
