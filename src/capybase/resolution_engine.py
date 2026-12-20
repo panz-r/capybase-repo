@@ -2644,7 +2644,7 @@ _IMPORT_BINDERS["typescriptreact"] = _IMPORT_BINDERS["javascript"]
 def _top_level_definition_names(text: str, language: str) -> list[dict]:
     """The keeper block's TOP-LEVEL definitions (module-level bindings only).
 
-    Returns ``[{"name", "kind", "public"}]`` in order of appearance. Publicness
+    Returns ``[{"name", "public"}]`` in order of appearance. Publicness
     is the per-language export convention: python's leading underscore is
     private; rust's ``pub`` and TS/JS ``export`` are public; without a marker,
     a top-level definition is public.
@@ -2666,11 +2666,9 @@ def _top_level_definition_names(text: str, language: str) -> list[dict]:
             if not m:
                 continue
             name = m.group(1)
-            kind = ("def" if "def " in head else
-                    "class" if "class" in head else "decl")
             public = (not name.startswith("_") if lang == "python"
                       else bool(re.match(r"^(pub|export)\b", ln)))
-            out.append({"name": name, "kind": kind, "public": public})
+            out.append({"name": name, "public": public})
             break
     return out
 
