@@ -3444,8 +3444,6 @@ def _try_decldef_mismatch_repair(
                 _overload_unlisted = True
             elif _decls:
                 break
-            if decl_params is not None:
-                break
     if decl_params is None:
         # IC-DECLDEF-V2 (duckdb-0120): a header WAS read but declares
         # no such method at all — the refactor REMOVED it (0120: the
