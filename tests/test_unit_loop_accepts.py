@@ -376,8 +376,10 @@ def test_convergence_hatch_accept_emits_candidate_accepted():
 def _stray_at_the_cap(resolved_text, messages):
     """Drive a header unit's loop to its retry cap on a candidate gcc
     refuses with ``messages[0]`` until its code line carries no stray
-    ``@``. The unit's text starts at the marker's first line (3), so the
-    candidate's second line is the compiled file's line 4."""
+    ``@``. The candidate's text takes the marker block's place: its first
+    line stands where the marker's first line was, the file's fourth (the
+    span is 0-based), so the candidate's second line is the compiled
+    file's line 5."""
     from capybase.conflict_model import CandidateResolution
     cand = CandidateResolution(
         candidate_id="stray", unit_id="u", model_name="fake",
@@ -414,8 +416,8 @@ def _stray_at_the_cap(resolved_text, messages):
 def test_header_stray_char_repair_accept_emits_candidate_accepted():
     """The header-cap stray-character repair's accept carries the
     event. gcc names the line, with and without its preamble."""
-    strays = ["loss.hpp:4:5: error: stray '@' in program",
-              "In function 'int f()':\nloss.hpp:4:5: error: "
+    strays = ["loss.hpp:5:5: error: stray '@' in program",
+              "In function 'int f()':\nloss.hpp:5:5: error: "
               "stray '@' in program"]
     outcome, journal = _stray_at_the_cap(
         "int f() {\n    //@\n#\n    return 1;\n}\n", strays)
@@ -440,7 +442,7 @@ def test_header_stray_repair_leaves_the_other_occurrences_alone():
         "    return 1;//@\n"
         "}\n"
         "/* write to ops@example.com */\n",
-        ["loss.hpp:4:5: error: stray '@' in program"])
+        ["loss.hpp:5:5: error: stray '@' in program"])
     assert outcome.accepted is not None
     assert outcome.reason.startswith("deterministic header repair")
     assert outcome.accepted.resolved_text == (

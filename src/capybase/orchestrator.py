@@ -24769,9 +24769,12 @@ attach_brief_advisory(prompt, _brief, _window)
                     _repaired_text = cand.resolved_text
                     _repaired = False
                     # The compiler's line is the spliced file's: a marker
-                    # unit's text stands at the span's first line.
+                    # unit's text takes the marker block's place, so its
+                    # first line stands where the marker's first line was.
+                    # The span is 0-based and the file's lines are counted
+                    # from one.
                     _span = getattr(unit, "marker_span", None)
-                    _first_line = _span[0] if _span else 1
+                    _first_line = _span[0] + 1 if _span else 1
                     for f in validation.hard_failures:
                         # the targeted repair — the first occurrence on
                         # the line gcc named, never every copy in the text
