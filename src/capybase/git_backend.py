@@ -1431,13 +1431,20 @@ class GitBackend:
         return an empty list (advisory; the scan degrades to the old 3-way check).
         """
         try:
-            # Prepend the base blob so the sequence starts with the merge-base
-            # state (where the deleted content is still present). The rev-list
-            # base_oid..tip_oid excludes base_oid itself.
+            # SURROGATEESCAPE, the scan's own spelling (_blob_text): the
+            # block's lines are compared to these by exact equality.
+            # errors="replace" turned every non-UTF-8 byte into U+FFFD
+            # here and nowhere there, so a legacy-encoded block matched
+            # none of its own history and read as "absent".
+            # Prepend the base blob so the sequence starts with the
+            # merge-base state (where the deleted content is still
+            # present). The rev-list base_oid..tip_oid excludes base_oid
+            # itself.
             sequence: list[str] = []
             base_raw = self.blob_at(base_oid, path)
             if base_raw is not None:
-                sequence.append(base_raw.decode("utf-8", errors="replace"))
+                sequence.append(
+                    base_raw.decode("utf-8", errors="surrogateescape"))
             else:
                 sequence.append("")
             out = self._run_ok(
@@ -1454,7 +1461,8 @@ class GitBackend:
                     if raw is None:
                         sequence.append("")  # file absent at this commit
                     else:
-                        sequence.append(raw.decode("utf-8", errors="replace"))
+                        sequence.append(
+                            raw.decode("utf-8", errors="surrogateescape"))
             return sequence
         except Exception:  # noqa: BLE001 - advisory; never break the rebase
             return []

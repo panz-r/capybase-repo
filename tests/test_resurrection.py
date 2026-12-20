@@ -877,3 +877,43 @@ def test_rr25_20_merged_attribution_order_and_never_raise():
     _deleting_commit_subject(
         NeedleGit(), "b", "o", "f.py", needle="")
     assert any("--diff-filter=D" in a for a in calls)
+
+
+def test_scan_flags_a_resurrection_of_a_legacy_encoded_block(tmp_path):
+    """A deleted block carrying bytes that are not UTF-8 (latin-1 or GBK
+    source). The scan's own blob reader decodes surrogateescape, so the
+    block's lines carry faithful surrogates. The history walker
+    replace-decoded the blobs it compares those lines against: every such
+    byte became U+FFFD, no line of the block matched its own history, the
+    classifier answered "absent" (the deletion predates the merge-base),
+    and the scan dropped a real resurrection with no line. Both readers
+    now carry the same bytes."""
+    repo = tmp_path / "legacy"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    dead = b"".join(b"caf\xe9 line %d = %d\n" % (i, i) for i in range(20))
+    base = b"# utility module\n" + dead + b"tail = 1\n"
+    (repo / "app.py").write_bytes(base)
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "base: add the legacy-encoded block")
+    base_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "branch", "feat")
+    (repo / "app.py").write_bytes(b"# utility module\ntail = 1\n")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "main: remove the block")
+    onto_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "feat")
+    (repo / "app.py").write_bytes(base + b"# replay edit\n")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "result: keeps the block")
+    result_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
+
+    g = GitBackend(repo)
+    # the walker hands the classifier the block's own bytes
+    seq = g.blob_sequence(base_oid, onto_oid, "app.py")
+    assert "caf\udce9 line 0 = 0" in seq[0]          # pre-fix: U+FFFD
+    findings = scan_resurrections(
+        g, base_oid=base_oid, onto_oid=onto_oid, result_oid=result_oid,
+        history_depth=50)
+    assert len(findings) == 1, findings               # pre-fix: none
+    assert any(b.extra.get("stability") == "stable" for b in findings[0].blocks)
