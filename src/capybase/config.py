@@ -568,6 +568,13 @@ class ValidationConfig(_FloatWallBase):
     # Shadow tests: if a tests/test_<module>.py exists for the modified file,
     # run it before declaring success (best-effort, Phase B).
     enable_shadow_tests: bool = False
+    # The test command the project registered and the line its output must
+    # carry to prove a green run: where one is set, the Rust shadow seat runs
+    # it in place of a bare cargo test. Empty (default) = the bare run. The
+    # orchestrator propagates the session's suite here (tests.suite,
+    # tests.suite_ok).
+    rust_test_command: str = ""
+    rust_test_ok: str = ""
     # Verifier-model critic: an LLM judge that checks the resolved text
     # preserves BOTH sides' semantic intent — the one failure mode the syntactic
     # validators (markers, splice scope, AST, LSP) are structurally blind to:

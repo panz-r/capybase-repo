@@ -96,6 +96,60 @@ def test_run_rust_shadow_failing(tmp_path):
     assert rc != 0
 
 
+def _fake_bounded(returncode, out):
+    """A bounded runner that answers one fixed result and remembers its call."""
+    from types import SimpleNamespace
+
+    def run(argv, *, timeout, cwd, **kw):
+        run.argv, run.cwd = list(argv), cwd
+        return SimpleNamespace(returncode=returncode, stdout=out, stderr=""), False
+
+    return run
+
+
+def test_run_rust_shadow_cargo_failure_is_not_run(tmp_path, monkeypatch):
+    """cargo itself failing — a compile error, a dependency it cannot fetch —
+    is not a failed test. The seat has no baseline and no delta, so it cannot
+    tell a failure the merge caused from one the tree already carried; the
+    compile gate judges those against its baseline. Not run."""
+    monkeypatch.setattr("capybase.process_hygiene._run_bounded", _fake_bounded(
+        101, "error: could not compile `x` (lib) due to 1 previous error"))
+    assert _run_rust_shadow_test("", str(tmp_path)) == (None, 101, "")
+    # a held build lock is progress, not a verdict about the tests either
+    monkeypatch.setattr("capybase.process_hygiene._run_bounded", _fake_bounded(
+        101, "Blocking waiting for file lock on build directory"))
+    assert _run_rust_shadow_test("", str(tmp_path)) == (None, 101, "")
+
+
+def test_run_rust_shadow_failed_test_is_a_failure(tmp_path, monkeypatch):
+    """A failed assertion is the seat's one verdict."""
+    monkeypatch.setattr("capybase.process_hygiene._run_bounded", _fake_bounded(
+        101, "test it_works ... FAILED\n\ntest result: FAILED. 0 passed; "
+             "1 failed\nerror: test failed, to rerun pass `-p x --lib`"))
+    assert _run_rust_shadow_test("", str(tmp_path)) == (False, 101, "")
+
+
+def test_run_rust_shadow_registered_command_runs_in_place_of_cargo(
+        tmp_path, monkeypatch):
+    """Where the project registers a test command, that command runs, read by
+    its own success line; a bare cargo test from the root would judge a tree
+    the suite was never asked about."""
+    monkeypatch.setattr("shutil.which", lambda cmd: None)  # cargo's absence is no bar
+    run = _fake_bounded(0, "ok 12 tests\nALL CHECKS PASSED")
+    monkeypatch.setattr("capybase.process_hygiene._run_bounded", run)
+    assert _run_rust_shadow_test(
+        "", str(tmp_path), command="make check", ok_pattern="ALL CHECKS PASSED"
+    ) == (True, 0, "")
+    assert run.argv == ["/bin/sh", "-c", "make check"]
+    assert run.cwd == str(tmp_path)
+    # a zero exit without the success line has not passed the suite
+    monkeypatch.setattr("capybase.process_hygiene._run_bounded",
+                        _fake_bounded(0, "nothing ran"))
+    assert _run_rust_shadow_test(
+        "", str(tmp_path), command="make check", ok_pattern="ALL CHECKS PASSED"
+    )[0] is None
+
+
 def test_run_rust_shadow_missing_cargo_none(tmp_path, monkeypatch):
     monkeypatch.setattr("shutil.which", lambda cmd: None)
     passed, rc, _ = _run_rust_shadow_test("", str(tmp_path))
@@ -114,7 +168,8 @@ def test_shadow_tests_rust_dispatch_calls_rust_runner(tmp_path, monkeypatch):
     (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\nversion="0"\n')
     calls: list[str] = []
 
-    def fake_runner(target, repo_root, *, timeout=180, cargo_path="cargo"):
+    def fake_runner(target, repo_root, *, timeout=180, cargo_path="cargo",
+                    command="", ok_pattern=""):
         calls.append(target)
         return (False, 1, target)  # simulate a failing test
 
@@ -130,6 +185,31 @@ def test_shadow_tests_rust_dispatch_calls_rust_runner(tmp_path, monkeypatch):
     assert features["shadow_tests_run"] is True
     assert features["shadow_tests_passed"] is False
     assert any(f.validator == "shadow_tests" for f in hard)
+
+
+def test_shadow_tests_dispatch_hands_the_registered_command(tmp_path, monkeypatch):
+    """The engine's config carries the project's registered test command and
+    its success line; the dispatch hands both to the runner."""
+    (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\nversion="0"\n')
+    seen: dict = {}
+
+    def fake_runner(target, repo_root, *, timeout=180, cargo_path="cargo",
+                    command="", ok_pattern=""):
+        seen.update(command=command, ok_pattern=ok_pattern)
+        return (True, 0, target)
+
+    monkeypatch.setattr(
+        "capybase.verification._run_rust_shadow_test", fake_runner
+    )
+    cfg = ValidationConfig(enable_shadow_tests=True, rust_test_command="make check",
+                           rust_test_ok="ALL CHECKS PASSED")
+    eng = VerificationEngine.default(cfg)
+    features: dict = {}
+    hard: list = []
+    eng._run_shadow_tests("src/config.rs", "pub fn x() {}", str(tmp_path), hard, features)
+    assert seen == {"command": "make check", "ok_pattern": "ALL CHECKS PASSED"}
+    assert features["shadow_tests_passed"] is True
+    assert hard == []
 
 
 def test_shadow_tests_rust_none_when_no_cargo_project(tmp_path):
@@ -154,9 +234,11 @@ def test_run_rust_shadow_test_builds_argv_from_the_configured_cargo(
     """``cargo_path`` — the knob the syntax seats resolve — reaches the
     shadow test: the argv is built from the resolved tool (a stub stands
     in for a configured toolchain that is not on PATH), so the stub's own
-    verdict answers. A configured tool that does not exist is "not run"."""
+    verdict answers: it prints cargo's failed-test summary and exits
+    non-zero, which reads as a failed test. A configured tool that does not
+    exist is "not run"."""
     stub = tmp_path / "stub-cargo"
-    stub.write_text("#!/bin/sh\nexit 3\n")
+    stub.write_text('#!/bin/sh\necho "test result: FAILED. 0 passed; 1 failed"\nexit 3\n')
     stub.chmod(0o755)
     passed, rc, target = _run_rust_shadow_test(
         "", str(tmp_path), cargo_path=str(stub))

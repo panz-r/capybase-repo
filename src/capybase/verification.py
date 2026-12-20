@@ -218,6 +218,13 @@ class ValidationConfig:
     enable_clippy: bool = False
     clippy_severity: str = "warning"
     enable_shadow_tests: bool = False
+    # The test command the project registered and the line its output must
+    # carry to prove a green run (mirrors config.ValidationConfig): where one
+    # is set, the Rust shadow seat runs it in place of a bare cargo test.
+    # Empty (default) = the bare run. Set by the orchestrator from the
+    # session's suite (tests.suite, tests.suite_ok).
+    rust_test_command: str = ""
+    rust_test_ok: str = ""
     # Verifier-model critic (mirrors config.ValidationConfig; the live flags).
     # OPT-OUT: default ON in production; the hermetic test suite opts out via
     # the autouse _isolate_verifier_critic conftest fixture (fake clients can't
@@ -13366,10 +13373,11 @@ class VerificationEngine:
 
         Dispatches by language:
         - **Python**: runs ``tests/test_<module>.py`` via pytest.
-        - **Rust**: runs ``cargo test`` scoped to the module (e.g.
-          ``src/config.rs`` → ``cargo test config::``), which compiles + runs
-          any ``#[test]`` items in that module. Falls back to a bare
-          ``cargo test`` when no Cargo.toml is found or the module has no tests.
+        - **Rust**: the project's registered test command where the config
+          carries one (``rust_test_command``, read by ``rust_test_ok``); else
+          a bare ``cargo test`` from the repository's root. A run in which
+          cargo itself fails — a compile error, a dependency — is not a
+          verdict about the tests and is recorded as not run.
 
         A failure BLOCKS (severity error — the RR39-03 calibration at
         the rust leg): this oracle is the one acceptance consumer of
@@ -13406,7 +13414,9 @@ class VerificationEngine:
             # Run against the RESOLVED file, restoring whatever was on disk.
             with temp_worktree_file(repo_root, path, whole):
                 ok, rc, outpath = _run_rust_shadow_test(
-                    target, repo_root, cargo_path=self.config.cargo_path)
+                    target, repo_root, cargo_path=self.config.cargo_path,
+                    command=self.config.rust_test_command,
+                    ok_pattern=self.config.rust_test_ok)
             if ok is None:
                 return  # cargo absent / no Cargo.toml → not run
             features["shadow_tests_run"] = True
@@ -13707,16 +13717,24 @@ def _locate_shadow_test(path: str, repo_root: str) -> tuple[str, str] | None:
 
 def _run_rust_shadow_test(
     target: str, repo_root: str, *, timeout: "int | None" = 300,
-    cargo_path: str = "cargo",
+    cargo_path: str = "cargo", command: str = "", ok_pattern: str = "",
 ) -> tuple[bool | None, int, str]:
-    """Run ``cargo test`` and return ``(passed, returncode, target)``.
+    """Run the project's tests and return ``(passed, returncode, target)``.
+
+    ``command`` is the test command the project registered (the session's
+    suite). Where there is one it runs from ``repo_root``, read by
+    ``ok_pattern`` — the line its output must carry to prove a green run; a
+    zero exit without that line has not passed the suite. Without one a bare
+    ``cargo test`` runs.
 
     ``target`` is currently always "" (run the whole suite); the parameter is
     kept for a future per-module filter once a reliable one is available.
-    ``passed`` is None when cargo is absent, no Cargo.toml exists, or the run
-    times out — the caller treats that as "not run" rather than a failure. Any
-    non-zero return code from cargo (whether a failed ``#[test]`` assertion or
-    a compile error) returns False.
+
+    ``passed`` is None when nothing ran — the tool is absent, the run times
+    out — and also when the run gave no verdict about the tests: cargo itself
+    failed, with a compile error or a dependency, which the compile gate
+    judges against its baseline (this seat has neither). A failed test
+    returns False.
     RR57-79: the cap is LIVE (the old None default left candidate
     `#[test]` code — a `loop {}` test — parking verify_file forever;
     every sibling seat is capped). RR57-78: the session-kill runner —
@@ -13728,12 +13746,16 @@ def _run_rust_shadow_test(
     from shutil import which
 
     from capybase.process_hygiene import _run_bounded
-    cargo = which(cargo_path)
-    if cargo is None:
-        return (None, -1, target)
-    argv = [cargo, "test", "--quiet"]
-    if target:
-        argv.append(target)
+    from capybase.test_output import parse_cargo
+    if command:
+        argv = ["/bin/sh", "-c", command]
+    else:
+        cargo = which(cargo_path)
+        if cargo is None:
+            return (None, -1, target)
+        argv = [cargo, "test", "--quiet"]
+        if target:
+            argv.append(target)
     try:
         proc, _timed_out = _run_bounded(argv, timeout=timeout,
                                         cwd=repo_root)
@@ -13741,9 +13763,19 @@ def _run_rust_shadow_test(
         return (None, -1, target)
     if _timed_out:
         return (None, -1, target)
-    # cargo test exits 0 when tests pass, non-zero on a failed assertion or a
-    # compile error in the merged code.
-    return (proc.returncode == 0, proc.returncode, target)
+    rc = proc.returncode
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if rc == 0:
+        if ok_pattern and not re.search(ok_pattern, out):
+            return (None, rc, target)   # it ran; nothing says a suite passed
+        return (True, rc, target)
+    # The house's reader of cargo's output says whether a non-zero run
+    # carried a failed test. Anything else — a compile error, a held build
+    # lock — this seat has no baseline to judge; the compile gate does.
+    if parse_cargo(proc.stdout or "", proc.stderr or "",
+                   returncode=rc).kind == "failed":
+        return (False, rc, target)      # a test failed: the seat's one verdict
+    return (None, rc, target)
 
 
 def find_misplaced_declaration(

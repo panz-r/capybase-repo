@@ -1670,6 +1670,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         _target_tmpl = config.validation.cc_build_target_template
         if _target_tmpl:
             _val_cfg.cc_build_target_template = _target_tmpl
+        # The project's registered suite is what the Rust shadow seat runs
+        # where it is enabled: a bare cargo test from the root would judge a
+        # tree the suite was never asked about.
+        if config.tests.suite:
+            _val_cfg.rust_test_command = config.tests.suite
+            _val_cfg.rust_test_ok = config.tests.suite_ok
         # S28-180: side-consistent repair feedback — same rounds,
         # both sides' variant of a failing symbol attached; the model
         # stops guessing which API convention the file follows.
