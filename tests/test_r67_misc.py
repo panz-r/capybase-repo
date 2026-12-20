@@ -257,3 +257,33 @@ def test_a_skip_in_the_reoffer_loop_is_journaled(py_repo_before_rebase):
     assert skips, "no skip event for the re-offer skip"
     assert skips[-1].payload["path"] == "app.py"
     assert skips[-1].payload["unit"]
+
+
+def test_the_direct_edit_give_up_is_journaled_as_a_skip(py_repo_before_rebase):
+    """The direct edit gives up after its re-prompt cap with the markers
+    still in the file and returns False; the caller then moves to the
+    next unit, a skip in effect, and journaled nothing for it. It is in
+    the census like the menu's own skip now."""
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.test_interactive_fallback import (
+        FailingClient, ScriptedReader, _config, _force_interactive)
+
+    repo = py_repo_before_rebase["repo"]
+    # the menu's "2" (edit), then Enter on every re-prompt with the
+    # markers never cleared
+    reader = ScriptedReader(["2"] + [""] * 60)
+    orch = Orchestrator(
+        _config(repo), repo=str(repo),
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=FailingClient()),
+        stdin_reader=reader, out=lambda *_a, **_k: None,
+    )
+    _force_interactive(orch)
+    result = orch.rebase("main")
+    assert result.escalated, result.reason
+    skips = [e for e in orch.journal.read_events()
+             if e.event_type == "interactive_unit_skipped"]
+    assert skips, "no skip event for the direct edit's give-up"
+    assert skips[-1].payload["path"] == "app.py"
+    assert skips[-1].payload["unit"]

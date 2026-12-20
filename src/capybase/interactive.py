@@ -188,6 +188,17 @@ class InteractiveMixin:
                         accepted = []  # file resolved wholesale by direct edit
                         resolved_paths.append(path)
                         break  # next file
+                    else:
+                        # the edit's give-up arm (its re-prompt cap hit, the
+                        # markers still there): the unit is left unmerged
+                        # and the loop moves on — a skip, in the census too
+                        self.journal.emit(
+                            "interactive_unit_skipped",
+                            {"unit": unit.unit_id, "path": path,
+                             "reason": "direct edit gave up: markers remained"},
+                            step_index=self.step, path=path,
+                            unit_id=unit.unit_id,
+                        )
             if aborted or not accepted:
                 continue
             # Batch-splice + stage the paste-mode resolutions (mirrors manual()).
