@@ -267,3 +267,51 @@ def test_rr26_20_torn_sessions_stay_unknown_and_cross_key_solves_resolve():
             {"via": "combination_search", "unit_id": "u1"}]
     assert label_attempts(att, acc2, "completed")[0]["contribution"] \
         == NO_EFFECT
+
+
+def test_a_truthy_non_dict_payload_is_counted_not_crashed(tmp_path):
+    """The fold parsed each journal line itself and spread the payload
+    with ``{**p}``. A well-formed line whose payload is a list or a
+    string — the class the one journal reader skips and counts — raised
+    TypeError out of the fold, into the training snapshot and both
+    harvest reports, where the sibling folds skip the line and count
+    it. The fold reads through the one reader now: the good attempt
+    still labels, the torn line counts unreadable."""
+    import json
+
+    from capybase.contribution_labels import UNIQUE, fold_contributions
+
+    d = tmp_path / "s1"
+    d.mkdir()
+    good = {"seq": 1, "session_id": "s", "event_type": "mechanism_attempt",
+            "unit_id": "f.py:1:0", "path": "f.py",
+            "payload": {"mechanism": "llm", "outcome": "solved"}}
+    torn = {"seq": 2, "session_id": "s", "event_type": "mechanism_attempt",
+            "unit_id": "f.py:2:0", "path": "f.py", "payload": ["x"]}
+    accept = {"seq": 3, "session_id": "s", "event_type": "candidate_accepted",
+              "unit_id": "f.py:1:0", "path": "f.py",
+              "payload": {"candidate_id": "x", "via": "plain_llm"}}
+    done = {"seq": 4, "session_id": "s", "event_type": "session_completed",
+            "payload": {}}
+    (d / "journal.jsonl").write_text(
+        "".join(json.dumps(e) + "\n" for e in (good, torn, accept, done)),
+        encoding="utf-8")
+    out = fold_contributions([tmp_path])
+    assert out["unreadable"] == 1
+    assert [r["unit_id"] for r in out["rows"]] == ["f.py:1:0"]
+    assert out["rows"][0]["contribution"] == UNIQUE
+
+    # the acceptance and the counterfactual spreads read the same way
+    (d / "journal.jsonl").write_text(
+        "".join(json.dumps(e) + "\n" for e in (
+            good, accept,
+            {"seq": 4, "session_id": "s", "event_type": "candidate_accepted",
+             "unit_id": "f.py:9:0", "payload": ["x"]},
+            {"seq": 5, "session_id": "s", "event_type": "counterfactual_shadow",
+             "unit_id": "f.py:1:0", "payload": "torn"},
+            done)),
+        encoding="utf-8")
+    out = fold_contributions([tmp_path])
+    assert out["unreadable"] == 2
+    assert [r["unit_id"] for r in out["rows"]] == ["f.py:1:0"]
+    assert out["rows"][0]["contribution"] == UNIQUE

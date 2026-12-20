@@ -32,7 +32,6 @@ THE RULES (v1, all derivable today):
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 UNIQUE = "unique_contribution"
@@ -233,22 +232,22 @@ def fold_contributions(roots) -> dict:
             # (journal_lines, RF-844) — splitlines() tore an event at
             # a raw U+2028 into two non-JSON fragments, and the
             # mechanism vanished from every waste_ratio denominator.
-            from capybase.journal import journal_lines
-            _lines = journal_lines(journal)
-            if _lines is None:
+            from capybase.journal import iter_journal_events, journal_lines
+            if journal_lines(journal) is None:
                 unreadable += 1
                 continue
-            for line in _lines:
-                try:
-                    ev = json.loads(line)
-                except json.JSONDecodeError:
-                    unreadable += 1
-                    continue
-                if not isinstance(ev, dict):
-                    unreadable += 1
-                    continue
+            # THE canonical reader's projection, as the routing fold
+            # reads it: this loop's own json.loads caught one exception
+            # and spread a truthy non-dict payload, so one torn line
+            # took the fold — and the snapshot and reports above it —
+            # down. One reader decides what a journal line is; its
+            # count is the lines that parsed to nothing.
+            _rows, _bad = iter_journal_events(
+                journal, with_seq=True, count_unreadable=True)
+            unreadable += _bad
+            events = [raw for _sid, _seq, _et, _p, raw in _rows]
+            for ev in events:
                 et = ev.get("event_type", "")
-                events.append(ev)
                 if et == "mechanism_attempt":
                     p = ev.get("payload") or {}
                     attempts.append({**p,
