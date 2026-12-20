@@ -53,11 +53,6 @@ class ShadowStats:
     rescues: int = 0
     skip_reasons: dict[str, int] = field(default_factory=dict)
     errors: int = 0
-    # the conflict dedup across the scanned journals (a session's
-    # journal can appear in TWO copies — the worktree's nested dir and
-    # the audit bundle's copy — and a fall-through conflict emits its
-    # patch_map_conflict twice); keyed by the stopped commit
-    seen_conflict_commits: set = field(default_factory=set)
     # P19: the partial-transport arm — obligation provenance, burden,
     # and the compose verdicts over the bridge's residual triples
     partials: int = 0
@@ -67,7 +62,6 @@ class ShadowStats:
     residual_reductions: list = field(default_factory=list)
     compose_verdicts: dict[str, int] = field(default_factory=dict)
     model_calls: int = 0
-    seen_partial_commits: set = field(default_factory=set)
 
     @property
     def residual_reduction_pct(self) -> float | None:
@@ -240,8 +234,8 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
     # strategies replaying one commit range, retained re-runs). Keying
     # the shared accumulator's set dropped later sessions' conflicts
     # while series_commits counted every session's events — numerator
-    # and denominator in different domains, the rate halved. The global
-    # sets stay as tallies; the DECISION is session-local.
+    # and denominator in different domains, the rate halved. The
+    # DECISION is session-local.
     session_seen_conflicts: set[str] = set()
     session_seen_partials: set[str] = set()
     # RR23-24: the fold is a tolerant reader — a journal the OS
@@ -300,7 +294,6 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
                 continue  # the rescue's attempt + the shadow pass, and
                 # the journal's two copies: ONE conflict
             session_seen_conflicts.add(commit)
-            stats.seen_conflict_commits.add(commit)
             stats.conflicts += 1
             _add(stats.conflict_kinds, counts)
             if _counts_all_unambiguous(counts):
@@ -321,7 +314,6 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             if commit in session_seen_partials:
                 continue
             session_seen_partials.add(commit)
-            stats.seen_partial_commits.add(commit)
             stats.partials += 1
             for o in obligations:
                 if not isinstance(o, dict):
