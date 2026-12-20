@@ -2432,7 +2432,8 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                         continue
             elif stripped.startswith("#include") or stripped.startswith("#define"):
                 # MODULE_STMT for #include / #define (emits + advances).
-                i, row, line_start = _emit_module_stmt_line(src, i, units, row, n)
+                i, row, line_start = _emit_module_stmt_line(
+                    src, i, units, row, n, language)
                 buf = ""
                 stmt_start_byte = i
                 consumed_stmt_floor = i
@@ -2454,7 +2455,8 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
             if _A_IMPORT_PATTERNS[0].match(line_text) or any(
                 p.match(line_text) for p in _A_IMPORT_PATTERNS
             ):
-                i, row, line_start = _emit_module_stmt_line(src, i, units, row, n)
+                i, row, line_start = _emit_module_stmt_line(
+                    src, i, units, row, n, language)
                 buf = ""
                 stmt_start_byte = i
                 pending_attr_row = None
@@ -4081,6 +4083,7 @@ def _emit_module_stmt_line(
     units: list[StructuralUnit],
     row: int,
     n: int,
+    language: "str | None" = None,
 ) -> tuple[int, int, int]:
     """Emit a MODULE_STMT unit for one source line; return updated scan state.
 
@@ -4097,6 +4100,7 @@ def _emit_module_stmt_line(
         units: the accumulator to append the emitted unit to.
         row: the current 0-based line number.
         n: ``len(src)`` (for the no-trailing-newline bounds guard).
+        language: the file's language, for the mask the balance walk reads.
 
     Returns:
         ``(i, row, line_start_byte)`` — the updated scan position after the line
@@ -4111,10 +4115,16 @@ def _emit_module_stmt_line(
     # Go/JS ``import (`` block does not close on its first line, and
     # the old single-line consumption truncated the statement (the
     # unit's name read 'foo::' / '<import>'). Extend until the
-    # brackets/parens/braces balance (or the source ends).
+    # brackets/parens/braces balance (or the source ends). The brackets
+    # that count are code: the segment is read through the mask, where a
+    # string's or a comment's bracket is not one. On the raw text an
+    # opener inside an import's path or trailing comment never balanced,
+    # the walk reached the end of the file, and the import's unit was
+    # the whole of it — every unit after it absent from the parse.
     text_end = line_end
     while text_end < n:
-        seg = src[line_start_byte:text_end]
+        seg = blank_strings_and_comments(
+            src[line_start_byte:text_end], language)
         if (seg.count("[") <= seg.count("]")
                 and seg.count("(") <= seg.count(")")
                 and seg.count("{") <= seg.count("}")):

@@ -5040,6 +5040,39 @@ def test_a_declaration_line_that_opens_with_a_block_comment_keeps_its_signature(
     assert f2.span[0] == 1
 
 
+def test_an_import_line_with_a_bracket_inside_a_string_ends_at_its_line():
+    """The multi-line import's extension walk — for a Rust ``use foo::{`` or
+    a Go ``import (`` block that does not close on its first line — counted
+    brackets on the raw text. An opening bracket inside the import's string
+    or trailing comment is not code, and the walk chased it to the end of
+    the file: the import's unit was the whole remaining file and every
+    unit after it was absent from the parse."""
+    src = (
+        'import { x } from "./a(b";\n'
+        "\n"
+        "function real() {\n"
+        "    return x;\n"
+        "}\n"
+    )
+    flat = _flat(src, "javascript")
+    assert "real" in [u.name for u in flat], [u.name for u in flat]
+    imp = next(u for u in flat if u.kind == "module_stmt")
+    assert imp.span == (0, 0), imp.span
+    assert imp.body == 'import { x } from "./a(b";'
+    # the same bracket in a trailing comment
+    flat2 = _flat(
+        'import x from "./a"; // (see docs\n\nfunction real() {\n    return x;\n}\n',
+        "javascript")
+    assert "real" in [u.name for u in flat2], [u.name for u in flat2]
+    # the walk's own case still extends: a block that does not close on
+    # its first line
+    rust = _flat(
+        "use foo::{\n    a,\n    b,\n};\n\nfn real() {\n    let _ = a;\n}\n", "rust")
+    assert "real" in [u.name for u in rust], [u.name for u in rust]
+    use = next(u for u in rust if u.kind == "module_stmt")
+    assert use.span == (0, 3), use.span
+
+
 def test_r44_go_type_alias_at_toplevel():
     """r44: a Go top-level type alias ``type Handler func(x int) error``
     (newline-terminated, no ``{``) should surface as a field."""
