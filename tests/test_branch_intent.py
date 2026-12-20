@@ -226,7 +226,8 @@ def test_rr16_04_deletions_keep_their_path_and_go_defs_visible():
     # the definition family: Go func + const/static added, controls hold
     assert _ADD_DEF_RE.match("+func ServeHTTP(w) {").group(1) == "ServeHTTP"
     assert _REM_DEF_RE.match("-const MAX: u32 = 3;").group(1) == "MAX"
-    assert _ADD_DEF_RE.match("+static int helper(void) {") is not None
+    assert _ADD_DEF_RE.match("+static int helper(void) {").group(1) == \
+        "helper"
     assert _ADD_DEF_RE.match("+def foo():").group(1) == "foo"
     assert _ADD_DEF_RE.match("+pub fn encode(&self) {").group(1) == "encode"
 
@@ -462,3 +463,88 @@ def test_rr23_21_export_and_scoped_pub_definitions_are_symbols():
     assert "calculateTax" in f.added             # pre-fix: absent
     assert "calculateTax" in f.symbols_changed    # pre-fix: absent
     assert "not_rust_just_lines" in f.added
+
+
+def test_c_family_definitions_name_the_symbol_not_the_type():
+    """For ``def``/``fn``/``func``/``function`` the token after the
+    keyword is the name. The ``static``/``const`` keywords were added
+    for the C-family forms — ``static void foo(void)``, ``const int x
+    = 5;`` — and there the token after the keyword is the TYPE: the
+    intent block named ``void`` where the function belonged, never
+    named the function, and the netting reasoned about ``int``. An
+    optional run of type words now stands between the keyword and the
+    captured name."""
+    from capybase.branch_intent import (
+        _ADD_DEF_RE, _HUNK_CTX_RE, _REM_DEF_RE,
+    )
+    adds = {
+        "+static int helper(void) {": "helper",
+        "+static void brand_new_helper(int x)": "brand_new_helper",
+        "+static unsigned long long cache_size(void)": "cache_size",
+        "+static inline const int limit(void)": "limit",
+        "+const char *prog_name = \"x\";": "prog_name",
+        "+static uint32_t mask = 7;": "mask",
+        "+static struct config *cfg(void)": "cfg",
+        "+static enum state initial(void)": "initial",
+        "+enum class Color {": "Color",
+    }
+    for line, name in adds.items():
+        m = _ADD_DEF_RE.match(line)
+        assert m and m.group(1) == name, (line, m and m.group(1))
+    m = _REM_DEF_RE.match("-static void doomed(int x)")
+    assert m and m.group(1) == "doomed"
+    m = _HUNK_CTX_RE.match("@@ -1,2 +3,4 @@ static void foo(void)")
+    assert m and m.group(1) == "foo"      # pre-fix: void
+
+    # Python, Go, Rust and TypeScript define the name right after the
+    # keyword: no type word follows it, and a name that merely looks
+    # like one (a ``_t`` suffix, a tag word) is still the name
+    unchanged = {
+        "+def foo():": "foo",
+        "+async def foo_t(x):": "foo_t",
+        "+class Foo:": "Foo",
+        "+class Foo_t(Base):": "Foo_t",
+        "+func ServeHTTP(w)": "ServeHTTP",
+        "+type Foo_t struct {": "Foo_t",
+        "+type Point struct {": "Point",
+        "+const Pi = 3.14": "Pi",
+        "+pub(crate) fn verify_checksum(buf)": "verify_checksum",
+        "+struct Foo {": "Foo",
+        "+struct Foo_t {": "Foo_t",
+        "+enum E {": "E",
+        "+const N: usize = 1;": "N",
+        "+export function calculateTax(rate)": "calculateTax",
+        "+interface Foo_t extends Base {": "Foo_t",
+        "+type ResultT = int;": "ResultT",
+        "+export const MAX = 3;": "MAX",
+    }
+    for line, name in unchanged.items():
+        m = _ADD_DEF_RE.search(line)
+        assert m and m.group(1) == name, (line, m and m.group(1))
+
+    # the full flow: the added function lands in the intent under its
+    # own name, and the type words name nothing
+    c1 = _commit("c1", "add helper", ["engine.c"], 1)
+    patch = (
+        "diff --git a/engine.c b/engine.c\n"
+        "--- a/engine.c\n+++ b/engine.c\n@@ -1,3 +1,4 @@\n"
+        "+static void brand_new_helper(int x) {\n"
+        "+    return;\n+}\n"
+        "-static int doomed(int x) {\n-    return;\n-}\n"
+    ).encode()
+    f = build_branch_intent(_plan([c1]), {"c1": patch}).files[0]
+    assert "brand_new_helper" in f.added         # pre-fix: absent
+    assert "doomed" in f.removed
+    assert not {"void", "int"} & set(f.symbols_changed)   # pre-fix: void
+    assert "- brand_new_helper: added" in f.render()
+    assert "- doomed: removed" in f.render()
+
+    # a body-only edit inside a qualifier-led function: the hunk
+    # header names the function, not its return type
+    patch2 = (
+        "diff --git a/engine.c b/engine.c\n--- a/engine.c\n"
+        "+++ b/engine.c\n@@ -12,7 +12,7 @@ static void foo(void)\n"
+        "-    if (!check(x))\n+    if (!verify_strict(x))\n"
+    ).encode()
+    f2 = build_branch_intent(_plan([c1]), {"c1": patch2}).files[0]
+    assert "- foo: changed" in f2.render()       # pre-fix: "- void"

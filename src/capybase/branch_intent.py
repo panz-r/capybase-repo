@@ -61,18 +61,40 @@ _DEF_KEYWORDS: tuple[str, ...] = (
     "class", "const", "static", "interface", "type",
 )
 _KEYWORDS = "|".join(_DEF_KEYWORDS)
+#: The C-family TYPE that stands between the definition keyword and the
+#: defined name. For ``def``/``fn``/``func``/``function`` the token after
+#: the keyword IS the name; the ``static``/``const`` keywords were added
+#: for ``static void foo(void)`` and ``const int x = 5;``, and there the
+#: token after the keyword is the type — the intent block named ``void``
+#: where the function belonged, and never named the function. A RUN, so
+#: ``unsigned long long`` reads whole; the tagged forms (``struct
+#: config *``), typedef'd names and the pointer decorations a type
+#: carries ride it. Python, Go, Rust and TypeScript put the name right
+#: after the keyword and read as before: the run backs off where no
+#: name follows it, and a ``_t`` name is a type only where a defined
+#: name follows.
+_TYPE_WORDS = (
+    r"(?:(?:unsigned|signed|long|short|int|char|void|float|double|bool|"
+    r"auto|const|constexpr|volatile|inline|extern|static"
+    r"|(?:struct|enum|union|class)(?:\s+" + _IDENT + r")?"
+    r"|" + _IDENT + r"_t(?=\s+[*&\s]*" + _IDENT + r"\s*[(=\[;,)])"
+    r")\s+)*[*&\s]*")
 # Added/removed definition lines.
 # RR16-04: Go func + const/static join the family (the keyword family
 # already carried const|static — the ADD/REM pair lagged).
-_ADD_DEF_RE = re.compile(r"^\+\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+(" + _IDENT + r")")
-_REM_DEF_RE = re.compile(r"^-\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+(" + _IDENT + r")")
+_ADD_DEF_RE = re.compile(
+    r"^\+\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+"
+    + _TYPE_WORDS + r"(" + _IDENT + r")")
+_REM_DEF_RE = re.compile(
+    r"^-\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+"
+    + _TYPE_WORDS + r"(" + _IDENT + r")")
 #: RR18-21: git stamps each hunk header with the ENCLOSING
 #: definition's head (the @@ tail context) — a body-only edit
 #: (no def-line change) still names its function here, so the
 #: file never vanishes from the intent over pure bug-fix branches.
 _HUNK_CTX_RE = re.compile(
     r"^@@.*?@@\s*" + _PREFIX +
-    r"(?:" + _KEYWORDS + r")\s+(" + _IDENT + r")")
+    r"(?:" + _KEYWORDS + r")\s+" + _TYPE_WORDS + r"(" + _IDENT + r")")
 
 
 @dataclass(frozen=True)
