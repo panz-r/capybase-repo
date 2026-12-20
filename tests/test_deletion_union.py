@@ -57,6 +57,25 @@ class TestProposeDeletionApplication:
         assert cert["risk_tier"] == "A"
         assert cert["before_hash"] != cert["after_hash"]
 
+    def test_a_carrier_file_hashes_through_the_carriers(self):
+        """A candidate carrying a lone surrogate (a byte that is not UTF-8,
+        carried through the front door's surrogateescape). The two hash
+        seats encoded strictly: the before-hash fell to "" and the
+        after-hash raised out of the body into the blanket handler, which
+        reported an internal error and rolled back an exact-matched,
+        brace-checked deletion. The hashes carry the carriers, as block
+        insertion's do."""
+        resolved = (
+            "import os\n"
+            "# caf\udce9 kept line\n"
+            "def main():\n    pass\n"
+        )
+        r = propose_deletion_application(resolved, [_del_ob("import os")])
+        assert r.status == STATUS_APPLIED              # pre-fix: BLOCKED
+        assert "import os" not in r.text
+        assert "caf\udce9 kept line" in r.text
+        assert r.certificate["before_hash"] not in ("", r.certificate["after_hash"])
+
     def test_idempotent_reapply(self):
         """Re-running on the edited text is a no-op — the line is already gone."""
         resolved = "use crate::foo::Bar;\nfn main(){}"

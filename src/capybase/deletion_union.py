@@ -71,8 +71,11 @@ def propose_deletion_application(
     # never-raises contract (the review's catch — the body's own
     # splitlines then declines through the main try as BLOCKED).
     try:
+        # The hash carries the carriers (surrogateescape), as block
+        # insertion's do: a strict encode raised on a lone surrogate, and
+        # the audit field fell to "" for exactly the texts that ride it.
         before_hash = hashlib.sha256(
-            (resolved_text or "").encode("utf-8")
+            (resolved_text or "").encode("utf-8", "surrogateescape")
         ).hexdigest()[:16]
     except Exception:  # noqa: BLE001 — unhashable input: placeholder
         before_hash = ""
@@ -218,7 +221,7 @@ def propose_deletion_application(
 
         # --- Idempotency: if the edit didn't change anything, NOT_APPLICABLE. ---
         after_hash = hashlib.sha256(
-            edited_text.encode("utf-8")
+            edited_text.encode("utf-8", "surrogateescape")
         ).hexdigest()[:16]
         if before_hash == after_hash:
             return ImportUnionResult(
