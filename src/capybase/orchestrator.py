@@ -20288,7 +20288,7 @@ attach_brief_advisory(
             if "oversized prompt" in (outcome.reason or ""):
                 micro = self._micro_patch_repair(
                     path, original, accepted, enriched_failures,
-                    wall_deadline=wall_deadline,
+                    wall_deadline=wall_deadline, fault_idx=fault_idx,
                 )
                 if micro is not None:
                     return micro
@@ -20662,6 +20662,7 @@ attach_brief_advisory(
         failures: list,
         *,
         wall_deadline: float | None = None,
+        fault_idx: int = 0,
     ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
         """Build-error-guided micro patch for files too large for CEGIS (WS1).
 
@@ -20784,7 +20785,8 @@ attach_brief_advisory(
 attach_brief_advisory(prompt, _brief, _window)
             except Exception:  # noqa: BLE001 — advisory, never fatal
                 pass
-        _mp_unit_id = getattr(accepted[0][0], "unit_id", "") or path
+        # the unit the failure is attributed to — the region round's law
+        _mp_unit_id = getattr(accepted[fault_idx][0], "unit_id", "") or path
         # The ask honors the window (``window_ask``), as every ask does:
         # the prompt's own fit test above predates the advisory brief,
         # and the budget was the configured maximum. A prompt that cannot
@@ -20842,7 +20844,7 @@ attach_brief_advisory(prompt, _brief, _window)
             lines[:win_start] + patched_lines + lines[win_end:])
         if "<<<<<<<" in new_buffer or ">>>>>>>" in new_buffer:
             return None
-        unit, _old_cand = accepted[0]
+        unit, _old_cand = accepted[fault_idx]
         lang = unit.language
         if lang in ("c", "cpp", "c++", "rust", "java") and not _braces_balanced(new_buffer, lang):
             return None

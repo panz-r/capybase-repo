@@ -346,6 +346,57 @@ def test_micro_patch_fixes_error_window(tmp_path):
     assert len(sent) < 4000  # micro, not CEGIS-scale
 
 
+def test_micro_patch_rides_the_fault_attributed_unit(tmp_path):
+    """The patch is spliced for the unit the failure is attributed to.
+    Its candidate and its ask were minted from the accepted list's first
+    unit — the region round one branch up reads the attributed index — so
+    the ledger row and the returned candidate's identity rode unit 0
+    while the patch sat in another unit."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from capybase.orchestrator import _resolved_buffer
+    from tests.conftest import git
+
+    repo = Path(tempfile.mkdtemp())
+    git(repo, "init", "-q", "-b", "main")
+    filler_top = "\n".join(f"// filler line {i}" for i in range(1, 9))
+    filler_bottom = "\n".join(f"// tail {i}" for i in range(1, 9))
+    original = f"{filler_top}\nvoid alpha() {{}}\nvoid keepme() {{}}\n{filler_bottom}\n"
+    dup_block = "int helper(int x) {\n    return x + 1;\n}\n" * 2
+    u0 = _cpp_unit(original, "void alpha() {}", "void alpha() {}",
+                   marker_span=(8, 8)).model_copy(
+        update={"unit_id": "a.cc:9:0"})
+    u1 = _cpp_unit(original, "void keepme() {}", dup_block,
+                   marker_span=(9, 9)).model_copy(
+        update={"unit_id": "a.cc:10:0"})
+    c0 = _cand(u0, "void alpha() {}")
+    c1 = _cand(u1, dup_block + "void keepme() {}")
+    spliced = (f"{filler_top}\nvoid alpha() {{}}\n{dup_block}"
+               f"void keepme() {{}}\n{filler_bottom}\n")
+    assert _resolved_buffer(original, [(u0, c0), (u1, c1)]) == spliced
+    err_line = 13                      # the second definition's header
+    assert spliced.split("\n")[err_line - 1] == "int helper(int x) {"
+    failures = [VerificationFailure(
+        validator="build_test", severity="error",
+        message=f"a.cc:{err_line}:5: error: redefinition of 'int helper(int)'",
+    )]
+    win_start, win_end = err_line - 11, err_line + 10
+    window_lines = spliced.split("\n")[win_start:win_end]
+    corrected = "\n".join(
+        ln for i, ln in enumerate(window_lines)
+        if not (err_line - 1 <= win_start + i <= err_line + 1)
+    )
+    orch, client = _orch_with_client(
+        repo, [json.dumps({"resolved_text": corrected})])
+    out = orch._micro_patch_repair(
+        "a.cc", original, [(u0, c0), (u1, c1)], failures, fault_idx=1)
+    assert out is not None
+    assert out[0][0].unit_id == "a.cc:10:0"
+    assert out[0][1].unit_id == "a.cc:10:0"
+    assert out[0][1].candidate_id == "a.cc:10:0:c1:micropatch"
+
+
 def test_micro_patch_declines_without_error_line(tmp_path):
     import tempfile
     from pathlib import Path
