@@ -1129,3 +1129,30 @@ def test_a_form_feed_in_a_comment_does_not_hide_the_include_below_it():
     assert plan.rows[0].action == ACTION_ALREADY
     # a header the side does not carry is still one to include
     assert cross_file_plan(loc, "int main() {}\n").rows[0].action == ACTION_INCLUDE
+
+
+def test_a_header_is_a_header_whatever_its_case():
+    """The header-suffix law has one home, ``is_header_path``, and it folds
+    case: ``inc/Foo.HPP`` is a header to the catalog. The cross-file plan
+    spelled the law again by hand, case-sensitively, and answered
+    NON_HEADER for the same path — the rung declined the include it exists
+    to propose. The plan reads the predicate now, plus its own ``.inc``
+    delta."""
+    from types import SimpleNamespace as NS
+
+    from capybase.member_lookup import (
+        ACTION_INCLUDE,
+        ACTION_NON_HEADER,
+        cross_file_plan,
+    )
+
+    sides = ("int main() { return 0; }\n",)
+    for path in ("inc/Foo.HPP", "inc/Foo.H", "inc/Gen.Hh", "inc/Gen.Hxx",
+                 "inc/legacy.inc"):
+        site = NS(path=path, role="decl", line=3)
+        plan = cross_file_plan(NS(definitions=[site]), *sides)
+        assert plan.rows[0].action == ACTION_INCLUDE, (path, plan.rows[0].action)
+    for path in ("src/impl.C", "src/gen.CC"):
+        site = NS(path=path, role="decl", line=3)
+        plan = cross_file_plan(NS(definitions=[site]), *sides)
+        assert plan.rows[0].action == ACTION_NON_HEADER, path

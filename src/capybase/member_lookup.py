@@ -517,8 +517,13 @@ def cross_file_plan(location: MemberLocation,
                 path=site.path, action=ACTION_MODULE_REF,
                 role=site.role, line=site.line))
             continue
-        if not site.path.endswith((".h", ".hh", ".hpp", ".hxx",
-                                   ".inc")):
+        # The header law's one home is is_header_path (case-folded: the
+        # catalog's keys are); the plan adds only its own `.inc` delta. A
+        # hand-kept tuple here read `inc/Foo.HPP` as a non-header and
+        # declined the include the rung exists to propose.
+        from capybase.adapters.language import is_header_path
+        if not (is_header_path(site.path)
+                or site.path.endswith(".inc")):
             plan.rows.append(PlanRow(
                 path=site.path, action=ACTION_NON_HEADER,
                 role=site.role, line=site.line))
