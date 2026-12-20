@@ -4255,10 +4255,18 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             "CURRENT_UPSTREAM", "REPLAYED_COMMIT", chunks,
             max_glue_insertions=fut.splice_max_glue_insertions,
             max_glue_lines=fut.splice_max_glue_lines)
+        # The ask honors the window (``window_ask``), as every ask does:
+        # its budget is capped by what the window leaves, and a prompt
+        # that cannot fit beside the floor reply makes no call.
+        _ask = window_ask(self, prompt, seat="splice_selection",
+                          path=unit.path)
+        if _ask is None:
+            return None
         try:
             # Low temperature: ordering is a decision, not generation.
             resp = round_complete(self, prompt, key=unit.unit_id,
-                                  json_mode=False, temperature=0.2)
+                                  json_mode=False, temperature=0.2,
+                                  max_tokens=_ask)
         except Exception as exc:  # noqa: BLE001 - request failed → fall through
             self.journal.emit(
                 "splice_selection_request_failed",
@@ -4496,6 +4504,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # summary of the keeper, never the full text.
         context = self.context_builder.build(unit)
         prompt = build_block_capture_prompt(unit, context)
+        # The ask honors the window (``window_ask``): its budget is capped
+        # by what the window leaves, and a prompt that cannot fit beside
+        # the floor reply makes no call — the block takes the route it
+        # takes on any declined decision.
+        _ask = window_ask(self, prompt, seat="block_capture", path=unit.path)
+        if _ask is None:
+            return None
         try:
             resp = round_complete(self, prompt, key=unit.unit_id,
                                   json_mode=False,
@@ -4505,6 +4520,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                                   # across runs. 0.1 is low enough for consistency without being
                                   # fully greedy (which can get stuck on wrong answers).
                                   temperature=0.1,
+                                  max_tokens=_ask,
                                   )
         except Exception as exc:  # noqa: BLE001 - request failed → fall through
             self.journal.emit(
@@ -10171,8 +10187,19 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             if sib:
                 prompt += (f"\n\n{UNTRUSTED_BEGIN}\n{sib}\n"
                            f"{UNTRUSTED_END}")
+            # The ask honors the window (``window_ask``): its budget is
+            # capped by what the window leaves, and a view that cannot
+            # fit beside the floor reply makes no call — the generation
+            # refuses, as it does on any material it cannot use.
+            _ask = window_ask(self, prompt, seat="series_generation")
+            if _ask is None:
+                self._series_recovery_decline(
+                    "the generation's prompt cannot stand inside the "
+                    "window — no call is made")
+                return None
             resp = round_complete(self, prompt, key="series_generation",
-                                  json_mode=False, temperature=0.2)
+                                  json_mode=False, temperature=0.2,
+                                  max_tokens=_ask)
             text = (getattr(resp, "text", "") or "")
             # the emptiness CHECK strips; the MATERIAL is the raw
             # text — a whole-file buffer's leading/trailing
@@ -20385,9 +20412,17 @@ attach_brief_advisory(
         )
         _wf_unit_id = getattr(
             accepted[fault_idx][0], "unit_id", "") or path
+        # The ask honors the window (``window_ask``): its budget is capped
+        # by what the window leaves, and a prompt that cannot fit beside
+        # the floor reply makes no call — the round takes the legacy path
+        # it takes on a failed ask.
+        _ask = window_ask(self, prompt, seat="whole_file_region_round",
+                          path=path)
+        if _ask is None:
+            return None
         try:
             resp = round_complete(self, prompt, key=_wf_unit_id,
-                                  json_mode=True)
+                                  json_mode=True, max_tokens=_ask)
         except Exception:  # noqa: BLE001 — endpoint failure → legacy path
             return None
         raw = (getattr(resp, "text", "") or "").strip()
@@ -20642,9 +20677,17 @@ attach_brief_advisory(prompt, _brief, _window)
             except Exception:  # noqa: BLE001 — advisory, never fatal
                 pass
         _mp_unit_id = getattr(accepted[0][0], "unit_id", "") or path
+        # The ask honors the window (``window_ask``), as every ask does:
+        # the prompt's own fit test above predates the advisory brief,
+        # and the budget was the configured maximum. A prompt that cannot
+        # fit beside the floor reply makes no call; the round escalates,
+        # as it does on a failed ask.
+        _ask = window_ask(self, prompt, seat="micro_patch_repair", path=path)
+        if _ask is None:
+            return None
         try:
             resp = round_complete(self, prompt, key=_mp_unit_id,
-                                  json_mode=True)
+                                  json_mode=True, max_tokens=_ask)
         except Exception:  # noqa: BLE001 - endpoint failure → escalate
             return None
         raw = (getattr(resp, "text", "") or "").strip()

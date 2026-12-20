@@ -211,6 +211,14 @@ def test_no_ask_spells_a_budget_the_window_does_not_cap():
                     and node.func.id == "round_complete")
                 if uncapped or (reads_the_maximum and through_the_store):
                     offenders.append(f"{source.name}:{value.lineno}")
+            # an ask through the round store that spells no budget at all
+            # goes out with the configured maximum: the same shape, by
+            # omission — the store forwards only what the caller passes
+            if (isinstance(node.func, ast.Name)
+                    and node.func.id == "round_complete"
+                    and not any(kw.arg == "max_tokens"
+                                for kw in node.keywords)):
+                offenders.append(f"{source.name}:{node.lineno}")
     assert offenders == []
 
 

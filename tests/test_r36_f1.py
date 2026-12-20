@@ -178,8 +178,10 @@ def test_r36_f1_wfregion_round_persists_its_prompt(tmp_path):
         update={"marker_span": _pmb(long_original)[0].span,
                 "original_worktree_text": long_original})
 
-    orch.resolution_engine = NS(raw_complete=lambda p, json_mode=False: NS(
-        text='{"resolved_text": "line_5 = 5\n"}'))
+    # the engine's own call shape: the round hands the ask its budget too
+    orch.resolution_engine = NS(
+        raw_complete=lambda p, json_mode=False, max_tokens=None: NS(
+            text='{"resolved_text": "line_5 = 5\n"}'))
     out = orch._whole_file_region_round(
         "app.py", long_original, accepted,
         [NS(validator="python_syntax", severity="error",
