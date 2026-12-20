@@ -6397,6 +6397,7 @@ class ResolutionEngine:
         plan-search call never blocks resolution.
         """
         plan_prompt = build_plan_search_prompt(unit, context)
+        self._log_prompt(plan_prompt, unit=unit, prompt_version="plan_search.v1")
         messages = [
             {"role": "system", "content": "You are a careful merge-planning assistant."},
             {"role": "user", "content": plan_prompt},
@@ -6457,6 +6458,7 @@ class ResolutionEngine:
         ``replayed_commit_intent`` fields, not code. Returns None on any failure.
         """
         intent_prompt = build_intent_prompt(unit, context)
+        self._log_prompt(intent_prompt, unit=unit, prompt_version="intent.v1")
         messages = [
             {"role": "system", "content": "You are a careful merge-analysis assistant."},
             {"role": "user", "content": intent_prompt},

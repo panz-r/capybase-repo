@@ -119,6 +119,33 @@ def test_two_pass_extracts_intents_then_generates_code():
     assert len(client.calls) == 2
 
 
+def test_the_two_pass_prompts_are_logged_like_every_other(tmp_path):
+    """The engine writes every prompt to the log dir before its request
+    fires, under a contract that names them all. The intent prompt and the
+    plan-search prompt — the two-pass completion seats — skipped the log:
+    with prompt logging on, the record kept for offline attribution had
+    every single-pass draw and no two-pass one."""
+    import itertools
+    from capybase.resolution_engine import build_plan_search_prompt
+    client = ScriptedClient([
+        '{"current_side_intent": ["return 0"], "replayed_commit_intent": ["return 9"]}',
+        '{"plans": [{"strategy": "combine", "steps": [1]}, '
+        '{"strategy": "prefer current", "steps": [2]}]}',
+    ])
+    engine = ResolutionEngine(ModelConfig(samples=1, two_pass=True),
+                              client=client)
+    engine._log_prompts_dir = tmp_path
+    engine._prompt_log_seq = itertools.count(1)
+    unit, ctx = _unit(), _ctx()
+    assert engine._call_intent(unit, ctx) is not None
+    assert engine._call_plan_search(unit, ctx) is not None
+    logged = sorted(tmp_path.glob("*.md"))
+    assert [p.name.split("-", 1)[1] for p in logged] == [
+        "f.py-u.intent.v1.md", "f.py-u.plan_search.v1.md"]
+    assert build_intent_prompt(unit, ctx) in logged[0].read_text()
+    assert build_plan_search_prompt(unit, ctx) in logged[1].read_text()
+
+
 def test_two_pass_falls_back_on_intent_failure():
     # Intent pass returns garbage → engine degrades to single-pass propose.
     client = ScriptedClient([
