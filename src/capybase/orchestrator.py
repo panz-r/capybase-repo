@@ -643,6 +643,32 @@ def _gate_judge_unavailable(failures, whole_text: str) -> bool:
     return False
 
 
+def _escalation_substrate(accepted: list, escalated: list) -> tuple[list, list]:
+    """The terminal-rescue substrate and its failures: every unit
+    contributes its accepted resolution or, when exhausted, its best
+    attempt — the last attempt that carries resolved text — and the
+    escalated units' hard failures follow, flattened.
+
+    One builder for the session's terminal-path arms and the ladder's
+    deterministic pass (both splice the whole file from it, so the seam
+    is visible); a rule added to the substrate here reaches both."""
+    def _best_attempt(_o):
+        for _c in reversed(_o.attempts or []):
+            if (getattr(_c, "resolved_text", "") or "").strip():
+                return _c
+        return None
+
+    substrate = list(accepted) + [
+        (_esc.unit, _ba) for _esc in escalated
+        if (_ba := _best_attempt(_esc)) is not None]
+    failures = []
+    for _esc in escalated:
+        failures.extend(
+            getattr(getattr(_esc, "validation", None),
+                    "hard_failures", None) or [])
+    return substrate, failures
+
+
 def _obligation_suffix(unit, cand) -> str:
     """A diagnostic suffix for convergence/oscillation escalation reasons:
     the specific missing obligations (from change accounting) when the cycling
@@ -9037,15 +9063,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         if not _deferred:
             return None
 
-        def _best_attempt(_o):
-            for _c in reversed(_o.attempts or []):
-                if (getattr(_c, "resolved_text", "") or "").strip():
-                    return _c
-            return None
-
-        _substrate = list(accepted) + [
-            (_esc.unit, _ba) for _esc in _deferred
-            if (_ba := _best_attempt(_esc)) is not None]
+        _substrate, _failures = _escalation_substrate(accepted, _deferred)
         if not _substrate:
             return None
         # original/language derived from the substrate (the terminal-arms
@@ -12648,19 +12666,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # of the file and the seam is invisible to it). The
                 # pystring closer first; the output re-validated on the
                 # whole file before it may rescue. Zero model requests.
-                def _best_attempt(_o):
-                    for _c in reversed(_o.attempts or []):
-                        if (getattr(_c, "resolved_text", "") or "").strip():
-                            return _c
-                    return None
-                _substrate = list(accepted) + [
-                    (_esc.unit, _ba) for _esc in escalated_units
-                    if (_ba := _best_attempt(_esc)) is not None]
-                _esc_failures = []
-                for _esc in escalated_units:
-                    _esc_failures.extend(
-                        getattr(getattr(_esc, "validation", None),
-                                "hard_failures", None) or [])
+                _substrate, _esc_failures = _escalation_substrate(
+                    accepted, escalated_units)
                 _det = self._terminal_path_arms(
                     path, _substrate, _esc_failures)
                 if _det is not None:

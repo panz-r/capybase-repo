@@ -208,3 +208,37 @@ def test_d1_model_round_none_declines_visibly():
     assert "defer_to_ladder_declined" in kinds
 
 
+
+
+def test_the_substrate_builder_is_one_for_both_rescue_seats():
+    """The terminal-path arms and the ladder's deterministic pass each
+    spelled the substrate: the best-attempt walk, the comprehension and
+    the failure flattening. One helper builds it for both, so a rule
+    added to the substrate reaches the two together."""
+    from pathlib import Path
+
+    import capybase.orchestrator as om
+
+    kept = _accepted_pair()
+    with_best, without = _outcome(), _outcome(best=False)
+    without.unit = _unit("u2")
+    without.attempts = [_cand("  \n", cid="u2:blank")]   # no resolved text
+    substrate, failures = om._escalation_substrate(
+        [kept], [with_best, without])
+    # every accepted pair first, then each exhausted unit's best attempt
+    assert [pair[0].unit_id for pair in substrate] == ["u0", "u1"]
+    assert substrate[1][1].candidate_id == "u1:llm"
+    # the escalated units' hard failures, flattened in order
+    assert [f.validator for f in failures] == ["c_build", "c_build"]
+
+    # the best attempt is the LAST attempt that carries resolved text
+    late = _outcome()
+    late.attempts = [_cand("int a;\n", cid="first"), _cand("", cid="blank"),
+                     _cand("int b;\n", cid="last")]
+    (pair,), _ = om._escalation_substrate([], [late])
+    assert pair[1].candidate_id == "last"
+
+    src = Path(om.__file__).read_text()
+    assert src.count("def _best_attempt(") == 1
+    # the def and the two seats that read it
+    assert src.count("_escalation_substrate(") == 3
