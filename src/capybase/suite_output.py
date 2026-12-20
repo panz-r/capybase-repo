@@ -8,10 +8,10 @@ one root diagnostic that names the test and carries the test's own output
 below it, so a repair has more to go on than a name.
 
 The formats are the public ones — TAP, automake's harness, gtest, cargo,
-ctest, run-tests.php, doctest, tester.tcl, redis's Tcl helper — read by
-their shape. Nothing here knows a repository, and an output that carries
-none of these lines yields nothing: the gate then fails without a repair
-feed rather than on a guess.
+ctest, run-tests.php, doctest, Catch2, tester.tcl, redis's Tcl helper —
+read by their shape. Nothing here knows a repository, and an output that
+carries none of these lines yields nothing: the gate then fails without a
+repair feed rather than on a guess.
 """
 from __future__ import annotations
 
@@ -68,6 +68,11 @@ _FORMATS = (
         r"(?:ERROR|FATAL ERROR|TEST_CASE_THROWN):"
         r"\s*(?P<name>.*)$"),
         path_group="path"),
+    # Catch2: "test/unit.cpp:412: FAILED:" — the case's name is not on this
+    # line; it stands in the header above (_catch2_case reads it)
+    _Format("catch2", re.compile(
+        r"^(?P<path>\S+?):\d+:\s+FAILED:?\s*$"),
+        path_group="path"),
     # redis's Tcl helper: "[err] a test title"
     _Format("redis", re.compile(
         r"^\[err\][: \t]*(?P<name>\S.*)$")),
@@ -112,6 +117,27 @@ _FAILURES_MARK = "!"
 _TCL_TEST_LINE = re.compile(r"^(\S+)\.\.\.(?: Ok)?\s*$")
 _TCL_DIAGNOSIS = ("Expected:", "Error:")
 
+#: redis's helper before it kept a list of the failed tests prints a test's
+#: number and title as the test begins, on a line it leaves open, and the
+#: outcome at the line's end once the test is done. PASSED and SKIPPED are
+#: no finding. The others are: EXCEPTION, with what was caught under it;
+#: "!! ERROR expected", with the two replies under it; FAILED; an
+#: assertion's text, where the helper writes it. An older helper printed
+#: nothing for a failed assertion and left the line open, so the next
+#: test's number follows on the same line; a run that dies inside a test
+#: leaves its title as the last one. A numbered title with no outcome did
+#: not pass.
+_REDIS_TEST_START = re.compile(r"(?:^|(?<=\s))#\d{3,}\s+(?=\S)")
+_REDIS_NOT_FAILED = ("PASSED", "SKIPPED")
+_REDIS_FAILED = ("FAILED", "EXCEPTION", "!! ERROR expected")
+_REDIS_ASSERTION = "assertion:"
+
+#: Catch2 sets a case's name between two rules and prints, under the second,
+#: the file and line of the check that failed; the check's result line is
+#: that file and line again, under a line of dots.
+_CATCH2_LOCATION = re.compile(r"^\S+:\d+$")
+_CATCH2_RULE = re.compile(r"^-{5,}\s*$")
+
 #: A line that says an assertion failed, in the wording of the C assert
 #: ("prog: file.c:42: func: Assertion `x' failed.") and of the runners
 #: that print their own ("Assertion failed in test/x.c on line 42: ...").
@@ -128,6 +154,7 @@ _RESULT_LINE_RE = re.compile(
     r"1\.\.\d+|# TOTAL:|"
     r"The following tests |failures:|---- .* ----\s*$|"
     r"\S+\.\.\.(?: Ok)?\s*$|"
+    r"#\d{3,}\s+\S|[-=]{5,}\s*$|"
     r"make(?:\[\d+\])?: \*\*\*|Tests (?:passed|failed))")
 
 _MAX_DIAGNOSTICS = 40
@@ -203,6 +230,53 @@ def _cargo_stdout(lines: list[str], test: str) -> str:
     return ""
 
 
+def _redis_numbered(line: str) -> "list[tuple[str, str, str]] | None":
+    """The tests a line of redis's numbered output names, each as (title,
+    outcome, what stands after it on the line); None for any other line.
+    The outcome is "pass", or the helper's own word for what went wrong."""
+    starts = list(_REDIS_TEST_START.finditer(line))
+    if not starts or starts[0].start() != 0:
+        return None
+    tests: list[tuple[str, str, str]] = []
+    for k, m in enumerate(starts):
+        end = starts[k + 1].start() if k + 1 < len(starts) else len(line)
+        field = line[m.end():end].strip()
+        for outcome in _REDIS_FAILED:
+            if field.endswith(outcome):
+                tests.append((field[:-len(outcome)].rstrip(), outcome, ""))
+                break
+        else:
+            title, _sep, text = field.partition(_REDIS_ASSERTION)
+            if _sep:
+                after = field[len(title):].lstrip()
+                tests.append((title.rstrip(), _REDIS_ASSERTION, after))
+            elif field.endswith(_REDIS_NOT_FAILED):
+                tests.append((field, "pass", ""))
+            else:
+                tests.append((field, "", ""))
+    return tests
+
+
+def _catch2_case(lines: list[str], end: int) -> str:
+    """The name Catch2 gives the case a failed check is in: the lines
+    between two rules above the check's result line — the case, and a
+    section under it. Between the rule and the result line stand the
+    check's file and line and, as the case ran, a line of dots. "" where
+    no such header stands."""
+    j = end - 1
+    while j >= 0 and (not lines[j].strip()
+                      or set(lines[j].strip()) == {"."}):
+        j -= 1
+    if j >= 0 and _CATCH2_LOCATION.match(lines[j]):
+        j -= 1
+    if j < 0 or not _CATCH2_RULE.match(lines[j]):
+        return ""
+    k = j - 1
+    while k >= 0 and not _CATCH2_RULE.match(lines[k]):
+        k -= 1
+    return " / ".join(s.strip() for s in lines[k + 1:j] if s.strip())
+
+
 def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
     """One root Diagnostic per failed test named in ``text`` (each test
     once), in output order; a test ctest lists as never run is one
@@ -224,6 +298,7 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
 
     in_ctest_summary = False
     last_result = -10 ** 6
+    numbered_failed: set[str] = set()
     for i, ln in enumerate(lines):
         if ln.startswith(_FAILURES_MARK + _FAILURES_HEADING):
             ln = ln[len(_FAILURES_MARK):]
@@ -238,6 +313,21 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
                 and lines[i + 1].startswith(_TCL_DIAGNOSIS)):
             _add(tcl.group(1), _excerpt(lines, i + 1), None)
             last_result = i
+            continue
+        # redis's numbered line: each test on it is read from its outcome
+        numbered = _redis_numbered(ln)
+        if numbered:
+            last_result = i
+            numbered_failed.update(
+                title for title, outcome, _text in numbered
+                if outcome != "pass")
+            for k, (title, outcome, text) in enumerate(numbered):
+                if outcome == "pass":
+                    continue
+                # only the last test on the line has the lines under it
+                below = (_excerpt(lines, i + 1)
+                         if k == len(numbered) - 1 else "")
+                _add(title, "\n".join(p for p in (text, below) if p), None)
             continue
         if _CTEST_SUMMARY.match(ln):
             in_ctest_summary = True
@@ -259,16 +349,23 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
             if directive and _SKIP_DIRECTIVE_RE.search(directive):
                 last_result = i
                 break
-            name = m.group("name")
+            name = m.groupdict().get("name", "")
             if (fmt.name == "phpt"
                     and (name.split(" ", 1)[0].upper() in _PHPT_NOT_FAILED
                          or _PHPT_PROGRESS_RE.match(name))):
+                break
+            if (fmt.name == "redis"
+                    and name.split(" in ", 1)[0] in numbered_failed):
+                # the helper's closing list names a test its line named
+                last_result = i
                 break
             if fmt.name == "gtest":
                 excerpt = _excerpt_before(lines, i)
             elif fmt.name == "cargo":
                 excerpt = _cargo_stdout(lines, name)
             else:
+                if fmt.name == "catch2":
+                    name = _catch2_case(lines, i) or m.group(0)
                 excerpt = _excerpt(lines, i + 1)
             path = m.group(fmt.path_group) if fmt.path_group else None
             failed = (fmt.name != "ctest"

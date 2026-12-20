@@ -293,3 +293,122 @@ def test_run_tests_php_s_progress_line_is_not_a_failure():
             "-----------------------------------------------------------------\n"
             "a failing test [ext/a/tests/y.phpt]\n")] == [
         ("a failing test", "ext/a/tests/y.phpt")]
+
+
+def _numbered(number: int, title: str, outcome: str = "PASSED") -> str:
+    """A line of redis's helper: a test's number and title as the test
+    begins, padded, and its outcome at the end of the line once it is done."""
+    return f"#{number:03d} {title:<68} {outcome}"
+
+
+def test_redis_numbered_lines_name_the_tests_that_did_not_pass():
+    """redis's helper before it kept a list of the failed tests: every
+    test's number and title as it begins, PASSED at the line's end when it
+    passed. A test that raised ends EXCEPTION, with what was caught under
+    it; a reply that differed ends "!! ERROR expected", with the two replies
+    under it. The titles of passing tests are not findings, whatever words
+    they hold."""
+    text = "\n".join([
+        _numbered(1, "PING answers a fresh connection"),
+        _numbered(2, "a command that needs an argument answers an error"),
+        _numbered(3, "a ranked set is scored as it is filled", "EXCEPTION"),
+        "Caught error: the peer closed the connection",
+        "",
+        "3 tests, 2 passed, 1 failed",
+        "*** WARNING!!! 1 FAILED TESTS ***"])
+    diag = _one(text)
+    assert diag.symbol == "a ranked set is scored as it is filled"
+    assert diag.message == (
+        "test failed: a ranked set is scored as it is filled\n"
+        "Caught error: the peer closed the connection")
+    diag = _one("\n".join([
+        _numbered(7, "a set pops a member that is present", "!! ERROR expected"),
+        "'one'",
+        "but got",
+        "'two'",
+        _numbered(8, "a set pops its last member"),
+        "",
+        "2 tests, 1 passed, 1 failed"]))
+    assert diag.symbol == "a set pops a member that is present"
+    assert diag.message == ("test failed: a set pops a member that is present\n"
+                            "'one'\nbut got\n'two'")
+
+
+def test_redis_a_numbered_title_with_no_outcome_did_not_pass():
+    """The older helper printed nothing for a failed assertion and left the
+    line open, so the next test's number follows on the same line; the
+    newer one writes the assertion's text there. A run that dies inside a
+    test leaves its title as the last one, the error under it. A skipped
+    test is no failure."""
+    older = (f"#004 {'a counter is one after two steps':<68} "
+             + _numbered(5, "a counter is read back"))
+    (diag,) = parse_suite_output(older)
+    assert diag.symbol == "a counter is one after two steps"
+    assert diag.message == "test failed: a counter is one after two steps"
+    newer = (f"#009 {'a counter is one after two steps':<68}"
+             "assertion:Expected '2' to be the same as '1'")
+    (diag,) = parse_suite_output(newer)
+    assert diag.symbol == "a counter is one after two steps"
+    assert diag.message == ("test failed: a counter is one after two steps\n"
+                            "assertion:Expected '2' to be the same as '1'")
+    dead = "\n".join([
+        f"#011 {'a key expires while it is being read':<68}",
+        "[stderr]",
+        "Bad protocol, '' as reply type byte",
+        "    while executing",
+        "\"main $::host $::port\""])
+    (diag,) = parse_suite_output(dead)
+    assert diag.symbol == "a key expires while it is being read"
+    assert "Bad protocol" in diag.message
+    assert parse_suite_output(
+        _numbered(12, "a test this era cannot run", "SKIPPED")) == []
+
+
+def test_redis_a_test_is_named_once_from_its_line_and_its_closing_list():
+    """The helper that kept a list prints a failed test's title twice: on
+    its numbered line, with the assertion's text, and in the closing list
+    as "[err]: title in file". One diagnostic, from the line that carries
+    the output."""
+    text = "\n".join([
+        f"#002 {'a list keeps its order':<68}"
+        "assertion:Expected 'b' to be the same as 'a'",
+        _numbered(3, "a list answers its length"),
+        "\x1b[0;31m[err]\x1b[0m: a list keeps its order in tests/unit/type/list.tcl",
+        "2 tests, 1 passed, 1 failed"])
+    (diag,) = parse_suite_output(text)
+    assert diag.symbol == "a list keeps its order"
+    assert "assertion:" in diag.message
+    # a closing list alone is read as it was
+    (diag,) = parse_suite_output("\x1b[0;31m[err]\x1b[0m: a title in t.tcl\n")
+    assert diag.symbol == "a title in t.tcl"
+
+
+def test_catch2_names_the_case_above_a_failed_check():
+    """Catch2 prints a case's name between two rules, then the file and
+    line of the check that failed, then "FAILED:" and the check — and,
+    where the case raised, "due to unexpected exception with message:".
+    Its closing counts are not tests."""
+    text = ("--------------------------------------------\n"
+            "a key that is absent is not a null\n"
+            "  a key that is out of range\n"
+            "--------------------------------------------\n"
+            "test/unit.cpp:412\n"
+            "...................................................................\n"
+            "\n"
+            "test/unit.cpp:412: FAILED:\n"
+            "  REQUIRE( j.at(\"absent\") == nullptr )\n"
+            "due to unexpected exception with message:\n"
+            "  out_of_range at 1, key 'absent' not found\n"
+            "\n"
+            "====================================================\n"
+            "test cases:   27 |   26 passed | 1 failed\n"
+            "assertions: 8082 | 8080 passed | 2 failed\n")
+    diag = _one(text)
+    assert diag.symbol == "a key that is absent is not a null / a key that is out of range"
+    assert diag.path == "test/unit.cpp"
+    assert diag.message == (
+        "test failed: a key that is absent is not a null / "
+        "a key that is out of range\n"
+        "  REQUIRE( j.at(\"absent\") == nullptr )\n"
+        "due to unexpected exception with message:\n"
+        "  out_of_range at 1, key 'absent' not found")
