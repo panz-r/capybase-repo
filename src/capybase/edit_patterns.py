@@ -28,14 +28,9 @@ def _is_statement_line(line: str) -> bool:
     # Comments (Rust //, Python #, block /* * */).
     if stripped.startswith("//") or stripped.startswith("#") or stripped.startswith("*"):
         return False
-    # Statement keywords that indicate a real code boundary.
-    for kw in ("use ", "pub use", "pub fn", "fn ", "impl ", "struct ",
-               "enum ", "trait ", "mod ", "const ", "static ", "type ",
-               "import ", "from ", "def ", "class ",
-               # C/C++ type-introducer leading forms (function/field headers).
-               "int ", "void ", "char ", "double ", "float ", "long ",
-               "short ", "unsigned ", "signed ", "bool ", "auto ",
-               "namespace ", "template "):
+    # Statement keywords that indicate a real code boundary — the table
+    # ``_statement_head`` reads below.
+    for kw in _STATEMENT_KEYWORDS:
         if stripped.startswith(kw):
             return True
     return False
