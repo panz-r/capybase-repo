@@ -138,7 +138,6 @@ class StructuralResolution:
     text: str | None
     deferred_core: tuple[str, str, str] | None = None
     deferred_core_offset: int | None = None
-    broadened_base: bool = False
 
     @property
     def resolved(self) -> bool:
