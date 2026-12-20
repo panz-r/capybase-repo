@@ -19372,6 +19372,16 @@ attach_brief_advisory(
                         pass
             _sp_guard = self._side_pick_churn_ok(path)
             _sp_skip_for_depth = _depth_owned and not deterministic_only
+            if (f"sidepick:{_sig}" not in _tried and _sp_guard is False
+                    and not _sp_skip_for_depth):
+                # the guard's refusal is a designed verdict: named and
+                # marked, like the no-owner decline below it
+                _tried.add(f"sidepick:{_sig}")
+                self.journal.emit(
+                    "side_pick_declined",
+                    {"path": path, "sig": _sig[:60],
+                     "reason": "churn_guard"},
+                    step_index=self.step, path=path)
             if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
                     and not _sp_skip_for_depth and _sp_owner is None):
                 _tried.add(f"sidepick:{_sig}")

@@ -131,6 +131,26 @@ def test_a_failure_no_unit_owns_declines_the_pick_by_name(tmp_path):
     assert "a\nW0-rep\nb\nW1-weave\nc\n" not in seen
 
 
+def test_the_churn_guard_s_decline_names_itself_once(tmp_path):
+    """The pick's churn guard refusing is a designed verdict, and its
+    decline was the silent one: no event, no tried-mark, the pick
+    asked again every round — while the no-owner decline beside it
+    names itself and is marked."""
+    u0, u1 = _unit(0, SPAN0), _unit(1, SPAN1)
+    accepted = [(u0, _weave(u0)), (u1, _weave(u1))]
+    orch, seen = _orch(tmp_path, passes_when="never")
+    orch._side_pick_churn_ok = lambda path: False
+    for _round in range(2):
+        orch._whole_file_repair(
+            PATH, accepted, ORIGINAL, [_failure(4)], deterministic_only=True)
+    declined = _events(orch, "side_pick_declined")
+    assert [e["reason"] for e in declined] == ["churn_guard"]
+    assert _events(orch, "side_pick_applied") == []
+    # the guard's refusal never reached the gate: no side swap was offered
+    assert "a\nW0-cur\nb\nW1-cur\nc\n" not in seen
+    assert "a\nW0-rep\nb\nW1-rep\nc\n" not in seen
+
+
 def test_a_whole_file_unit_owns_its_failures(tmp_path):
     """One whole-file unit IS the file: an unattributed line still leaves
     nothing else to blame, and the pick takes the side's file."""
