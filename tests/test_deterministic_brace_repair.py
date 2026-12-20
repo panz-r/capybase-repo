@@ -213,6 +213,22 @@ def test_splice_snippet_single_unit_default_window():
     assert 9 <= line_count <= 13
 
 
+def test_splice_snippet_anchors_a_duplicate_on_the_offending_row():
+    """A duplicate-definition failure lists the name's rows ascending: the
+    first is the legitimate original, the LAST the offending duplicate.
+    The shared site parse and the message fallback land on the last; the
+    detail arm here took the first, so the window and its marker sat on
+    the original while attribution blamed the duplicate."""
+    worktree = "".join(f"row {n}\n" for n in range(1, 41))
+    failure = VerificationFailure(
+        validator="duplicate_definition", severity="error",
+        message="duplicate definition of 'widget' (rows 4, 30)",
+        detail={"lines": [4, 30]})
+    snippet = _splice_context_snippet([failure], worktree, [])
+    assert " >>>   30 | row 30" in snippet
+    assert "row 4" not in snippet       # the original is outside the window
+
+
 def test_splice_snippet_two_units_widens_to_junction():
     """Two adjacent units: the snippet spans both units when the error is at
     the junction, so the model sees both hunks and their boundary."""

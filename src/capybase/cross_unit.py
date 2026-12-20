@@ -717,7 +717,9 @@ def _splice_context_snippet(
             line = detail["preprocessor_imbalance_line"]
             break
         elif isinstance(detail.get("lines"), list) and detail["lines"]:
-            line = detail["lines"][0]
+            # the rows ascend: the first is the legitimate original and
+            # the LAST the offender — the shared site parse's law
+            line = detail["lines"][-1]
             break
     if line is None:
         # Fall back to the message, in the site extractor's order: the
