@@ -1041,9 +1041,15 @@ def _portfolio_dup_weave(orch, path, language, original, cand_list, val):
         return None
     spans = [(u.marker_span, c.resolved_text)
              for u, c in repaired if u.marker_span]
+    # The sides baseline the whole-file gates hold a merge to: the weave's
+    # product is a union of two whole sides, for a file whose sides carry
+    # the rows the eradication pass removed.
+    _sides = [t for t in (orch._micro_stage_sides(path)[0] or {}).values()
+              if t.strip()] or None
     rval = orch.verification.verify_file(
         path, language, original, spans,
-        repo_root=str(orch.git.repo), whole_text=buf)
+        repo_root=str(orch.git.repo), whole_text=buf,
+        pristine_side_texts=_sides)
     if not rval.passed:
         return None
     return buf, rval, repaired
@@ -19500,7 +19506,13 @@ attach_brief_advisory(
                                              for u, c in _p6b_new],
                                             repo_root=str(self.git.repo),
                                             whole_text=_resolved_buffer(
-                                                original, _p6b_new)))
+                                                original, _p6b_new),
+                                            pristine_side_texts=(
+                                                [t for t in (
+                                                    self._micro_stage_sides(
+                                                        path)[0]
+                                                    or {}).values()
+                                                 if t.strip()] or None)))
                                 except Exception:  # noqa: BLE001
                                     _p6b_val = None
                                 if _p6b_val is not None and _p6b_val.passed:
@@ -19713,7 +19725,12 @@ attach_brief_advisory(
                                 _acu.marker_span, _acc.resolved_text)
                             _ac_val = self.verification.verify_file(
                                 path, language, original, _ac_spans,
-                                repo_root=str(self.git.repo))
+                                repo_root=str(self.git.repo),
+                                pristine_side_texts=(
+                                    [t for t in (
+                                        self._micro_stage_sides(path)[0]
+                                        or {}).values()
+                                     if t.strip()] or None))
                             if _ac_val.passed:
                                 self.journal.emit(
                                     "alternation_collapse_applied",
@@ -19907,6 +19924,11 @@ attach_brief_advisory(
                 _sc_sides = _true_stage_sides(self.git, path)
             except Exception:  # noqa: BLE001 — best-effort
                 _sc_sides = None
+            # The baseline the whole-file gate holds the repair to: the
+            # sides just read, when they read.
+            _sc_pristine = (
+                [t for t in (_sc_sides[0] or {}).values() if t.strip()]
+                or None) if _sc_sides else None
             det = _rung(
                 "det_sconsist", lambda: _try_side_consistency_repair(
                     failures, original, accepted, fault_idx,
@@ -19927,7 +19949,8 @@ attach_brief_advisory(
                 try:
                     _sc_val = self.verification.verify_file(
                         path, language, original, _sc_spans,
-                        repo_root=str(self.git.repo))
+                        repo_root=str(self.git.repo),
+                        pristine_side_texts=_sc_pristine)
                 except Exception:  # noqa: BLE001 — a broken gate declines
                     _sc_val = None
                 _sc_passed = bool(_sc_val is not None and _sc_val.passed)
@@ -29204,7 +29227,9 @@ attach_brief_advisory(prompt, _brief, _window)
                 _dg.install(self, path, _dead)
                 _reval = self.verification.verify_file(
                     path, language, original, [],
-                    repo_root=str(self.git.repo), whole_text=buffer)
+                    repo_root=str(self.git.repo), whole_text=buffer,
+                    pristine_side_texts=[
+                        t for t in sides.values() if t.strip()])
                 self.journal.emit(
                     "dead_build_gate",
                     {"errors": sorted(_dead)[:5], "n_errors": len(_dead),
