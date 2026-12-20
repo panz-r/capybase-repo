@@ -7,12 +7,14 @@ executes ONLY git plumbing from a closed allowlist (never porcelain
 that can run hooks or mutate beyond the scratch — commit, merge,
 cherry-pick, rebase, push are unrepresentable); every invocation
 overrides core.hooksPath to an EMPTY directory (repository hooks can
-never run, even if configured); the SOURCE repository is never even
-a git process — the scratch reaches its objects through the
-alternates file (pure object reads); never project test/build
-commands, network operations, model calls, or promotion/publish
-actions (nothing but git plumbing runs at all); and nothing mutates
-state outside the throwaway scratch (removed in a finally block).
+never run, even if configured); the SOURCE repository never sees a
+MUTATING git process — two read-only rev-parse probes locate its
+object store and hash format, and the scratch reaches its objects
+through the alternates file (pure object reads); never project
+test/build commands, network operations, model calls, or
+promotion/publish actions (nothing but git plumbing runs at all);
+and nothing mutates state outside the throwaway scratch (removed in
+a finally block).
 
 EQUAL PER-CANDIDATE LOOKAHEAD BUDGET (simulation cost asymmetry must
 not bias ranking): the deterministic unit is one plumbing step; a
