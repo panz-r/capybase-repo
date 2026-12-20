@@ -332,6 +332,25 @@ def test_zero_resolution_round_fires_once_and_declines_honestly(tmp_path):
     assert out2 is None and calls == [False]
 
 
+def test_the_stale_model_resolved_latch_declines_by_name(tmp_path):
+    """The set of paths whose whole-file repair entered its model leg
+    lives for the whole session. At a later stop on the same path, with
+    an entirely new buffer, it declined the zero-resolution file round
+    before any event. The decline says so now; the latch itself is the
+    session's still."""
+    orch, accepted, calls = _zm_orch(tmp_path, repair_result=None,
+                                     wf_model_paths={"f.c"})
+    out = orch._try_zero_resolution_round(
+        "f.c", accepted, "orig", None, wall_deadline=None)
+    assert out is None and calls == []          # the round never ran
+    declined = [payload for kind, payload in orch.journal.events
+                if kind == "zero_resolution_file_round_declined"]
+    assert len(declined) == 1, orch.journal.events
+    assert "model leg" in declined[0]["reason"]
+    assert not [1 for kind, _payload in orch.journal.events
+                if kind == "zero_resolution_file_round"]
+
+
 def test_zero_resolution_round_rescue_returns_the_repair(tmp_path):
     orch, accepted, calls = _zm_orch(
         tmp_path, repair_result=[("new", "pair")])
@@ -356,8 +375,11 @@ def test_zero_resolution_round_skips_when_the_model_already_resolved(
     out2 = orch2._try_zero_resolution_round(
         "f.c", accepted2, "orig", None, wall_deadline=None)
     assert out2 is None and calls2 == []
-    assert not [e for e, _ in orch2.journal.events
-                if e.startswith("zero_resolution")]
+    # no round engaged: the latch's decline is the one line (the set is
+    # the session's, so it declines a later stop's new buffer too, and
+    # says so)
+    assert [e for e, _ in orch2.journal.events] == [
+        "zero_resolution_file_round_declined"]
 
 
 # ---------------------------------------------------------------------------

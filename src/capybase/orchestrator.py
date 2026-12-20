@@ -11988,6 +11988,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                for _u, c in accepted):
             return None  # a model-resolved unit exists — not zero-resolution
         if path in getattr(self, "_wf_model_resolved", set()):
+            # the latch is the SESSION's, not the step's: a later stop on
+            # this path, with an entirely new buffer, is declined here
+            # too — said, where it used to return without a line
+            self.journal.emit(
+                "zero_resolution_file_round_declined",
+                {"path": path,
+                 "reason": "the file's repair already entered its model "
+                           "leg this session"},
+                step_index=self.step, path=path)
             return None  # the repair already ran its model leg
         latch = getattr(self, "_zero_resolution_round_used", None) or {}
         if path in latch:
@@ -32287,7 +32296,10 @@ attach_brief_advisory(prompt, _brief, _window)
         and the rest of that family) are reset per gate, in _run_tests.
         The two model-round latches, ``_post_stop_round_used`` and
         ``_zero_resolution_round_used``, hold for the whole session
-        today.
+        today. So does ``_wf_model_resolved``, the paths whose
+        whole-file repair entered its model leg: the zero-resolution
+        round reads it, and a later stop on the same path — with an
+        entirely new buffer — is still declined its round there.
         """
         self._step_plan_rescues = []
         self._step_residual_clusters = None
