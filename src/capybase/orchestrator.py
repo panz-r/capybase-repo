@@ -22249,7 +22249,7 @@ attach_brief_advisory(prompt, _brief, _window)
         self._step_preservation_stash.pop(unit.unit_id, None)
         return outcome
 
-    def _accept_r3(self, unit, candidate, validation, context,
+    def _accept_r3(self, unit, candidate, validation,
                    retry_count=0):
         """Accept an R3 best-of-N winning candidate.
 
@@ -24044,7 +24044,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     # to the normal feedback-retry loop (the policy
                     # tightened the accept, it never relaxes a retry).
                     _r3_outcome = self._accept_r3(
-                        unit, _r3_pair[0], _r3_pair[1], context,
+                        unit, _r3_pair[0], _r3_pair[1],
                         retry_count=retry_count)
                     if _r3_outcome is not None:
                         return _r3_outcome

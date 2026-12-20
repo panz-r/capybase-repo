@@ -186,7 +186,7 @@ def test_accept_r3_constructs_outcome_without_import_error():
     unit = SimpleNamespace(unit_id="src/a.rs:1:0", path="src/a.rs")
     cand = SimpleNamespace(candidate_id="src/a.rs:1:0:r3")
     validation = SimpleNamespace(passed=True)
-    outcome = Orchestrator._accept_r3(stub, unit, cand, validation, None)
+    outcome = Orchestrator._accept_r3(stub, unit, cand, validation)
     assert outcome.accepted is cand
     assert outcome.mechanism == "r3_best_of_n"
     # RR29-33: the REAL validation rides (the old None erased the

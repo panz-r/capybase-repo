@@ -107,7 +107,7 @@ def test_rr29_33_r3_accept_consults_strictness_and_records():
     val = NS(passed=True)
     # strict mode declines ⇒ the seat returns None (fall through to
     # the normal retry loop), never an accepted outcome
-    assert Orchestrator._accept_r3(stub, unit, cand, val, None) is None
+    assert Orchestrator._accept_r3(stub, unit, cand, val) is None
     assert any(a[0] == "strictness_declined" for a in emitted)
     # and the accept shape (strict=False) carries the REAL validation
     stub.strictness = NS(strict=False, mode="off")

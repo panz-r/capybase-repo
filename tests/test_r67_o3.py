@@ -320,7 +320,7 @@ def test_r3_accept_stamps_the_count():
     unit = _accept_unit()
     out = orch._accept_r3(
         unit, _accept_cand(unit), NS(passed=True, hard_failures=[]),
-        None, retry_count=3)
+        retry_count=3)
     assert out is not None and out.retry_count == 3
 
 
