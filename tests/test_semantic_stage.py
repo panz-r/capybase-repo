@@ -227,7 +227,12 @@ def test_l0_runs_the_step_tests_beside_the_import_probe(tmp_path):
     branch's own test — and R (the pre-repair resolution
     stamp) ABSORBS the splice, C==R preserves it: the honest
     verdict is NO witness, deterministically (under the pytest
-    command this same fixture fired flaky witnesses)."""
+    command this same fixture fired flaky witnesses).
+
+    The splice names a value that is neither side's. The drop-a-side
+    warning refuses it at the unit, so this config turns the warning
+    off: the pin is about the stage's wiring, and its splice is
+    accepted at the unit, as the pin always assumed it was."""
     repo = tmp_path / "l0"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
@@ -265,11 +270,13 @@ def test_l0_runs_the_step_tests_beside_the_import_probe(tmp_path):
               "CAPYBASE_SEMANTIC_ASSURANCE")}
     os.environ["CAPYBASE_PATCH_MAP_TRANSPORT"] = "0"
     os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
+    cfg = _config(tmp_path)
+    cfg.validation.reject_if_drops_a_side = False
     try:
         report = run_candidate_rebase(
-            _config(tmp_path), repo, "main",
+            cfg, repo, "main",
             resolution_engine=ResolutionEngine(
-                _config(tmp_path).model,
+                cfg.model,
                 client=_BadSplice()))
     finally:
         for k, v in saved.items():
