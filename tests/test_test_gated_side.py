@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from capybase.config import Config
+from capybase.conflict_model import ConflictSide, ConflictUnit
 from capybase.orchestrator import Orchestrator
 
 from tests.conftest import git
@@ -160,3 +161,52 @@ def test_test_gated_side_declines_when_both_sides_fail_tests(repo):
     result = orch.run()
     # Both sides fail the test → picker declined → LLM (no client) → escalate.
     assert result.escalated
+
+
+def _probe_unit(repo: Path) -> ConflictUnit:
+    """The conflicted app.py as one marker-block unit, the way the run
+    extracts it: the block is the whole file."""
+    conflicted = (repo / "app.py").read_text()
+    lines = conflicted.split("\n")
+    start = next(i for i, ln in enumerate(lines) if ln.startswith("<<<<<<<"))
+    end = next(i for i, ln in enumerate(lines) if ln.startswith(">>>>>>>"))
+    return ConflictUnit(
+        session_id="probe", step_index=1, path="app.py", language="python",
+        unit_id="app.py:1:0", unit_kind="text_marker_block", marker_span=(start, end),
+        base=ConflictSide(label="BASE", text="PORT = 8080\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="PORT = 9090\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="PORT = 7070\n"),
+        original_worktree_text=conflicted)
+
+
+def test_the_worktree_holds_the_winner_once_the_probe_returns(repo):
+    """The probe writes each side's splice into the worktree before the
+    gate runs on it. The first side passes both; the second validates,
+    is written, and fails the gate. The loop's last write was then the
+    refused side's, and the accept path returned with that text in the
+    worktree while the accepted candidate named the other — a stopped
+    rebase whose file looked resolved with content the gate declined.
+    The winner's splice goes back."""
+    _make_value_conflict(repo)
+    orch = Orchestrator(_config(repo), repo=str(repo), out=lambda *_a, **_k: None)
+    outcome = orch._try_test_gated_side(_probe_unit(repo))
+    assert outcome is not None and outcome.accepted is not None
+    assert outcome.accepted.resolved_text == "PORT = 9090\n"
+    assert (repo / "app.py").read_text() == "PORT = 9090\n"
+
+
+def test_a_raise_inside_the_probe_window_restores_the_worktree(repo, monkeypatch):
+    """A raise from the gate, the verification or a write unwound past
+    every restore and left the probed side's splice in the worktree. The
+    pre-probe belt puts the disk's text back on the way out."""
+    _make_value_conflict(repo)
+    orch = Orchestrator(_config(repo), repo=str(repo), out=lambda *_a, **_k: None)
+    before = (repo / "app.py").read_bytes()
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("the gate raised")
+
+    monkeypatch.setattr(orch, "_run_tests", _boom)
+    with pytest.raises(RuntimeError):
+        orch._try_test_gated_side(_probe_unit(repo))
+    assert (repo / "app.py").read_bytes() == before

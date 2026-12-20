@@ -4085,12 +4085,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
 
         from capybase.adapters.parsers import splice_resolution
 
-        # Save the worktree file so we can restore it if neither side passes.
-        original_bytes = b""
-        try:
-            original_bytes = self.git.read_worktree_file(unit.path)
-        except Exception:  # noqa: BLE001
-            pass  # file may not exist yet (rare)
+        # The restore belt the probe seats share: the disk's text goes back
+        # on every exit that declines and on a raise inside the probe
+        # window, and a read that failed falls back to the recorded
+        # worktree text — never to an empty file.
+        restore = self._pre_probe_capture(unit.path, unit.original_worktree_text)
 
         # Try BOTH sides and record which pass validation + the test gate. The
         # picker ONLY accepts when EXACTLY ONE side passes the test gate — that's
@@ -4104,65 +4103,71 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # path as seed_failures (CEGIS loop hardening): when neither side compiles,
         # the model never previously saw WHY. Stash the compile errors here.
         probe_diagnostics: list[VerificationFailure] = []
-        for side_label, side_text in sides:
-            cand = CandidateResolution(
-                candidate_id=f"{unit.unit_id}:test_gated_{side_label}",
-                unit_id=unit.unit_id,
-                model_name="test_gated",
-                prompt_version=f"test_gated.{side_label}",
-                resolved_text=side_text,
-                explanation=f"test-gated side pick ({side_label} side verbatim)",
-                provenance="test_gated_side",
-            )
-            validation = self.verification.verify(unit, cand)
-            if not validation.passed:
-                # This side fails validation — record the hard failures so the
-                # LLM path sees what's wrong with taking it verbatim.
-                for hf in validation.hard_failures:
-                    probe_diagnostics.append(hf)
-                continue  # this side fails validation; skip it
-            # Write the spliced file so the test gate runs against it.
-            spliced = splice_resolution(unit.original_worktree_text, unit.marker_span, side_text)
-            # RR60-04: the probe write carries carriers — matching the
-            # restore half of this same loop (original_bytes as
-            # bytes); the strict seat silently never fired for
-            # carrier files.
-            self.git.write_worktree_file(
-                unit.path, spliced.encode("utf-8", "surrogateescape"))
-            # Invalidate stale Python bytecode after writing: each probe rewrites
-            # the conflicted .py with a different side's content, and two writes
-            # within the same mtime tick (sub-second) leave a STALE .pyc from the
-            # previous probe. The test gate would then import the old bytecode
-            # (e.g. PORT=7070 from the replayed-side probe) and fail on the new
-            # source (PORT=9090) — a false escalation. Clearing the file's
-            # __pycache__ forces a recompile on the next import.
-            _invalidate_pycache(self.git.repo, unit.path)
-            probe = StepResult(step_index=self.step)
-            probe.units_by_path[unit.path] = [unit]
-            self.journal.emit(
-                "test_gated_side_probe",
-                {"candidate_id": cand.candidate_id, "side": side_label},
-                step_index=self.step, path=unit.path, unit_id=unit.unit_id,
-            )
-            test_ok = self._run_tests(_probe_label, probe, causal_decides=False)
-            if test_ok:
-                passed_sides.append((side_label, side_text, cand, validation))
-            else:
-                # Capture the test-gate compile diagnostic so the LLM path sees
-                # WHY this side failed the gate (e.g. the cargo compile error).
-                # The _last_test_verdict holds the human-readable summary.
-                diag = getattr(self, "_last_test_verdict", None) or "side failed the test gate"
-                probe_diagnostics.append(VerificationFailure(
-                    validator="test_gated_side",
-                    severity="warning",
-                    message=f"{side_label} side verbatim failed the test gate: {diag}",
-                ))
+        try:
+            for side_label, side_text in sides:
+                cand = CandidateResolution(
+                    candidate_id=f"{unit.unit_id}:test_gated_{side_label}",
+                    unit_id=unit.unit_id,
+                    model_name="test_gated",
+                    prompt_version=f"test_gated.{side_label}",
+                    resolved_text=side_text,
+                    explanation=f"test-gated side pick ({side_label} side verbatim)",
+                    provenance="test_gated_side",
+                )
+                validation = self.verification.verify(unit, cand)
+                if not validation.passed:
+                    # This side fails validation — record the hard failures so the
+                    # LLM path sees what's wrong with taking it verbatim.
+                    for hf in validation.hard_failures:
+                        probe_diagnostics.append(hf)
+                    continue  # this side fails validation; skip it
+                # Write the spliced file so the test gate runs against it.
+                spliced = splice_resolution(unit.original_worktree_text, unit.marker_span, side_text)
+                # RR60-04: the probe write carries carriers, as the
+                # restore does (the pre-probe belt writes the disk's own
+                # text back); the strict seat silently never fired for
+                # carrier files.
+                self.git.write_worktree_file(
+                    unit.path, spliced.encode("utf-8", "surrogateescape"))
+                # Invalidate stale Python bytecode after writing: each probe rewrites
+                # the conflicted .py with a different side's content, and two writes
+                # within the same mtime tick (sub-second) leave a STALE .pyc from the
+                # previous probe. The test gate would then import the old bytecode
+                # (e.g. PORT=7070 from the replayed-side probe) and fail on the new
+                # source (PORT=9090) — a false escalation. Clearing the file's
+                # __pycache__ forces a recompile on the next import.
+                _invalidate_pycache(self.git.repo, unit.path)
+                probe = StepResult(step_index=self.step)
+                probe.units_by_path[unit.path] = [unit]
+                self.journal.emit(
+                    "test_gated_side_probe",
+                    {"candidate_id": cand.candidate_id, "side": side_label},
+                    step_index=self.step, path=unit.path, unit_id=unit.unit_id,
+                )
+                test_ok = self._run_tests(_probe_label, probe, causal_decides=False)
+                if test_ok:
+                    passed_sides.append((side_label, side_text, cand, validation))
+                else:
+                    # Capture the test-gate compile diagnostic so the LLM path sees
+                    # WHY this side failed the gate (e.g. the cargo compile error).
+                    # The _last_test_verdict holds the human-readable summary.
+                    diag = getattr(self, "_last_test_verdict", None) or "side failed the test gate"
+                    probe_diagnostics.append(VerificationFailure(
+                        validator="test_gated_side",
+                        severity="warning",
+                        message=f"{side_label} side verbatim failed the test gate: {diag}",
+                    ))
+        except BaseException:
+            # a raise inside the probe window (the gate, the
+            # verification, a write) leaves no probed side behind
+            restore()
+            raise
 
         if len(passed_sides) != 1:
             # 0 passed → neither side is test-correct; 2 passed → the gate can't
             # discriminate (e.g. py_compile passes both). Either way, decline and
             # let the LLM/critic handle it. Restore the original worktree.
-            self.git.write_worktree_file(unit.path, original_bytes)
+            restore()
             # CEGIS loop hardening: stash the per-side probe diagnostics so the
             # LLM path starts with them as seed_failures — the model finally sees
             # WHY neither side compiled, instead of a feedback-free fresh resolve.
@@ -4175,8 +4180,18 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             self._record_decline(  # RF-957: the skip record
                 unit, mechanism="test_gated_side", candidate=cand, validation=validation,
                 reason="strictness declined")
-            self.git.write_worktree_file(unit.path, original_bytes)
+            restore()
             return None
+        # The loop's last write is the last side that VALIDATED — the
+        # winner, or the one the gate declined after it. Put the winner's
+        # splice back: the worktree a later exit or a stopped rebase
+        # resolves from must hold the side the gate chose, not the one it
+        # refused.
+        self.git.write_worktree_file(
+            unit.path,
+            splice_resolution(unit.original_worktree_text, unit.marker_span,
+                              side_text).encode("utf-8", "surrogateescape"))
+        _invalidate_pycache(self.git.repo, unit.path)
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
         self._record_resolution_attempt(  # RF-957: the accept record
