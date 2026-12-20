@@ -212,9 +212,20 @@ def load_provider_file(path: str | Path) -> ProviderConfig:
     if not isinstance(data, dict):
         raise ProviderError(f"provider config {p} must be a JSON object")
 
-    llm = data.get("llm") if isinstance(data.get("llm"), dict) else {}
-    emb = data.get("embeddings") if isinstance(data.get("embeddings"), dict) else {}
-    so = data.get("systemone") if isinstance(data.get("systemone"), dict) else {}
+    # Absence is a capability's documented off state; a present section
+    # that is not an object is none. Read as absent, a hand-corrupted
+    # file silently switched a capability off — the shape the profile
+    # loader refuses, at the three sections of this file it did not
+    # reach. A present corrupt section fails the load.
+    for section in ("llm", "embeddings", "systemone"):
+        value = data.get(section)
+        if value is not None and not isinstance(value, dict):
+            raise ProviderError(
+                f"provider config {p}: section {section!r} must be a JSON "
+                f"object, not {type(value).__name__}")
+    llm = data.get("llm") or {}
+    emb = data.get("embeddings") or {}
+    so = data.get("systemone") or {}
     if not llm and (data.get("base_url") or data.get("model")):
         # Flat single-endpoint file: hoist the top-level aliases into llm.
         llm = {

@@ -1693,6 +1693,35 @@ def test_rr37_47_unreadable_configs_refuse_by_name(tmp_path):
         os.chmod(q, 0o644)
 
 
+def test_a_present_corrupt_section_fails_the_provider_load(tmp_path):
+    """Absence is the documented "capability off" state for a provider
+    file's embeddings and systemone sections. A present section that is
+    not an object — a string where the object belongs, a number, a list —
+    read as absent: no error, no journal line, a capability silently
+    off. The profile loader fails such a load; the provider file's three
+    sections were the seats that law did not reach."""
+    import json
+
+    import pytest
+
+    from capybase.provider_config import ProviderError, load_provider_file
+    # the loader reads shapes here; nothing resolves the endpoint
+    llm = {"base_url": "unresolved", "model": "m"}
+    for section, value in (("llm", []), ("embeddings", "not-an-object"),
+                           ("systemone", 42)):
+        q = tmp_path / f"provider-{section}.json"
+        q.write_text(json.dumps({
+            "name": "t", "profile": "p", "llm": llm, section: value}))
+        with pytest.raises(ProviderError) as caught:
+            load_provider_file(q)
+        assert section in str(caught.value), section
+    # an omitted section is still the capability's off state
+    q = tmp_path / "provider-plain.json"
+    q.write_text(json.dumps({"name": "t", "profile": "p", "llm": llm}))
+    cfg = load_provider_file(q)
+    assert cfg.embeddings_base_url == "" and cfg.systemone_base_url == ""
+
+
 def test_rr37_48_boolean_seats_refuse_non_booleans():
     """Red pre-fix: bool() coerced any truthy — `"json_mode": "false"`
     loaded as True with problems() empty."""
