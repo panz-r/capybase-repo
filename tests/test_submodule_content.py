@@ -626,3 +626,39 @@ def test_a_gitlink_path_that_is_not_utf8_keeps_its_bytes(tmp_path):
     sc._hide(sup, gitdir, path)
     exclude = (gitdir / "info" / "exclude").read_bytes()
     assert b"/" + raw + b"/" in exclude.splitlines()
+
+
+def test_a_marker_that_cannot_be_written_is_no_failed_write(
+        world, monkeypatch, tmp_path):
+    """The content is on disk and the hide rule is kept: the link is
+    populated. The marker's write-and-replace is the one step after it,
+    and an OSError there — a disk that fills between the checks — reached
+    the write leg's handler: the link was declined as "write failed",
+    left out of ``populated``, and the rounds loop ended before the
+    rebuild the landing had earned. The marker has no reader; its
+    failure is a note on the result."""
+    sup = world["sup"]
+    rounds_tree = tmp_path / "for-rounds"
+    shutil.copytree(sup, rounds_tree, symlinks=True)
+
+    def _no_space(gitdir, rel, sha):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sc, "_record", _no_space)
+    res = sc.populate(sup, world["links"], cache_dir=world["cache"],
+                      min_free_bytes=0, allow_local_urls=True)
+    assert sorted(res.populated) == ["ext/empty", "ext/fresh"]
+    assert res.declined == []
+    assert sorted(p for p, _why in res.marker_unwritten) == [
+        "ext/empty", "ext/fresh"]
+    assert (sup / "ext" / "fresh" / "README.md").read_text() == "lib readme\n"
+    # and the rounds loop rebuilds on what landed
+    out = sc.populate_rounds(
+        rounds_tree,
+        "CMake Error at CMakeLists.txt:59 (message):\n  Submodules are "
+        "not initialized.  Run\n\n  \tgit submodule update --init\n\n",
+        sc.read_gitlinks(rounds_tree), lambda: (True, "", ""),
+        cache_dir=world["cache"], min_free_bytes=0, allow_local_urls=True)
+    assert out.diag["rebuilt_ok"] is True
+    assert sorted(p for p, _why in out.diag["marker_unwritten"]) == [
+        "ext/empty", "ext/fresh"]

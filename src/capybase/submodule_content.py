@@ -109,6 +109,9 @@ class PopulateResult:
     #: (path, reason) — the link's content landed and it is populated;
     #: the links nested inside it could not be read
     nested_unreadable: list = field(default_factory=list)
+    #: (path, reason) — the link's content landed and it is populated;
+    #: the marker recording that could not be written
+    marker_unwritten: list = field(default_factory=list)
     skipped_members: int = 0
     tripwire: str = ""
     wall_s: float = 0.0
@@ -895,14 +898,24 @@ def populate(repo, links, *, cache_dir, watch=None,
                 continue
             landed = True
             written.append(lk.path)
-            _record(gitdir, lk.path, lk.sha)
-            # The content landed and is recorded: the link is populated.
+            # The content is the population: from here the link is
+            # populated, whatever becomes of its marker. The marker's
+            # write is the step after it, and has no reader — a disk that
+            # fills between the checks took it to the write leg's handler,
+            # which declined a written link as "write failed", left it out
+            # of the populated, and ended the rounds loop before the
+            # rebuild the landing had earned. Its failure is a note.
+            res.populated.append(lk.path)
+            try:
+                _record(gitdir, lk.path, lk.sha)
+            except (OSError, subprocess.SubprocessError) as exc:
+                res.marker_unwritten.append(
+                    (lk.path, f"{type(exc).__name__}: {str(exc)[:120]}"))
             # The scan of the links nested inside it is the next round's
             # input, and says nothing about this link — a failure there
             # is recorded on its own, and counted neither a failed write
             # nor an unpopulated link (the rounds loop rebuilds on what
             # landed).
-            res.populated.append(lk.path)
             try:
                 nested = _nested(cache, lk.sha, lk.path, lk.url)
             except (OSError, subprocess.SubprocessError) as exc:
@@ -945,7 +958,7 @@ def populate_rounds(repo, output: str, links, rebuild, *, cache_dir,
     out = RoundsOutcome()
     diag = {"trigger": "", "rounds": 0, "populated": 0, "declined": 0,
             "left_alone": 0, "paths": [], "declines": [], "left": [],
-            "nested_unreadable": [],
+            "nested_unreadable": [], "marker_unwritten": [],
             "skipped_members": 0, "rebuilt_ok": None, "wall_s": 0.0,
             "tripwire": ""}
     t0 = time.monotonic()
@@ -968,6 +981,9 @@ def populate_rounds(repo, output: str, links, rebuild, *, cache_dir,
         diag["nested_unreadable"] = (
             diag["nested_unreadable"]
             + [list(d) for d in res.nested_unreadable])[:6]
+        diag["marker_unwritten"] = (
+            diag["marker_unwritten"]
+            + [list(d) for d in res.marker_unwritten])[:6]
         diag["skipped_members"] += res.skipped_members
         if res.tripwire:
             diag["tripwire"] = res.tripwire
