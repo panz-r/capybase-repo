@@ -44,6 +44,18 @@ def test_rr57_87_cjk_bigrams_reach_the_memory():
     assert tokenize("def foo_bar():") == ["foo", "bar"]
 
 
+def test_a_lone_cjk_character_is_no_token():
+    """The fallback carried a branch for a run of one CJK character,
+    and the final filter drops every one-character token: the branch
+    could not produce a token. Bigrams alone are the law, so a run of
+    one character yields none."""
+    from capybase.memory.retriever import tokenize
+
+    assert tokenize("策") == []
+    assert tokenize("策略") == ["策略"]
+    assert tokenize("策略方") == ["策略", "略方"]
+
+
 def test_rr57_88_the_floor_respects_the_scale():
     from capybase.memory.retriever import (
         HybridRetriever,

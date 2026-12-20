@@ -119,16 +119,14 @@ def tokenize(text: str) -> list[str]:
     # separators, so a Chinese/Korean document tokenized to NOTHING
     # (only synthetic field names survived) and a CJK query returned
     # []: the row unreachable by its content forever, silently. CJK
-    # runs ride as bigrams (the lexical-grain compromise: single
-    # chars match too promiscuously, bigrams carry the shape).
+    # runs ride as bigrams alone (the lexical-grain compromise: single
+    # chars match too promiscuously, bigrams carry the shape — so a run
+    # of one character yields no token).
     for cjk_run in re.findall(
             r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+", text):
         joined = cjk_run.lower()
-        if len(joined) == 1:
-            raw_tokens.append(joined)
-        else:
-            raw_tokens.extend(joined[i:i + 2]
-                              for i in range(len(joined) - 1))
+        raw_tokens.extend(joined[i:i + 2]
+                          for i in range(len(joined) - 1))
     return [
         t
         for t in raw_tokens
