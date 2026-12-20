@@ -12266,13 +12266,13 @@ attach_brief_advisory(prompt, _brief, _budget)
             # from BOTH deterministic and LLM resolutions; applied to sibling
             # units with the same structural shape but different identifiers.
             self._step_pattern_cache: dict[str, list] = {}
-            # Unit-count-aware retry budget: scale down retries when a file has
-            # many units, so the total model-call count stays within the wall-
             # Split-file closure (EXTEND-86): the per-unit deterministic
             # closure reads this to know whether the file is split (and
             # cross-boundary additions need file-level derivation).
             self._units_by_path = {**(getattr(self, "_units_by_path", {})),
                                    path: units}
+            # Unit-count-aware retry budget: scale down retries when a file has
+            # many units, so the total model-call count stays within the wall-
             # time budget. With the default 2 retries (3 attempts), a 78-unit
             # file needs up to 234 calls — far over budget. Scaling to 0
             # retries (1 attempt) bounds it to 78 calls.

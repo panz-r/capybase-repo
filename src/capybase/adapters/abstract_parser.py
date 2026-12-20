@@ -3990,9 +3990,6 @@ def _emit_a_expression_body_units(
     for row, line in enumerate(lines):
         if row < len(_masked) and _masked[row]:
             continue  # a string/comment line — never a declaration
-        # Skip lines inside a string/comment heuristically — a ``fun`` inside a
-        # multi-line string would be a false positive. Best-effort: require the
-        # match to start at the line's first non-space token.
         for kind, pat in _A_EXPR_BODY_PATTERNS:
             m = pat.match(line)
             if not m:
