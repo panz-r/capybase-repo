@@ -224,6 +224,37 @@ def test_rr_n13_no_pre_comment_buffer_falls_back_to_current():
     assert orch._reloop_calls[0]["buffer"] == "POST-REOPEN"
 
 
+def test_an_in_enforcement_code_reopen_landing_moves_the_reloop_base():
+    """One enforcement can carry a code reopen and a comment
+    counterexample — ordinary for a multi-comment file, since claims are
+    routed per claim. The reopen's re-resolve lands inside the
+    enforcement and moves the buffer; the re-loop's base is computed
+    before the enforcement runs, so it still named the pre-comment code:
+    the case the caller's own fix was written for, one leg along. The
+    re-loop then reconciled from the pre-comment code, its result
+    overwrote the buffer, and the shipped text was the code the quorum
+    condemned with repaired comments on top — and the landed repair was
+    gone. Where the reopen landed, the base is the post-reopen buffer."""
+    from capybase.jury_enforce import CodeReopenOutcome
+    orch = _FakeOrch(reloop_result="ADOPTED")
+    resolved_from = []
+    orch._resolve_comment_contract_conflicts = (
+        lambda path, buffer, accepted, units, language, requests:
+        resolved_from.append(buffer) or "POST-REOPEN")
+    reopen = CodeReopenOutcome(
+        route="code_reopen", claim_id="c2", lineage_id="LC2",
+        effective_verdict="contradicted", reason="the witness failed",
+        contract_text="the invariant", anchor_symbol="f")
+    out = orch._apply_jury_enforcement(
+        "f.py", "PRE-COMMENT-CODE", [], [], "python", "orig",
+        [reopen, _counterexample_outcome()],
+        pre_comment_buffer="PRE-COMMENT-CODE",
+    )
+    assert resolved_from == ["PRE-COMMENT-CODE"]   # the reopen was asked
+    assert orch._reloop_calls[0]["buffer"] == "POST-REOPEN"
+    assert out == "ADOPTED"
+
+
 # ---------------------------------------------------------------------------
 # RR-N-61: the latch is STEP-scoped — the next step's reset clears it
 # ---------------------------------------------------------------------------

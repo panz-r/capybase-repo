@@ -973,6 +973,7 @@ class JuryPipelineMixin:
         #    guard, cloned — a human_review anywhere in the case is
         #    terminal (the latch below), and a full CEGIS re-entry must
         #    not run first on a case the latch already condemns.
+        reopen_landed = False
         if reopen_outcomes and not has_human_review:
             reopen_requests = [{
                 "lineage_id": o.lineage_id,
@@ -987,6 +988,7 @@ class JuryPipelineMixin:
             )
             if new_buffer is not None:
                 buffer = new_buffer
+                reopen_landed = True
             elif getattr(self.config.future,
                          "jury_human_review_blocks", True):
                 # RR38-79: the callee's None IS an escalation (its own
@@ -1028,9 +1030,15 @@ class JuryPipelineMixin:
             # jury just REJECTED, and re-reconciling on top of it inherits
             # its own damage. After a §10 code reopen the caller passes None
             # (the post-reopen buffer carries newer code; restarting from
-            # the pre-comment one would revert the code repair).
+            # the pre-comment one would revert the code repair). A code
+            # reopen that landed INSIDE this enforcement is the same
+            # case: its repair is in ``buffer`` now, and the base
+            # computed before the enforcement ran still names the
+            # pre-comment code — the re-loop's result overwrote the
+            # landed repair, and the quorum-condemned code shipped.
             reloop, reloop_outcome = self._jury_driven_comment_reloop(
-                path, pre_comment_buffer or buffer, accepted, units,
+                path, buffer if reopen_landed
+                else (pre_comment_buffer or buffer), accepted, units,
                 language, original, seeds, budget,
             )
             if reloop is not None:
