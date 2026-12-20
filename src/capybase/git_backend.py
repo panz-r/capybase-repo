@@ -107,6 +107,11 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
     A stream the capped reader cut is refused as ``_run_raw`` refuses it
     (``returncode`` 1, the refusal in ``stderr``, nothing in ``stdout``):
     the head of a blob must not read as the blob.
+
+    A command the wall killed answers as ``_run`` answers it, in bytes:
+    ``returncode`` -1, the captured head in ``stdout``, and
+    ``git command timed out`` over the captured ``stderr`` (the drain
+    is the bounded runner's own).
     """
     full_env = session_git_env()
     if env:
@@ -121,8 +126,7 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
         proc, expired = _run_bounded(
             cmd, timeout=wall, cwd=None, env=full_env, text=False)
         if expired:
-            return subprocess.CompletedProcess(
-                cmd, -1, stdout=b"", stderr=b"git command timed out")
+            return _wall_killed(cmd, proc.stdout, proc.stderr)
         # _run_raw's gate: the reader appends its marker only when it
         # discarded overflow, and holds each stream at the cap first, so
         # a cut stream is always longer than the cap. A short stream whose
@@ -139,9 +143,19 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
         return subprocess.run(
             cmd, capture_output=True, stdin=subprocess.DEVNULL,
             env=full_env, timeout=wall)
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(
-            cmd, -1, stdout=b"", stderr=b"git command timed out")
+    except subprocess.TimeoutExpired as exc:
+        return _wall_killed(cmd, exc.stdout, exc.stderr)
+
+
+def _wall_killed(cmd: list[str], out: "bytes | None",
+                 err: "bytes | None") -> "subprocess.CompletedProcess[bytes]":
+    """A command the wall killed: ``GitBackend._run``'s own form, in
+    bytes — ``returncode`` -1, the captured head in ``stdout``, and
+    ``git command timed out`` over the captured ``stderr``."""
+    err = err or b""
+    tail = (b"git command timed out\n" + err).strip() if err else (
+        b"git command timed out")
+    return subprocess.CompletedProcess(cmd, -1, stdout=out or b"", stderr=tail)
 
 
 #: the scratch-repo invariants, ONE spelling — five per-module

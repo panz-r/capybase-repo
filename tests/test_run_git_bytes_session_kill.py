@@ -116,6 +116,39 @@ def test_a_substituted_runner_still_receives_the_call(tmp_path, monkeypatch):
     assert kw["timeout"] == 3 and kw["stdin"] == subprocess.DEVNULL
 
 
+def test_a_wall_killed_command_keeps_the_head_it_printed(tmp_path):
+    """The text runner's own form on expiry: returncode -1, the captured
+    head in stdout, "git command timed out" over the captured stderr.
+    The bytes runner dropped the head — what a command printed before
+    the wall killed it is the only account of what it was doing."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    alias = ("!sh -c 'echo captured-head; echo half-written >&2; "
+             "exec sleep 30'")
+    r = run_git_bytes(str(repo), "-c", f"alias.probe={alias}", "probe",
+                      timeout=1)
+    assert r.returncode == -1
+    assert r.stdout == b"captured-head\n"
+    # _run's own form: the stderr tail is stripped, the head is as printed
+    assert r.stderr == b"git command timed out\nhalf-written"
+
+
+def test_a_substituted_runner_s_timeout_keeps_the_head_too(tmp_path, monkeypatch):
+    """The plain call's arm, when a test substitutes the runner: the
+    exception carries the head the same way."""
+    import capybase.git_backend as gb
+
+    def stalled(cmd, *a, **k):
+        raise subprocess.TimeoutExpired(
+            cmd, k.get("timeout") or 1, output=b"head", stderr=b"tail")
+
+    monkeypatch.setattr(gb.subprocess, "run", stalled)
+    r = gb.run_git_bytes(str(tmp_path), "status", timeout=3)
+    assert (r.returncode, r.stdout, r.stderr) == (
+        -1, b"head", b"git command timed out\ntail")
+
+
 def test_a_healthy_command_is_unchanged(tmp_path):
     repo = tmp_path / "r"
     repo.mkdir()
