@@ -405,6 +405,9 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # engagement telemetry, not a funnel stage
         "decomposed_resolve_declined",  # M12-6: the observable decline
         # (the delete-vs-rewrite shapes name themselves here)
+        "decomposed_component_declined",  # one component's merge ask
+        # declining inside a decomposition — admission telemetry, like
+        # the resolve's own decline above; the surface is the case row
         "whole_side_repair_declined",
         "series_choice_point_retained",  # S30-72: the M13-9 retention
         # law's first orchestrator seat — adoption telemetry, not a
