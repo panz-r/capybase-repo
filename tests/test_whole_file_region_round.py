@@ -254,3 +254,59 @@ def test_echoed_prefixes_strip_only_on_the_echo_signature():
     out2 = _round(fake2, _accepted(unit, _base()), [_Fail(_ERR)])
     assert out2 is not None
     assert out2[0][1].resolved_text.split("\n")[0] == "2023: value 0"
+
+
+def _declines(fake):
+    return [p["reason"] for n, p in fake.journal.events
+            if n == "whole_file_region_round_declined"]
+
+
+def test_every_decline_of_the_round_leaves_a_journal_line():
+    """A spent model call's verdict must not vanish: each arm that
+    returns None journals the round's decline with its reason."""
+    unit = _unit()
+    shapes = [
+        ("no file:line", _FakeOrch(response=_json(_FIXED_WINDOW)),
+         _accepted(unit, _base()), [_Fail("cargo check: 7 new error(s)")],
+         "no failure carries a usable line"),
+        ("small base", _FakeOrch(response=_json(_FIXED_WINDOW)),
+         _accepted(unit, _base(30)), [_Fail(_ERR)],
+         "small file"),
+        ("endpoint failure", _FakeOrch(error=RuntimeError("down")),
+         _accepted(unit, _base()), [_Fail(_ERR)],
+         "model call failed: RuntimeError: down"),
+        ("empty text", _FakeOrch(response="   "),
+         _accepted(unit, _base()), [_Fail(_ERR)],
+         "no text"),
+        ("not json", _FakeOrch(response="not json at all {{{"),
+         _accepted(unit, _base()), [_Fail(_ERR)],
+         "not JSON"),
+        ("empty resolved_text", _FakeOrch(response='{"resolved_text": ""}'),
+         _accepted(unit, _base()), [_Fail(_ERR)],
+         "resolved_text was empty"),
+        ("region shape", _FakeOrch(response=_json("\n".join(["x"] * 3))),
+         _accepted(unit, _base()), [_Fail(_ERR)],
+         "not a region fix"),
+        ("markers", _FakeOrch(response=_json("<<<<<<< HEAD\n" + _FIXED_WINDOW)),
+         _accepted(unit, _base()), [_Fail(_ERR)],
+         "conflict markers"),
+    ]
+    for label, fake, acc, failures, reason in shapes:
+        assert _round(fake, acc, failures) is None, label
+        got = _declines(fake)
+        assert len(got) == 1, (label, got)
+        assert reason in got[0], (label, got[0])
+        payload = [p for n, p in fake.journal.events
+                   if n == "whole_file_region_round_declined"][0]
+        assert payload["path"] == "src/big.rs"
+    # a passed wall: declined before any buffer is built
+    import time
+    fake = _FakeOrch(response=_json(_FIXED_WINDOW))
+    assert Orchestrator._whole_file_region_round(
+        fake, "src/big.rs", "", _accepted(unit, _base()), [_Fail(_ERR)],
+        0, wall_deadline=time.monotonic() - 1) is None
+    assert _declines(fake) == ["past the wall deadline"]
+    # a successful round journals no decline
+    fake = _FakeOrch(response=_json(_FIXED_WINDOW))
+    assert _round(fake, _accepted(unit, _base()), [_Fail(_ERR)]) is not None
+    assert _declines(fake) == []

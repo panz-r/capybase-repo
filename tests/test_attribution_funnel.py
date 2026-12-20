@@ -428,6 +428,10 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "context_merge_region_ids_dropped",  # the over-answer's named
         # drop (ids beyond the shown regions): the merge proceeds, the
         # landing surfaces through context_merge_applied
+        "whole_file_region_round_declined",  # the region repair round's
+        # decline — the caller falls back to its legacy path, so the
+        # outcome surfaces through the ship gate and the case row, not a
+        # funnel stage
         "repair_seed_declined",  # S30-195: the repair's seed-routing
         # decline (out-of-region failures) — the context-merge owns the
         # failure downstream; admission telemetry, not a funnel stage

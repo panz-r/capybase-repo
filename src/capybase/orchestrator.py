@@ -20415,19 +20415,31 @@ attach_brief_advisory(
         """
         from capybase.conflict_model import CandidateResolution as _CR
 
+        def _decline(reason: str) -> None:
+            """Journal the round's decline: a spent model call's verdict
+            must not vanish because its arm returns None."""
+            self.journal.emit(
+                "whole_file_region_round_declined",
+                {"path": path, "reason": reason, "error_line": err_line},
+                step_index=self.step, path=path,
+            )
+
+        err_line: int | None = None
         if wall_deadline is not None and self._wall_active_now() > wall_deadline:
+            _decline("past the wall deadline")
             return None
         try:
             base = _resolved_buffer(original, accepted)
         except Exception:  # noqa: BLE001 — splice may fail on bad spans
+            _decline("the composed buffer could not be built")
             return None
         lines = (base or "").split("\n")
         if len(lines) < 40:
+            _decline("small file: the legacy whole-file frame is coherent")
             return None  # small file: the legacy whole-file frame is coherent
         # The failures' line numbers are in composed-buffer coordinates;
         # post-S31F-1 the buffer is never a fragment, so they are the
         # base's own coordinates.
-        err_line = None
         err_msgs: list[str] = []
         for f in failures:
             msg = getattr(f, "message", "") or ""
@@ -20461,6 +20473,7 @@ attach_brief_advisory(
                 continue
             break
         if err_line is None or not 1 <= err_line <= len(lines):
+            _decline("no failure carries a usable line in this file")
             return None
         idx = err_line - 1
         # TRIAL-R44 IC18: the window follows the brace depth when the
@@ -20538,14 +20551,17 @@ attach_brief_advisory(
         _ask = window_ask(self, prompt, seat="whole_file_region_round",
                           path=path)
         if _ask is None:
+            _decline("the prompt did not fit the window")
             return None
         try:
             resp = round_complete(self, prompt, key=_wf_unit_id,
                                   json_mode=True, max_tokens=_ask)
-        except Exception:  # noqa: BLE001 — endpoint failure → legacy path
+        except Exception as exc:  # noqa: BLE001 — endpoint failure → legacy path
+            _decline(f"model call failed: {exc_text(exc, 160)}")
             return None
         raw = (getattr(resp, "text", "") or "").strip()
         if not raw:
+            _decline("the model returned no text")
             return None
         answer = None
         try:
@@ -20558,8 +20574,10 @@ attach_brief_advisory(
                 answer = (_json_wf.loads(_rj_wf(raw))
                           .get("resolved_text") or "").strip("\n")
             except Exception:  # noqa: BLE001
+                _decline("the answer was not JSON with a resolved_text")
                 return None
         if not answer:
+            _decline("the answer's resolved_text was empty")
             return None
         ans_lines = answer.split("\n")
         # Strip echoed line-number prefixes ONLY when the answer's
@@ -20594,6 +20612,7 @@ attach_brief_advisory(
         else:
             if abs(len(ans_lines) - len(excerpt)) > max(
                     12, len(excerpt) // 2):
+                _decline("the answer's shape is not a region fix")
                 return None  # grossly different shape — not a region fix
             new_buffer = "\n".join(
                 lines[:win_start] + ans_lines + lines[win_end:])
@@ -20601,11 +20620,13 @@ attach_brief_advisory(
         from capybase.adapters.parsers import normalize_model_nbsp
         new_buffer = normalize_model_nbsp(new_buffer, original)
         if "<<<<<<<" in new_buffer or ">>>>>>>" in new_buffer:
+            _decline("the spliced buffer still carries conflict markers")
             return None
         unit, _old_cand = accepted[fault_idx]
         lang = unit.language
         if lang in ("c", "cpp", "c++", "rust", "java") \
                 and not _braces_balanced(new_buffer, lang):
+            _decline("the spliced buffer's braces are unbalanced")
             return None
         wf_unit = unit.model_copy(
             update={"marker_span": None, "unit_kind": "whole_file"})
