@@ -1277,3 +1277,41 @@ def test_lifetime_review_line_start_quote_not_digit_separator():
     cpp = "int n = 1'000'000;\nint m = 0x1'f;\n"
     # (the trailing newline splits to a third empty line)
     assert _delimiter_depth_profile(cpp, "cpp") == [(0, 0, 0)] * 3
+
+
+def test_a_block_inside_a_larger_file_fragments_its_own_base():
+    """The parent's ``base`` is the whole file's, and for a marker unit
+    its entity count is the file's where the sides' count the block's.
+    The count gate then never matched for a block inside a larger file:
+    the base fell to the empty fallback and every symmetric sub-unit
+    shipped with base ``""`` — a fragment where one side had conceded to
+    base read as two competing additions, and the three-way rules all
+    declined. The block's own base rides the same unit
+    (``marker_base_text``); read at the count gate, an honest match
+    fragments the base in parallel and an honest mismatch stays add/add."""
+    worktree, span, cur, rep = _two_func_block()
+    own_base = "\n".join([
+        "int func_a(int x) {",
+        "    return x + 1;",
+        "}",
+        "",
+        "int func_b(int y) {",
+        "    return y * 2;",
+        "}",
+    ])
+    file_base = ("\n".join(["#include <stdio.h>",
+                            "int outside(void) { return 0; }", ""])
+                 + own_base + "\nstatic int tail = 0;\n")
+    parent = _make_unit(worktree, span, cur, rep, base_text=file_base)
+    parent.marker_base_text = own_base
+    subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=3)
+    assert len(subs) == 2
+    assert "int func_a" in subs[0].base.text
+    assert "int func_b" in subs[1].base.text
+    assert "outside" not in "".join(s.base.text for s in subs)
+    # an honest mismatch stays add/add: a base of another entity count
+    parent2 = _make_unit(worktree, span, cur, rep, base_text=file_base)
+    parent2.marker_base_text = own_base + "\nint extra(void) { return 3; }\n"
+    subs2 = _split_unit_at_entities(
+        parent2, min_region_lines=8, min_sub_lines=3)
+    assert [s.base.text for s in subs2] == ["", ""]

@@ -1046,6 +1046,18 @@ def _compute_parent_deletion_meta(unit: ConflictUnit) -> dict:
 
 
 
+def _own_base_text(unit: ConflictUnit) -> str:
+    """The base a marker unit's sides are read against: the block's own
+    base interior where the unit carries one (``marker_base_text``, the
+    diff3 section), else the file's — a whole-file unit, or a merge-style
+    marker that records no interior. The file's base counts the file's
+    entities where the sides count the block's; the count gates that
+    fragment a base in parallel compare the two, and against the file's
+    they never matched for a block inside a larger file."""
+    return (getattr(unit, "marker_base_text", "") or ""
+            or (unit.base.text or ""))
+
+
 def _try_member_split_decline(
     unit: ConflictUnit, cur_text: str, rep_text: str, lang: str,
 ) -> list[ConflictUnit] | None:
@@ -1113,7 +1125,7 @@ def _try_member_split_decline(
     cur_chunks += [""] * (n - len(cur_chunks))
     rep_chunks += [""] * (n - len(rep_chunks))
     base_chunks = _fragment_base(
-        unit.base.text or "", lang, n, cur_pts, rep_pts,
+        _own_base_text(unit), lang, n, cur_pts, rep_pts,
         bool(cur_pts), bool(rep_pts),
     )
     base_chunks += [""] * (n - len(base_chunks))
@@ -1414,7 +1426,7 @@ def _split_unit_at_entities(
     # model's whole-block keep/drop could only resurrect or lose code.
     # Absorption never crosses that line.
     _barrier = None
-    _base_txt = unit.base.text or ""
+    _base_txt = _own_base_text(unit)
     if (_base_txt.strip() and bool(cur_pts) != bool(rep_pts)
             and _other_side_defines_none(
                 rep_text if cur_pts else cur_text, lang,
@@ -1485,7 +1497,10 @@ def _split_unit_at_entities(
     # DECIDER side's sizes; the base has no faithful regrouping
     # there) — conservative, and not the victim class.
     base_kept = None
-    _base_txt = unit.base.text or ""
+    # the block's own base where the unit carries one: the count gate
+    # below compares the base's entity count with the sides', and the
+    # file's is the file's
+    _base_txt = _own_base_text(unit)
     if (not _packed and _base_txt.strip()
             and len(cur_pts) == len(rep_pts)):
         _base_pts = _side_entity_split_points(_base_txt, lang)
@@ -1509,7 +1524,7 @@ def _split_unit_at_entities(
                     base_kept = None
     if base_kept is None:
         base_kept = _fragment_base(
-            unit.base.text or "", lang, n_subs, cur_pts, rep_pts,
+            _base_txt, lang, n_subs, cur_pts, rep_pts,
             cur_has_struct, rep_has_struct)
     parent_meta_extra: dict = {}
     # TRIAL-R39 (D): a lopsided split whose other side is EMPTY keys every
