@@ -794,6 +794,58 @@ def test_comment_pass_raw_complete_carries_max_tokens_floor(repo):
     assert recorded["max_tokens"] >= 2048
 
 
+def test_a_raised_fast_path_apply_leaves_a_journal_line(repo, monkeypatch):
+    """The comment pass's fast path journals its successful apply; a
+    raised apply fell through a bare pass, so no line said the frontier
+    went unapplied and the pass went on from it."""
+    from types import SimpleNamespace as NS
+
+    import capybase.comment_reconciler as cr
+    from capybase.config import Config
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.orchestrator import Orchestrator
+
+    def _explode(*_a, **_k):
+        raise RuntimeError("apply exploded")
+
+    monkeypatch.setattr(
+        cr, "select_comment_frontier_with_fast_paths",
+        lambda ledger, **_kw: NS(
+            entries=[], fast_path_actions=[NS(operation="delete")]))
+    monkeypatch.setattr(cr, "apply_comment_plan", _explode)
+    monkeypatch.setattr(
+        cr, "run_comment_cegis",
+        lambda **kw: NS(events=[], trace=None, succeeded=True, skipped=True,
+                        final_plan=NS(actions=[]), last_feedback=[],
+                        attempts_made=0, buffer=kw.get("buffer", "")))
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_snapshots = False
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="f.py", language="python",
+        unit_id="f.py:0", marker_span=(1, 5),
+        base=ConflictSide(label="BASE", text="def f():\n    # old\n    return 1\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="def f():\n    # current\n    return 1\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="def f():\n    # replayed\n    return 1\n"),
+        original_worktree_text=(
+            "def f():\n<<<<<<< HEAD\n    # current\n=======\n"
+            "    # replayed\n>>>>>>> branch\n    return 1\n"),
+    )
+    out = orch._run_comment_pass(
+        "f.py", unit.original_worktree_text, [],
+        unit.original_worktree_text, [unit], "python",
+    )
+    assert out is not None and out.succeeded     # the pass went on
+    evs = [e.payload for e in orch.journal.read_events()
+           if e.event_type == "comment_fast_path_failed"]
+    assert len(evs) == 1, [e.event_type for e in orch.journal.read_events()]
+    assert "RuntimeError" in evs[0]["error"]
+    assert "apply exploded" in evs[0]["error"]
+
+
 def test_prompt_seals_repo_text_and_redacts_markers():
     """S30-120: THE COMMENT-PASS BELT (the P2 sweep, surface b) —
     the resolved file and the comment variants are repo-derived:

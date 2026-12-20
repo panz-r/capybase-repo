@@ -386,8 +386,14 @@ class JuryPipelineMixin:
                      "skipped": len(_fp_skipped)},
                     step_index=self.step, path=path,
                 )
-            except Exception:  # noqa: BLE001 — fast-path failure is advisory
-                pass
+            except Exception as exc:  # noqa: BLE001 — fast-path failure is advisory
+                # advisory, and said: the frontier's fast-path actions
+                # stand unapplied, and the pass goes on from it
+                self.journal.emit(
+                    "comment_fast_path_failed",
+                    {"error": f"{type(exc).__name__}: {exc_text(exc, 160)}"},
+                    step_index=self.step, path=path,
+                )
             else:
                 # RR57-71, re-classified by RR58-25: probe-proven
                 # UNREACHABLE at this seat (fast-path applies are
