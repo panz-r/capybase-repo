@@ -284,7 +284,6 @@ def _subsumption_adjudication_prompt(
     ``delta``: a precomputed classify_loser_delta result (the caller
     journals its summary).
     """
-    import difflib as _difflib
     from capybase.subsumption_evidence import classify_loser_delta
 
     if delta is None:
@@ -292,18 +291,7 @@ def _subsumption_adjudication_prompt(
                                      tree=tree, language=language, path=path)
 
     def _clip_diff(side_text: str) -> str:
-        lines = _difflib.unified_diff(
-            base_text.splitlines(), side_text.splitlines(), lineterm="", n=2)
-        body = list(lines)[2:]  # drop ---/+++ headers
-        if not body and base_text != side_text:
-            # RR57-68: splitlines is blind to terminators — an
-            # EOL-only change must not render as an EMPTY arm
-            return _eol_only_arm(base_text, side_text)
-        if len(body) <= max_diff_lines:
-            return _fence_safe("\n".join(body))
-        return _fence_safe(
-            "\n".join(body[:max_diff_lines])
-            + f"\n... ({len(body) - max_diff_lines} more diff lines truncated)")
+        return _clip_side_diff(base_text, side_text, max_diff_lines)
 
     lang = (language or "").strip()
     # The churn winner is nearly always current (upstream rewrite), but the

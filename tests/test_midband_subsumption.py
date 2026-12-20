@@ -120,6 +120,22 @@ def test_prompt_clips_oversized_diffs():
     assert "more diff lines truncated" in p
 
 
+def test_the_subsumption_prompt_clips_through_the_shared_clipper():
+    """The prompt carried a body-for-body copy of the side-diff clipper,
+    so the EOL arm and the fence law each had to be applied twice. Each
+    arm of the prompt is the shared clipper's own text now."""
+    from capybase.adjudication_prompts import (
+        _clip_side_diff, _subsumption_adjudication_prompt)
+
+    base = "\n".join(f"l{i}" for i in range(500)) + "\n"
+    winner = "\n".join(f"w{i}" if i % 2 else f"l{i}" for i in range(500)) + "\n"
+    loser = base.replace("\n", "\r\n")           # an EOL-only change
+    p = _subsumption_adjudication_prompt(
+        "f.c", "c", base, "current", winner, loser, max_diff_lines=50)
+    assert _clip_side_diff(base, winner, 50) in p    # clipped
+    assert _clip_side_diff(base, loser) in p         # the EOL arm
+
+
 # ---------------------------------------------------------------------------
 # _adjudicate_subsumption — verdict parsing (stub orchestrator, fake engine)
 # ---------------------------------------------------------------------------
