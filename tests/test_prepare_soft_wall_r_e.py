@@ -120,10 +120,20 @@ def test_prepare_loop_rides_the_trial_row_at_the_choke_point():
     clean = mod._stamp_prepare_loop(mod.CaseResult(
         id="case-y", language="c", dataset="php-history"))
     assert clean.prepare_loop is False
-    # WIRING: the choke point exists and every row passes through it
+    # WIRING: the choke point exists and every row passes through it. The
+    # execution seat hands the stamp to the registration that reads the
+    # cgroup's OOM counter around the case; the registration stamps
+    # whatever row the case returned, before any return of it.
     src = Path(mod.__file__).read_text()
     assert "def _execute_case_once()" in src
-    assert "_stamp_prepare_loop(_r)" in src
+    _exec = src.split("def _execute_case() -> CaseResult:", 1)[1].split(
+        "def _verdict_for", 1)[0]
+    assert "stamp=_stamp_prepare_loop" in _exec
+    assert "_execute_case_once()" not in _exec, (
+        "the case runs through the registration, and nowhere else")
+    _reg = src.split("def _with_oom_registration(", 1)[1].split("\ndef ", 1)[0]
+    assert _reg.index("row = run()") < _reg.index("stamp(row)") < _reg.index(
+        "return row")
     _row_fn = src.split("def _stamp_row", 1)[1].split(
         "def _stamp_prepare_loop", 1)[0]
     assert "res.prepare_loop" not in _row_fn, (
