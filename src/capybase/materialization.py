@@ -51,6 +51,27 @@ LEGACY_FLATTENED = "legacy_flattened"
 UNMERGED_XY_CODES = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
 
 
+def _status_records(stdout: bytes):
+    """The records of a ``status --porcelain -z`` output, ``(XY, path)``
+    in order — ONE walk of the record grammar for both readers. A
+    rename's ORIG_PATH rides as a second NUL token, a CONTINUATION of
+    its record and never its own; it is stepped over. A flat read over
+    every token took such a tail for a record whenever its first two
+    characters spelled an unmerged code."""
+    tokens = stdout.split(b"\0")
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if not tok:
+            continue
+        xy = tok[0:2].decode("ascii", "replace")
+        if "R" in xy:
+            i += 1
+            continue
+        yield xy, tok[3:].decode("utf-8", "surrogateescape")
+
+
 @dataclass
 class AnchorCheck:
     """The repository-identity check over the case's anchors."""
@@ -419,22 +440,9 @@ def _resolve_sibling_conflicts(target_repo, merge_sha: str,
                        env=plumbing_env())
     if st.returncode != 0:
         return resolutions
-    tokens = st.stdout.split(b"\0")
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        i += 1
-        if not tok:
-            continue
-        xy = tok[0:2].decode("ascii", "replace")
-        if "R" in xy:
-            # the rename's ORIG_PATH rides as a second NUL token — a
-            # CONTINUATION of this record, never its own
-            i += 1
-            continue
+    for xy, p in _status_records(st.stdout):
         if xy not in UNMERGED_XY_CODES:
             continue
-        p = tok[3:].decode("utf-8", "surrogateescape")
         if not p or p == conflict_path:
             continue
         blob = run_git_bytes(
@@ -651,19 +659,16 @@ def materialize_series_context(source_repo, merge_sha: str,
                 # fallback for exactly that class; and the return
                 # code is CHECKED like the twin's (a timed-out
                 # status — rc −1, empty output — read "not
-                # conflicted" too).
+                # conflicted" too). The records are read through the
+                # twin's walk: a rename's continuation is no record.
                 from capybase.git_backend import run_git_bytes
                 st = run_git_bytes(target_repo,
                                    "-c", "rerere.enabled=false",
                                    "status", "--porcelain", "-z",
                                    env=plumbing_env())
-                conflicted = (
-                    st.returncode == 0 and any(
-                        tok[0:2].decode("ascii", "replace")
-                        in UNMERGED_XY_CODES
-                        and tok[3:].decode("utf-8", "surrogateescape")
-                        == conflict_path
-                        for tok in st.stdout.split(b"\0") if tok))
+                conflicted = st.returncode == 0 and any(
+                    xy in UNMERGED_XY_CODES and p == conflict_path
+                    for xy, p in _status_records(st.stdout))
                 if not conflicted:
                     result = MaterializationResult(
                         mode=LEGACY_FLATTENED,

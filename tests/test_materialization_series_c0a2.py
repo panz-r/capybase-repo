@@ -362,14 +362,10 @@ def test_the_wrong_path_reads_the_side_refusal(tmp_path):
     assert "sides cannot be assigned" in result.reason
 
 
-def test_the_delete_class_materializes(tmp_path):
-    """THE S30-78b LOCKOUT FIX: the delete-vs-rewrite corpus class
-    — a DELETED side's Case text IS empty, the deleted parent's
-    `show` fails, and the modify/delete rebase conflict carries NO
-    markers (the file sits in a conflicted porcelain state). All
-    three gates now pass it: the sides assign (upstream = the
-    editor, topic = the deleter), the rebase conflicts in state,
-    and the mode reads SERIES_CONTEXT."""
+def _delete_class_source(tmp_path):
+    """A source whose merge resolved a modify/delete conflict by keeping
+    the deletion: replaying it stops the rebase in the conflicted state
+    with NO markers at the case path."""
     repo = Path(tempfile.mkdtemp(prefix="c0a2-del-",
                                  dir=str(tmp_path)))
     _git(repo, "init", "-q", "-b", "main")
@@ -393,7 +389,18 @@ def test_the_delete_class_materializes(tmp_path):
     _git(repo, "rm", "-q", "a.py")     # resolve: keep deleted
     _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
          "commit", "-qm", "merge resolved")
-    merge_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_the_delete_class_materializes(tmp_path):
+    """THE S30-78b LOCKOUT FIX: the delete-vs-rewrite corpus class
+    — a DELETED side's Case text IS empty, the deleted parent's
+    `show` fails, and the modify/delete rebase conflict carries NO
+    markers (the file sits in a conflicted porcelain state). All
+    three gates now pass it: the sides assign (upstream = the
+    editor, topic = the deleter), the rebase conflicts in state,
+    and the mode reads SERIES_CONTEXT."""
+    repo, merge_sha = _delete_class_source(tmp_path)
 
     from capybase.materialization import verify_anchor
     check = verify_anchor(
@@ -410,6 +417,57 @@ def test_the_delete_class_materializes(tmp_path):
         replayed_text="")
     assert result.mode == SERIES_CONTEXT
     assert (target / ".git" / "rebase-merge").exists()
+
+
+def _status_saying(monkeypatch, porcelain: bytes):
+    """Make every porcelain status in the materializer answer
+    ``porcelain`` (NUL-separated records); every other git call runs."""
+    from types import SimpleNamespace
+
+    import capybase.git_backend as gb
+
+    real = gb.run_git_bytes
+
+    def _run(cwd, *args, env=None, timeout=None):
+        if "status" in args:
+            return SimpleNamespace(returncode=0, stdout=porcelain,
+                                   stderr=b"")
+        return real(cwd, *args, env=env, timeout=timeout)
+
+    monkeypatch.setattr(gb, "run_git_bytes", _run)
+
+
+def test_a_rename_s_continuation_never_reads_as_the_case_path(
+        tmp_path, monkeypatch):
+    """The case-path filter read a flat ``any`` over every NUL token,
+    where its twin (the sibling-conflicts walk) steps over a rename's
+    ORIG_PATH continuation. A renamed file whose original path begins
+    with an unmerged code and carries the case path from its fourth
+    character — ``R  b.py\\0UUxa.py\\0`` for the case path ``a.py`` —
+    read as a conflicted ``a.py``: the materializer answered
+    SERIES_CONTEXT where its gate meant LEGACY_FLATTENED."""
+    repo, merge_sha = _delete_class_source(tmp_path)
+    rename_only = b"R  b.py\0UUxa.py\0"
+    _status_saying(monkeypatch, rename_only)
+    target = Path(tempfile.mkdtemp(prefix="c0a2-cont-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="")
+    assert result.mode == LEGACY_FLATTENED
+    assert "neither markers nor a conflicted status" in result.reason
+
+    # the control: a record of the case path itself still conflicts it
+    repo, merge_sha = _delete_class_source(tmp_path)
+    _status_saying(monkeypatch, rename_only + b"DU a.py\0")
+    target = Path(tempfile.mkdtemp(prefix="c0a2-cont2-tgt-",
+                                   dir=str(tmp_path))) / "r"
+    result = materialize_series_context(
+        repo, merge_sha, target, conflict_path="a.py",
+        current_text="def foo():\n    return 1\n",
+        replayed_text="")
+    assert result.mode == SERIES_CONTEXT, result.reason
 
 
 def test_a_post_build_refusal_leaves_no_target_behind(tmp_path):
