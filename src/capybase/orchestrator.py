@@ -32583,6 +32583,13 @@ attach_brief_advisory(prompt, _brief, _window)
           another door) left it standing, and a later step's failing
           validation of the same path could swap its own accepted merge
           for the previous step's.
+        - ``_context_owned_failure`` and ``_context_owned_failures``: the
+          context-owned-failure latch and the failure list that set it —
+          facts about ONE step's buffer. A later step at which the same
+          path conflicts again has new units and a new buffer; with the
+          latch standing, that step's context-merge leg was eligible on
+          a failure its own units owned, and was fed the previous
+          buffer's error lines when it had no live ones.
 
         Not here, because they are not the step's. The gate's own
         stashes (``_last_gate_cmd``, ``_last_attributed_merge_errors``
@@ -32602,6 +32609,8 @@ attach_brief_advisory(prompt, _brief, _window)
         self._jury_blocked_paths = set()
         self._pending_jury_degraded = []
         self._pending_inject_outcome = None
+        self._context_owned_failure = set()
+        self._context_owned_failures = {}
 
     def _capture_both_sides_for_step(self):
         """FU-PH15-1a: stage-2/stage-3 blobs for this step's unmerged

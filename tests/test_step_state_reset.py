@@ -62,3 +62,19 @@ def test_the_reset_names_every_stash_it_clears():
     assert cleared, "the method clears nothing"
     for name in cleared:
         assert f"``{name}``" in doc, f"{name} is cleared but not named"
+
+
+def test_the_context_owned_failure_latch_is_the_step_s():
+    """The context-owned-failure latch and its failure list are facts
+    about ONE step's buffer: there, every parseable failure line fell
+    outside every unit's composed range. A later stop at which the same
+    path conflicts again has new units and a new buffer. With the latch
+    standing, that stop's context-merge leg was eligible on a failure
+    its own units owned, and with no live hard failures it was fed the
+    previous stop's error lines."""
+    orch = NS(_context_owned_failure={"src/gen.c"},
+              _context_owned_failures={
+                  "src/gen.c": ["gen.c:9: error: a stale line"]})
+    Orchestrator._reset_step_state(orch)
+    assert orch._context_owned_failure == set()
+    assert orch._context_owned_failures == {}
