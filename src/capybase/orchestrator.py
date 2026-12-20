@@ -4088,6 +4088,21 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # Only marker-block units (whole-file units have no "side" to pick).
         if unit.marker_span is None:
             return None
+        # The probe file is this unit's one span spliced into the
+        # marker-laden file: every other block in it stays a raw
+        # conflict, so a gate fails for both sides alike — it cannot
+        # discriminate, and its diagnostics blame this unit's sides for
+        # the siblings' markers. Decline before any gate runs.
+        from capybase.adapters.parsers import parse_marker_blocks
+        try:
+            _blocks = len(parse_marker_blocks(unit.original_worktree_text or ""))
+        except ValueError:
+            _blocks = 1        # malformed nesting: the splice below reports it
+        if _blocks > 1:
+            self.journal.emit(
+                "test_gated_side_skipped", {"reason": "multi_unit_file"},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+            return None
         cur_text = unit.current.text or ""
         rep_text = unit.replayed.text or ""
         # Both sides must be non-empty (each is a standalone candidate) and differ

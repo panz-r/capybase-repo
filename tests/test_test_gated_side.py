@@ -210,3 +210,66 @@ def test_a_raise_inside_the_probe_window_restores_the_worktree(repo, monkeypatch
     with pytest.raises(RuntimeError):
         orch._try_test_gated_side(_probe_unit(repo))
     assert (repo / "app.py").read_bytes() == before
+
+
+def test_the_picker_declines_a_file_that_still_carries_other_blocks(
+        repo, monkeypatch):
+    """The picker's premise — write this unit's side and let the gate
+    discriminate — holds for a single-unit file. The splice covers one
+    span: with N units the probe file holds N-1 raw conflict blocks, and
+    a compile or test gate fails for both sides alike — two real gate
+    runs per unit that cannot discriminate, and diagnostics that blame
+    this unit's sides for the siblings' markers. The picker declines at
+    entry on such a file and says why."""
+    two_blocks = (
+        "<<<<<<< HEAD\n"
+        "PORT = 9090\n"
+        "=======\n"
+        "PORT = 7070\n"
+        ">>>>>>> feat\n"
+        "HOST = 'local'\n"
+        "<<<<<<< HEAD\n"
+        "RETRIES = 3\n"
+        "=======\n"
+        "RETRIES = 5\n"
+        ">>>>>>> feat\n")
+    (repo / "app.py").write_text(two_blocks)
+    orch = Orchestrator(_config(repo), repo=str(repo),
+                        out=lambda *_a, **_k: None)
+    lines = two_blocks.split("\n")
+    start = next(i for i, ln in enumerate(lines) if ln.startswith("<<<<<<<"))
+    end = next(i for i, ln in enumerate(lines) if ln.startswith(">>>>>>>"))
+    unit = ConflictUnit(
+        session_id="probe", step_index=1, path="app.py", language="python",
+        unit_id="app.py:1:0", unit_kind="text_marker_block",
+        marker_span=(start, end),
+        base=ConflictSide(label="BASE", text="PORT = 8080\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="PORT = 9090\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="PORT = 7070\n"),
+        original_worktree_text=two_blocks)
+    gates = {"n": 0}
+
+    def _counting_gate(*_a, **_k):
+        gates["n"] += 1
+        return True
+    monkeypatch.setattr(orch, "_run_tests", _counting_gate)
+    before = (repo / "app.py").read_bytes()
+
+    assert orch._try_test_gated_side(unit) is None
+    assert gates["n"] == 0                          # pre-fix: two runs
+    assert (repo / "app.py").read_bytes() == before
+    skipped = [e.payload for e in orch.journal.read_events()
+               if e.event_type == "test_gated_side_skipped"]
+    assert [p.get("reason") for p in skipped] == ["multi_unit_file"]
+
+    # a single-block file is still the picker's to probe
+    _make_value_conflict(repo)
+    orch = Orchestrator(_config(repo), repo=str(repo),
+                        out=lambda *_a, **_k: None)
+    outcome = orch._try_test_gated_side(_probe_unit(repo))
+    assert outcome is not None and outcome.accepted is not None
+    assert outcome.accepted.resolved_text == "PORT = 9090\n"
+    assert not [e for e in orch.journal.read_events()
+                if e.event_type == "test_gated_side_skipped"]
