@@ -175,7 +175,6 @@ class Cluster:
 
     members: list[CandidateResolution] = field(default_factory=list)
     normalized: str = ""
-    language: str | None = None
 
     @property
     def size(self) -> int:
@@ -235,7 +234,7 @@ def cluster(
     for cand in candidates:
         norm = normalize(cand.resolved_text, language)
         if norm not in buckets:
-            buckets[norm] = Cluster(normalized=norm, language=language)
+            buckets[norm] = Cluster(normalized=norm)
             order.append(norm)
         buckets[norm].members.append(cand)
     clusters = [buckets[k] for k in order]
