@@ -291,24 +291,24 @@ def _same_symbol_overlap(unit: "object") -> bool:
     the same ``def foo`` is harder than two disjoint edits even if they land on
     different lines. Computed from the signature sets of each side's *changes*
     vs base (so a side that merely kept an entity doesn't count).
+
+    The signal is the one set of names both sides changed. Whether the
+    sides' texts also differ around a name they both name is not asked:
+    two sides that add the same name with the same text (an add/add pair
+    over an empty base) carry the signal as two that rewrite it.
     """
     try:
         from capybase.resolution_engine import _extract_signatures
 
         base = _names(_extract_signatures(getattr(unit, "base").text or ""))
-        cur = getattr(unit, "current").text or ""
-        rep = getattr(unit, "replayed").text or ""
-        cur_names = _names(_extract_signatures(cur))
-        rep_names = _names(_extract_signatures(rep))
-        # An entity both sides TOUCH (present in their side but not in base, OR
-        # present in all three — i.e. both sides reference the same def). We care
-        # about the case where both sides' edits converge on one identifier.
+        cur_names = _names(_extract_signatures(
+            getattr(unit, "current").text or ""))
+        rep_names = _names(_extract_signatures(
+            getattr(unit, "replayed").text or ""))
+        # A name both sides TOUCH is one neither kept from the base.
         cur_changed = cur_names - base
         rep_changed = rep_names - base
-        return bool(cur_changed & rep_changed) or bool(
-            cur_names & rep_names & (cur_changed or rep_changed)
-            and _texts_differ_on(cur, rep, cur_names & rep_names)
-        )
+        return bool(cur_changed & rep_changed)
     except Exception:  # noqa: BLE001 - advisory signal
         return False
 
@@ -320,21 +320,6 @@ def _names(signatures: list[str]) -> set[str]:
         if ":" in s:
             out.add(s.split(":", 1)[1].strip())
     return out
-
-
-def _texts_differ_on(cur: str, rep: str, names: set[str]) -> bool:
-    """Whether cur and rep actually differ on the body of any shared ``names``.
-
-    Guards against flagging overlap when both sides merely *reference* the same
-    unchanged identifier (common base dependency) — only count it if at least
-    one shared name's surrounding text differs between the sides.
-    """
-    if not names:
-        return False
-    # Coarse: if the sides are textually identical, there's no overlap to worry
-    # about regardless of shared names. (A real per-symbol diff is overkill for
-    # a cheap pre-LLM signal.)
-    return cur.strip() != rep.strip()
 
 
 def _deterministically_mergeable(unit: "object") -> bool:

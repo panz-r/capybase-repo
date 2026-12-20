@@ -318,3 +318,23 @@ def test_rr20_03_add_add_shape_yields_the_overlap_signal():
                      current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="x"),
                      replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="y"),
                      original_worktree_text="")
+
+
+def test_the_symbol_overlap_is_the_one_set_both_sides_changed():
+    """The predicate's second disjunct could never decide on its own: a
+    name it admitted was already in the first's, since a name one side
+    changed is out of the base and a side that names it changed it too.
+    The predicate is the one set now — the names both sides changed."""
+    from capybase.classifier import _same_symbol_overlap
+
+    base = "def keep():\n    ...\n"
+    a_x = base + "\n\ndef a(x):\n    ...\n"
+    a_y = base + "\n\ndef a(y):\n    ...\n"
+    b_x = base + "\n\ndef b(x):\n    ...\n"
+    assert _same_symbol_overlap(_unit(base, a_x, a_y)) is True    # both on `a`
+    assert _same_symbol_overlap(_unit(base, a_x, b_x)) is False   # disjoint
+    assert _same_symbol_overlap(_unit(base, a_x, base)) is False  # one side only
+    # both sides ADDED the same name with the same text: the signal stands
+    # (the refinement that would ask whether their texts differ is unwired)
+    same = "def new():\n    ...\n"
+    assert _same_symbol_overlap(_unit("", same, same)) is True
