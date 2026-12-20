@@ -340,3 +340,38 @@ def test_rr40_13_crlf_relocation_is_byte_exact_and_journals_clean(
                and p.get("kind") == "storage_class_relocation"]
     assert applied and "\r" not in applied[-1]["declaration"]
     assert "\r" not in (out[0][1].explanation or "")
+
+
+def test_rr40_13_starvation_row_names_the_parsed_symbol(tmp_path, monkeypatch):
+    """The relocation rung writes the tree-absent starvation row too: the
+    injection class and the deletion rung's trigger both matched the
+    file. The row's ``injected_symbol`` is a symbol at every sibling
+    call; this rung handed it the relocated declaration's first forty
+    characters."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from tests.test_side_consistency_honesty_s30 import (
+        _cand, _decline_earlier_rungs, _gate_orch)
+    _decline_earlier_rungs(monkeypatch)
+    orch, _calls = _gate_orch(tmp_path, gate_passed=True)
+    buf = ("int outer(void) {\n    static int helper(void);\n"
+           "    return helper();\n}\nint helper(void) { return 1; }\n")
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="src/f.c", language="c",
+        conflict_type="UU", unit_id="u0", unit_kind="whole_file",
+        base=ConflictSide(label="BASE", text=buf),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=buf),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=buf),
+        original_worktree_text=buf, marker_span=None)
+    fails = [SimpleNamespace(message=(
+        "src/f.c:2:5: error: invalid storage class for function 'helper'")),
+        SimpleNamespace(message=(
+        "src/f.c:9:5: error: 'later_thing' was not declared in this scope"))]
+    out = orch._whole_file_repair(
+        "src/f.c", [(unit, _cand(buf))], buf, fails, deterministic_only=True)
+    assert [c.provenance for _u, c in out] == [
+        "deterministic_storage_class_relocation"]
+    starved = [p for e, p in orch.journal.events
+               if e == "tree_absent_starved_by_inject"]
+    assert len(starved) == 1, orch.journal.events
+    assert starved[0]["injected_symbol"] == "helper"
+    assert starved[0]["absent_symbol"] == "later_thing"

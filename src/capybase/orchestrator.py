@@ -19686,7 +19686,7 @@ attach_brief_advisory(
                                         _sc_msgs)
                                     self._stash_inject_outcome(path, unit.unit_id, _sm and _sm.group(1))
                                     self._journal_tree_absent_starvation(
-                                        failures, _decl[:40], path)
+                                        failures, _sm and _sm.group(1), path)
                                     return [(_sc_unit, _sc_cand)]
                     except Exception as _rung_exc:  # noqa: BLE001 — relocation is best-effort
                         try:
