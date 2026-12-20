@@ -13824,8 +13824,10 @@ def _locate_shadow_test(path: str, repo_root: str) -> tuple[str, str] | None:
       BLOCKING oracle (severity="error" legs, RR39-03; the advisory prose was the
       dead aspiration — RR51-07), running the full
       suite is the correct, robust choice — a regression anywhere is worth
-      surfacing before continuing a rebase. Returns ``None`` only when the repo
-      has no ``Cargo.toml`` (not a cargo project → no cargo tests).
+      surfacing before continuing a rebase. For a Rust file the result is
+      ``None`` only when the repo has no ``Cargo.toml`` (not a cargo
+      project → no cargo tests); for a Python file it is ``None`` whenever
+      ``tests/test_<stem>.py`` is absent.
 
     The Rust case never touches the filesystem for a test file (cargo resolves
     modules), so it returns a target even though no ``tests/`` entry exists.

@@ -259,6 +259,19 @@ def test_locate_shadow_test_ignores_non_python():
     assert _locate_shadow_test("config.rs", "/tmp") is None
 
 
+def test_locate_shadow_test_docstring_states_both_absent_laws():
+    """The docstring answered None "only when the repo has no
+    Cargo.toml" — the Rust branch's law alone. A Python file without
+    ``tests/test_<stem>.py`` answers None too (both pinned above)."""
+    from capybase.verification import _locate_shadow_test
+
+    doc = " ".join(_locate_shadow_test.__doc__.split())
+    assert ("for a Python file it is ``None`` whenever "
+            "``tests/test_<stem>.py`` is absent") in doc
+    assert ("For a Rust file the result is ``None`` only when the repo "
+            "has no ``Cargo.toml``") in doc
+
+
 # ---------------------------------------------------------------------------
 # RR57-69: the lsp_failed risk-routing pins are GONE with the
 # vocabulary — no emitter anywhere ever minted the kind (the LSP
