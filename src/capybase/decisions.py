@@ -47,6 +47,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import sys
 import time
 import urllib.error
@@ -429,6 +430,14 @@ class SystemOneClient:
         """``<base>/systemone`` — appended to the /v1 root, never replacing."""
         return self.config.base_url.rstrip("/") + SYSTEMONE_PATH
 
+    def _bearer(self) -> str:
+        """The key on the wire: the configured one, or the one the
+        configured ``api_key_env`` names. A configuration that gave the
+        variable's name alone sent every ask unauthenticated — ready, and
+        refused by a key-checking endpoint with nothing to say why."""
+        return self.config.api_key or os.environ.get(
+            self.config.api_key_env, "").strip()
+
     # --- the one public call ------------------------------------------
     def ask(self, question: DecisionQuestion,
             *, unit_key: str = "session") -> DecisionOutcome:
@@ -507,8 +516,9 @@ class SystemOneClient:
                 ok=False, error=ERR_MALFORMED_QUESTION,
                 error_detail=str(exc), question=question)
         headers = {"Content-Type": "application/json"}
-        if self.config.api_key:
-            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        _key = self._bearer()
+        if _key:
+            headers["Authorization"] = f"Bearer {_key}"
         url = self.endpoint()
 
         attempts = 0
@@ -679,8 +689,9 @@ class SystemOneClient:
         if len(wire) > DEFAULT_MAX_PACKET_TOTAL_CHARS:
             return None
         headers = {"Content-Type": "application/json"}
-        if self.config.api_key:
-            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        _key = self._bearer()
+        if _key:
+            headers["Authorization"] = f"Bearer {_key}"
         try:
             payload = self._transport(
                 self.endpoint(), wire, headers,

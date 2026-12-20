@@ -96,6 +96,38 @@ def _q(**kw) -> DecisionQuestion:
     return DecisionQuestion(**args)
 
 
+# --- the key on the wire -------------------------------------------------
+
+
+def test_the_key_named_by_api_key_env_rides_the_header(monkeypatch):
+    """``api_key_env`` names the variable the key is read from. The
+    configuration wrote the name and nothing at run time read it: a
+    configuration that gave the name alone sent every ask with no
+    Authorization header, and a key-checking endpoint refused each with
+    nothing to say why. The header carries the configured key, or the
+    variable's, on the single ask and on the batch."""
+    monkeypatch.setenv("CB_TEST_DECISION_KEY", "from-the-environment")
+    monkeypatch.delenv("CB_TEST_ABSENT_KEY", raising=False)
+    stub = StubTransport(payloads=[
+        {"choice": "a", "confidence": 0.9},
+        {"answers": {"q1": {"choice": "a"}, "q2": {"choice": "b"}}}])
+    named = _client(stub, api_key_env="CB_TEST_DECISION_KEY")
+    assert named.ask(_q()).ok
+    outcomes = named.ask_batch([_q(text="first"), _q(text="second")])
+    assert outcomes is not None and [o.ok for o in outcomes] == [True, True]
+    assert [c["headers"].get("Authorization") for c in stub.calls] == [
+        "Bearer from-the-environment"] * 2
+    # the configured key stands over the variable's
+    stub = StubTransport(payloads=[{"choice": "a"}])
+    _client(stub, api_key="literal",
+            api_key_env="CB_TEST_DECISION_KEY").ask(_q())
+    assert stub.calls[0]["headers"]["Authorization"] == "Bearer literal"
+    # a variable that names nothing sends no header
+    stub = StubTransport(payloads=[{"choice": "a"}])
+    _client(stub, api_key_env="CB_TEST_ABSENT_KEY").ask(_q())
+    assert "Authorization" not in stub.calls[0]["headers"]
+
+
 # --- provider resolution ------------------------------------------------
 
 def test_provider_file_systemone_section_parses(tmp_path):
