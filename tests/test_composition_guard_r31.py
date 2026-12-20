@@ -317,6 +317,14 @@ def test_r31_the_moved_bar_taxonomy_is_behavior_identical():
     assert bar is None
 
 
+def test_the_floor_bar_docstring_names_the_general_bar():
+    """The taxonomy's docstring stated a 0.90 bar for every other
+    candidate; the body's general bar, pinned just above, is 0.70."""
+    doc = " ".join((scaffold_floor_bars.__doc__ or "").split())
+    assert "The general bar, 0.70, stands for every other candidate" in doc
+    assert "0.90" not in doc
+
+
 # -- R32-F2: the intent-contradiction consult ------------------------------
 
 from types import SimpleNamespace  # noqa: E402

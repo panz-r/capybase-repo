@@ -94,7 +94,7 @@ def scaffold_floor_bars(accepted) -> tuple[float | None, bool]:
     overrides the adjudication with a rule blind to it). The
     alien bar keeps the floor's founding class (gutted
     buffers, ~0.0 share) protected for these takes too.
-    (3) The 0.90 bar stands unchanged for every other
+    (3) The general bar, 0.70, stands for every other
     candidate — sqlite-0103's tree_absent class and all
     model candidates keep the full floor.
     """
