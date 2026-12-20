@@ -5476,8 +5476,15 @@ def _verdict_chain(r: "CaseResult") -> str:
         # authority for its own poisoned environment; the harness build
         # can. Order: ahead of the UNVERIFIED doors — a passing harness
         # build is stronger evidence than either undecidable signal.
+        # The premise is a build that PASSED the shipped buffer: the
+        # row's own record of the gate its text faced (build_state),
+        # never the scoring mark. For a Rust row, a C build that could
+        # not run and a conflict with no compile step, ``compiles`` is a
+        # brace balance or a formality — and a Rust row whose text failed
+        # the registered gate read PASS here, under this door's reason.
         if (_SHIP_GATE_READ
-                and r.compiles and r.marker_free
+                and getattr(r, "build_state", "") == "pass"
+                and r.marker_free
                 and (r.matches_oracle or 0.0) >= PASS_THRESHOLD
                 # S28-368 review: the fresh-gate read must not preempt the
                 # GU evidence — when the ORACLE fails the same gate

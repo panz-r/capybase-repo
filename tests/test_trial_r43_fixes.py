@@ -102,9 +102,12 @@ _LE = _load("_r43_live_eval", "scripts/live_eval_realworld.py")
 
 
 def _escalated_row(**kw):
+    # the row the scoring tail writes for a build that PASSED: the scoring
+    # mark and the shipped text's own gate agree
     r = _LE.CaseResult(id="x", language="cpp", dataset="d")
     r.escalated = True
     r.compiles, r.marker_free, r.matches_oracle = True, True, 0.97
+    r.compiles_scope, r.build_state = "c_build", "pass"
     for k, v in kw.items():
         setattr(r, k, v)
     return r
@@ -114,10 +117,11 @@ def test_ic1_an_excused_build_never_relabels_an_escalation(monkeypatch):
     # duckdb-0052 (link-only: the side fallback's DELETED definitions)
     # and duckdb-0127/0130 (sibling-only: the build died in the parser
     # unity before the conflict TU) — three correct escalations of wrong
-    # merges that the S28-253 door read as PASS
+    # merges that the S28-253 door read as PASS. An excused build is
+    # recorded as a failure of the shipped text's gate.
     monkeypatch.setattr(_LE, "_SHIP_GATE_READ", True)
     for excuse in ("link_only", "sibling_only"):
-        r = _escalated_row(compiles_excused=excuse)
+        r = _escalated_row(compiles_excused=excuse, build_state="fail")
         assert _LE._verdict_chain(r) != "PASS", excuse
     # control: the fmt-0003 shape — a build that PASSED still relabels
     r = _escalated_row(compiles_excused=None)

@@ -140,20 +140,49 @@ def test_fresh_gate_read_flips_a_harness_proven_ship():
     sim >= PASS — the row reads on the fresh gate."""
     _M._SHIP_GATE_READ = True
     try:
-        r = _row(compiles=True, marker_free=True, matches_oracle=0.995)
+        r = _row(compiles=True, marker_free=True, matches_oracle=0.995,
+                 compiles_scope="c_build", build_state="pass")
         assert _M._verdict_chain(r) == "PASS"
         assert "fresh-gate read" in (r.reason or "")
         # below the PASS bar the escalation stands (honest evidence)
-        r_low = _row(compiles=True, marker_free=True, matches_oracle=0.80)
+        r_low = _row(compiles=True, marker_free=True, matches_oracle=0.80,
+                     compiles_scope="c_build", build_state="pass")
         assert _M._verdict_chain(r_low) == "ESCALATE"
         # a failing gate is not a fresh pass — the escalation stands
-        r_fail = _row(compiles=False, marker_free=True, matches_oracle=0.995)
+        r_fail = _row(compiles=False, marker_free=True, matches_oracle=0.995,
+                      compiles_scope="c_build", build_state="fail")
         assert _M._verdict_chain(r_fail) == "ESCALATE"
         # markers left in the shipped buffer — the escalation stands
-        r_marked = _row(compiles=True, marker_free=False, matches_oracle=0.995)
+        r_marked = _row(compiles=True, marker_free=False, matches_oracle=0.995,
+                        compiles_scope="c_build", build_state="pass")
         assert _M._verdict_chain(r_marked) == "ESCALATE"
     finally:
         _M._SHIP_GATE_READ = False
+
+
+def test_fresh_gate_read_needs_a_build_that_ran(monkeypatch):
+    """The read's premise is a harness build that PASSED the shipped
+    buffer. A scoring mark that stands in for no build is not that: the
+    brace balance a Rust row carries, a C build that could not run, a
+    conflict with no compile step. On such a row the escalation and its
+    reason stand — a Rust row whose text failed the registered gate was
+    reading chain PASS under the fresh-gate reason."""
+    monkeypatch.setattr(_M, "_SHIP_GATE_READ", True)
+    for scope in ("brace", "c_build_degraded", "not_applicable", None):
+        r = _row(compiles=True, marker_free=True, matches_oracle=0.995,
+                 compiles_scope=scope, build_state="fail",
+                 reason="cargo_check_failed")
+        assert _M._verdict_chain(r) == "ESCALATE", scope
+        assert r.reason == "cargo_check_failed", scope
+    # no build to fail is no build that passed
+    r_none = _row(compiles=True, marker_free=True, matches_oracle=0.995,
+                  compiles_scope="not_applicable", build_state="none")
+    assert _M._verdict_chain(r_none) == "ESCALATE"
+    # the registered gate passing the shipped text is the premise, under
+    # whatever name the scoring mark goes
+    r_built = _row(compiles=True, marker_free=True, matches_oracle=0.995,
+                   compiles_scope="brace", build_state="pass")
+    assert _M._verdict_chain(r_built) == "PASS"
 
 
 # ---------------------------------------------------------------------------
