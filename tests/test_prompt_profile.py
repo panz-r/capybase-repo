@@ -201,7 +201,7 @@ def test_set_outline_variant_selects_outline_axis():
     u, ctx = _unit(), ResolveContextBuilder().build(_unit())
     prompt, tag = build_outline_resolve_prompt(u, ctx)
     assert "=== OUTLINE" in prompt
-    assert tag == "#outline.v2"
+    assert tag == "#outline-v2"      # the profile's own spelling of the axis
 
 
 def test_set_outline_variant_none_resets_to_baseline():

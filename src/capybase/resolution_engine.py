@@ -3164,16 +3164,6 @@ from capybase.prompt_profile import (  # noqa: E402 — re-export for back-compa
     set_outline_variant,
 )
 
-#: Variant suffixes recorded on candidate.prompt_version for attribution.
-#: Keyed by :class:`OutlineMode`; the baseline (NONE) carries no suffix.
-_OUTLINE_VARIANT_TAGS = {
-    OutlineMode.V1: "#outline.v1",
-    OutlineMode.V2: "#outline.v2",
-    OutlineMode.V3: "#outline.v3",
-    OutlineMode.V4: "#outline.v4",
-    OutlineMode.V5: "#outline.v5",
-}
-
 
 def _side_outline_lines(unit: ConflictUnit) -> tuple[str, str, str]:
     """One-line abstract summaries of the CURRENT / REPLAYED / BASE sides.
@@ -3207,8 +3197,10 @@ def build_outline_resolve_prompt(
     """Build the resolve prompt under the active outline variant.
 
     Returns ``(prompt_text, variant_tag)``. ``variant_tag`` is "" for the
-    baseline and ``"#outline.vN"`` otherwise — appended to the candidate's
-    ``prompt_version`` so the journal records which framing produced it.
+    baseline and the profile's own tag otherwise — ``#outline-vN`` with the
+    profile's other non-default axes — the token appended to the
+    candidate's ``prompt_version`` so the journal records which framing
+    produced it.
 
     When the active profile's outline axis is ``NONE``, this composes the prompt
     via :func:`build_resolve_prompt`'s composer (so the layout/framing/position
@@ -3230,7 +3222,7 @@ def build_outline_resolve_prompt(
         return prompt, ""
 
     cur_h, rep_h, base_h = _side_outline_lines(unit)
-    tag = _OUTLINE_VARIANT_TAGS[profile.outline]
+    tag = profile.tag()
 
     # Shared header explaining the two-pass structure (outline then detail).
     outline_intro = (
@@ -5713,18 +5705,18 @@ class ResolutionEngine:
             # Fresh resolve: routes through _resolve_prompt_parts + the profile's
             # layout/framing/position axes, prepending the outline preamble when
             # the outline axis is active. The profile tag is folded into the
-            # version for offline attribution.
-            outline_prompt, outline_tag = build_outline_resolve_prompt(
-                unit, context, budget=_budget, near_miss=_seed_ok)
+            # version for offline attribution; the outline axis is one of its
+            # axes, spelled there ``outline-vN``, so it needs no tag of its own.
+            outline_prompt = build_outline_resolve_prompt(
+                unit, context, budget=_budget, near_miss=_seed_ok)[0]
             prof_tag = active_profile().tag()
             # Version composition: suffixes ride the POST-BUDGET prompt
-            # (marker checks), before the profile/outline tag — e.g.
+            # (marker checks), before the profile tag — e.g.
             # resolve_text_block.v6#f#nm#md. #f = common-span factoring
             # active for this unit (S28-136).
             _nm_tag = "#nm" if _NM_MARKER in outline_prompt else ""
             _f_tag = "#f" if _factoring_active(unit) else ""
-            _tail = prof_tag or outline_tag or ""
-            pv = PROMPT_RESOLVE + _f_tag + _nm_tag + _tail
+            pv = PROMPT_RESOLVE + _f_tag + _nm_tag + prof_tag
             parts = _resolve_prompt_parts(unit, context, budget=_budget)
             prompt_trims = _halved_note + list(parts["trims"] or [])
             return outline_prompt, pv, prompt_trims

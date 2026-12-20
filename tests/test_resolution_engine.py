@@ -228,7 +228,8 @@ def test_variants_and_outline_follow_the_profile_composition():
             u, ctx, profile=pp.PromptProfile(
                 instruction_position=pp.InstructionPosition.TOP_HEAVY,
                 outline=pp.OutlineMode.V1))
-        assert tag == "#outline.v1"
+        # the profile's own tag: the outline axis is one of its axes
+        assert tag == "#top+outline-v1"
         # the contract precedes the data, as TOP_HEAVY composes it
         assert outline_prompt.index("Escape newlines as") < \
             outline_prompt.index("CURRENT_UPSTREAM_SIDE body")
