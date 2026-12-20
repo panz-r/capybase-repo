@@ -149,18 +149,29 @@ def test_rr29_15_edition_inline_comment_parses(tmp_path):
 
 def test_rr29_16_blank_line_deletions_do_not_gate():
     """RR29-16 (fails pre-fix): a reformat dropping blank base lines
-    set parent_has_deletions — the contract says NON-BLANK lines."""
+    set parent_has_deletions — the contract says NON-BLANK lines.
+
+    The unit is a marker block as the parser cuts one: ``base`` is the
+    whole file's, with ten lines after the block that neither side carries,
+    and the block's own interior rides ``marker_base_text``. Read at the
+    file's grain those ten are deletions too."""
     from capybase.conflict_extractor import _compute_parent_deletion_meta
     from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    outside = "".join(f"def out{i}(): return {i}\n" for i in range(10))
 
     def unit(base, cur, rep):
         return ConflictUnit(
             session_id="s", step_index=1, path="m.py", language="python",
-            unit_id="m.py:1:0",
-            base=ConflictSide(label="BASE", text=base),
+            unit_id="m.py:1:0", unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text=base + outside),
             current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
             replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
-            original_worktree_text=base)
+            marker_base_text=base,
+            original_worktree_text=(
+                "<<<<<<< HEAD\n" + cur + "=======\n" + rep + ">>>>>>> b\n"
+                + outside),
+            marker_span=(0, cur.count("\n") + rep.count("\n") + 2))
     blanky = unit("a\n" + "\n" * 8 + "b\n", "a\nb\n",
                   "a\n" + "\n" * 8 + "b\n")
     meta = _compute_parent_deletion_meta(blanky)

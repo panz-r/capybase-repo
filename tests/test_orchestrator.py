@@ -993,13 +993,24 @@ def test_asymmetry_flag_only_fires_for_sub_units_with_deletions(repo):
     def _side(label, text):
         return ConflictSide(label=label, text=text)  # type: ignore[arg-type]
 
+    # A marker block as the parser cuts one: ``base`` is the whole file's,
+    # with ten declarations after the block that no side carries, and the
+    # block's own interior rides ``marker_base_text``.
+    _outside = "".join(f"int out{i}();\n" for i in range(10))
+
     def _parent(base, cur, rep):
         return ConflictUnit(
             session_id="s", step_index=0, path="f.hpp", unit_id="f.hpp:1:0",
-            language="cpp",
-            base=_side("BASE", base), current=_side("CURRENT_UPSTREAM_SIDE", cur),
+            language="cpp", unit_kind="text_marker_block",
+            base=_side("BASE", base + _outside),
+            current=_side("CURRENT_UPSTREAM_SIDE", cur),
             replayed=_side("REPLAYED_COMMIT_SIDE", rep),
-            original_worktree_text=base, structural_metadata={},
+            marker_base_text=base,
+            original_worktree_text=(
+                "<<<<<<< HEAD\n" + cur + "=======\n" + rep + ">>>>>>> b\n"
+                + _outside),
+            marker_span=(0, cur.count("\n") + rep.count("\n") + 2),
+            structural_metadata={},
         )
 
     # The extractor seat: >5 non-blank base lines deleted by one side

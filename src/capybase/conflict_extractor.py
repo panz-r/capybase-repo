@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from capybase.adapters.parsers import MarkerBlock, parse_marker_blocks
 from capybase.conflict_model import (
-    ConflictSide, ConflictUnit,
+    ConflictSide, ConflictUnit, reembed_in_placement,
     SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
 from capybase.merge_intent import direction, modify_delete_summary
 from capybase.union_text import newline_lines
@@ -232,7 +232,14 @@ class ConflictExtractor:
         # severity, features, merge-direction) so every sub-unit is enriched as a
         # first-class unit. A no-op (returns [unit]) when disabled, the language
         # has no abstract parser, or the block doesn't span >1 entity.
-        units = self._split_units(units)
+        _language = detect_language(path)
+        units = self._split_units(
+            units,
+            base_text=base_text,
+            current_text=current_text,
+            replayed_text=replayed_text,
+            language=_language,
+        )
         # Per-side provenance: attribute each side's blob to the
         # commit that introduced it. Advisory — never blocks resolution. The blob
         # OIDs come from the unmerged index (set above); this just enriches them.
@@ -296,16 +303,8 @@ class ConflictExtractor:
         # the accurate refined base is what scopes the SBCR combination search
         # (a non-empty refined base = modification conflict; empty = addition).
         # Gated by its own flag (default on) so it can be disabled for diagnostics.
-        if self.structural_config and self.structural_config.refine_with_diff3:
-            _refine_with_diff3(
-                units,
-                base_side.text,
-                current_text,
-                replayed_text,
-                self.structural_config.diff_algorithm,
-                project_separators=self.structural_config.project_separators,
-                language=detect_language(path),
-            )
+        self._refine_diff3(
+            units, base_side.text, current_text, replayed_text, _language)
         # Grade each unit's severity from pre-LLM signals. Done
         # AFTER structural enrichment so the definition-touching signal is known.
         # Pure function; never fails (defaults to "medium" on any error).
@@ -392,8 +391,18 @@ class ConflictExtractor:
     # polars in-body lets gone; sea-orm's survivor is a REAL impl-method
     # boundary with its doc attached).
     _SPLITTABLE_LANGS = frozenset({"c", "cpp", "c++", "python", "rust"})
+    # what the diff3 refinement writes on a unit
+    _REFINEMENT_KEYS = ("diff3_refined", "refined_placement", "diff3_projected")
 
-    def _split_units(self, units: list[ConflictUnit]) -> list[ConflictUnit]:
+    def _split_units(
+        self,
+        units: list[ConflictUnit],
+        *,
+        base_text: str = "",
+        current_text: str = "",
+        replayed_text: str = "",
+        language: str | None = None,
+    ) -> list[ConflictUnit]:
         """Expand oversized multi-entity units into per-entity sub-units.
 
         Always-on but adaptive: for each marker-block unit it attempts to split
@@ -402,13 +411,27 @@ class ConflictExtractor:
         (splittable language, region above ``entity_split_min_lines``, >1 entity),
         not behind a master flag. Whole-file units (``marker_span is None``) are
         never split — there is no marker span to partition.
+
+        The split reads each block's own base (``_own_base_text``): the count
+        gate that fragments a base in parallel, and the parent-deletion
+        census. A merge-style marker records none, and the diff3 refinement
+        that derives one has its seat after this loop. So the marker units
+        are refined once more, over the file's three texts, before the first
+        unit is offered to the splitter. Those stamps are the split's alone
+        and come off after it: a unit leaves carrying what the refinement's
+        own seat writes.
         """
         fut = self.future_config
         out: list[ConflictUnit] = []
+        offered = False
         for u in units:
             if u.marker_span is None or u.language not in self._SPLITTABLE_LANGS:
                 out.append(u)
                 continue
+            if not offered:
+                offered = True
+                self._refine_diff3(
+                    units, base_text, current_text, replayed_text, language)
             subs = _split_unit_at_entities(
                 u,
                 min_region_lines=fut.entity_split_min_lines if fut else 40,
@@ -425,7 +448,32 @@ class ConflictExtractor:
             # existing lopsided machinery. The ladder itself still builds
             # nothing directly (the wiring pin's law stands).
             out.extend(subs)
+        if offered:
+            for u in units:
+                for key in self._REFINEMENT_KEYS:
+                    u.structural_metadata.pop(key, None)
         return out
+
+    def _refine_diff3(
+        self,
+        units: list[ConflictUnit],
+        base_text: str,
+        current_text: str,
+        replayed_text: str,
+        language: str | None,
+    ) -> None:
+        """The diff3 refinement over ``units``; nothing while it is off."""
+        if not (self.structural_config and self.structural_config.refine_with_diff3):
+            return
+        _refine_with_diff3(
+            units,
+            base_text,
+            current_text,
+            replayed_text,
+            self.structural_config.diff_algorithm,
+            project_separators=self.structural_config.project_separators,
+            language=language,
+        )
 
     def _extract_whole_file_units(
         self,
@@ -1011,10 +1059,14 @@ def _compute_parent_deletion_meta(unit: ConflictUnit) -> dict:
     deletions — even when the fragment itself looks balanced. (Fixes the
     nlohmann-0020 Frankenstein merge: replayed deleted 102 lines, but each
     sub-unit fragment looked like a pure insertion.)
+
+    The lines counted are the block's own base (``_own_base_text``): a marker
+    unit's ``base`` is the whole file's, and read at that grain every line
+    outside the block is one both sides dropped.
     """
     from difflib import SequenceMatcher
 
-    base_lines = (unit.base.text or "").splitlines()
+    base_lines = _own_base_text(unit).splitlines()
     cur_lines = (unit.current.text or "").splitlines()
     rep_lines = (unit.replayed.text or "").splitlines()
 
@@ -1048,14 +1100,31 @@ def _compute_parent_deletion_meta(unit: ConflictUnit) -> dict:
 
 def _own_base_text(unit: ConflictUnit) -> str:
     """The base a marker unit's sides are read against: the block's own
-    base interior where the unit carries one (``marker_base_text``, the
-    diff3 section), else the file's — a whole-file unit, or a merge-style
-    marker that records no interior. The file's base counts the file's
-    entities where the sides count the block's; the count gates that
-    fragment a base in parallel compare the two, and against the file's
-    they never matched for a block inside a larger file."""
-    return (getattr(unit, "marker_base_text", "") or ""
-            or (unit.base.text or ""))
+    base interior where the unit carries one, else the file's — a
+    whole-file unit, or a marker that records no interior.
+
+    The interior rides the unit two ways: ``marker_base_text``, the diff3
+    section a diff3-style marker carries; else the base the diff3 refinement
+    homed to the block (``diff3_refined``), which is where a merge-style
+    marker has one. A narrower refinement rides in the frame of the lines
+    it stripped (``refined_placement``), and the interior is its base put
+    back in that frame. An interior the refinement found honestly empty is
+    read as that — both sides added the block's lines — and not skipped for
+    the file's.
+
+    The file's base counts the file's entities where the sides count the
+    block's; the count gates that fragment a base in parallel compare the
+    two, and against the file's they never matched for a block inside a
+    larger file."""
+    own = getattr(unit, "marker_base_text", "") or ""
+    if own:
+        return own
+    meta = getattr(unit, "structural_metadata", None) or {}
+    refined = meta.get("diff3_refined")
+    if isinstance(refined, dict) and refined.get("base") is not None:
+        return reembed_in_placement(
+            str(refined["base"]), meta.get("refined_placement"))
+    return unit.base.text or ""
 
 
 def _try_member_split_decline(

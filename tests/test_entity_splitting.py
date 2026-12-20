@@ -1315,3 +1315,204 @@ def test_a_block_inside_a_larger_file_fragments_its_own_base():
     subs2 = _split_unit_at_entities(
         parent2, min_region_lines=8, min_sub_lines=3)
     assert [s.base.text for s in subs2] == ["", ""]
+
+
+def _two_function_own_base() -> str:
+    return "\n".join([
+        "int func_a(int x) {",
+        "    return x + 1;",
+        "}",
+        "",
+        "int func_b(int y) {",
+        "    return y * 2;",
+        "}",
+    ])
+
+
+def test_the_base_the_refinement_homed_to_the_block_is_read_the_same():
+    """A merge-style marker records no diff3 section. The block's own base
+    is the one the diff3 refinement homed to the block, and the seats read
+    it where they would have read the section — including when it is
+    honestly empty: both sides added the block's lines, and a file base of
+    the same entity count must not stand in for them."""
+    worktree, span, cur, rep = _two_func_block()
+    own_base = _two_function_own_base()
+    parent = _make_unit(worktree, span, cur, rep, base_text="#include <stdio.h>\n" + own_base + "\n")
+    parent.structural_metadata = {
+        "diff3_refined": {"base": own_base, "current": cur, "replayed": rep}}
+    subs = _split_unit_at_entities(parent, min_region_lines=8, min_sub_lines=3)
+    assert len(subs) == 2
+    assert "int func_a" in subs[0].base.text
+    assert "int func_b" in subs[1].base.text
+    assert "stdio" not in "".join(s.base.text for s in subs)
+
+    added = _make_unit(worktree, span, cur, rep, base_text="#include <stdio.h>\n" + own_base + "\n")
+    added.structural_metadata = {"diff3_refined": {"base": ""}}
+    subs2 = _split_unit_at_entities(added, min_region_lines=8, min_sub_lines=3)
+    assert [s.base.text for s in subs2] == ["", ""]
+
+    # a narrower hunk rides in the frame of the lines the refinement
+    # stripped; the block's interior is the base put back in that frame
+    head, tail = "/* head */", "/* tail */"
+    framed = _make_unit(
+        worktree, span, head + "\n" + cur + "\n" + tail,
+        head + "\n" + rep + "\n" + tail,
+        base_text="#include <stdio.h>\n" + own_base + "\n")
+    framed.structural_metadata = {
+        "diff3_refined": {"base": own_base},
+        "refined_placement": {"prefix": [head], "suffix": [tail]},
+    }
+    subs3 = _split_unit_at_entities(framed, min_region_lines=8, min_sub_lines=3)
+    assert len(subs3) == 2
+    assert head in subs3[0].base.text
+    assert tail in subs3[1].base.text
+    assert "int func_a" in subs3[0].base.text
+    assert "int func_b" in subs3[1].base.text
+
+
+def test_the_deletion_census_reads_a_narrowed_hunk_in_its_frame():
+    """The refinement narrowed the block to its two functions; the lines it
+    stripped frame them on both sides. Current dropped the functions and
+    kept the frame: against the functions' base put back in the frame the
+    drop is six lines, and against the functions' base alone it is a
+    rewrite, which the census does not count."""
+    worktree, span, cur, rep = _two_func_block()
+    own_base = _two_function_own_base()
+    head, tail = "/* head */", "/* tail */"
+    parent = _make_unit(
+        worktree, span, head + "\n" + tail, head + "\n" + rep + "\n" + tail,
+        base_text="#include <stdio.h>\n" + own_base + "\n")
+    parent.structural_metadata = {
+        "diff3_refined": {"base": own_base},
+        "refined_placement": {"prefix": [head], "suffix": [tail]},
+    }
+    from capybase.conflict_extractor import _compute_parent_deletion_meta
+    assert _compute_parent_deletion_meta(parent) == {
+        "parent_has_deletions": True,
+        "parent_current_deleted_count": 6,
+        "parent_replayed_deleted_count": 0,
+    }
+
+
+# ---------------------------------------------------------------------------
+# A merge-style block inside a larger file, as extraction builds it
+# ---------------------------------------------------------------------------
+
+
+def _block_inside_a_file(replayed_deletes: bool = False) -> tuple[str, str, str, str]:
+    """A C file with eight one-line functions before and after a block of six
+    eight-line functions, in a merge-style conflict around the block.
+
+    Current rewrites the head of every function in the block and replayed its
+    tail. The changes touch, so the block is one conflict, and nothing in it
+    is deleted: every line is kept or replaced. With ``replayed_deletes`` the
+    replayed side removes the block instead.
+
+    Returns (worktree, base, current, replayed): the three stage texts and the
+    worktree with ``<<<<<<<`` / ``=======`` / ``>>>>>>>`` markers.
+    """
+    def base_fn(k: int) -> list[str]:
+        return [f"int f{k}(int x) {{", f"    int a{k} = x + {k};", "    int b = a * 2;",
+                f"    int c = b - {k};", "    int d = c + 1;", "    int e = d * 3;",
+                "    return e;", "}"]
+
+    def current_fn(k: int) -> list[str]:
+        return [f"int f{k}(int x, int scale) {{", f"    int a{k} = x * scale;",
+                f"    int b = a * 2 + {k};"] + base_fn(k)[3:]
+
+    def replayed_fn(k: int) -> list[str]:
+        return base_fn(k)[:3] + [f"    int c = b + {k};", "    int d = c - 1;",
+                                 "    int e = d / 3;", f"    return e + {k};",
+                                 "} /* replayed */"]
+
+    own = [line for k in range(6) for line in base_fn(k)]
+    cur = [line for k in range(6) for line in current_fn(k)]
+    rep: list[str] = [] if replayed_deletes else [
+        line for k in range(6) for line in replayed_fn(k)]
+    head = [f"int out{i}(void) {{ return {i}; }}" for i in range(8)]
+    tail = [f"int tail{i}(void) {{ return {i}; }}" for i in range(8)]
+    worktree = "\n".join(
+        head + ["<<<<<<< HEAD"] + cur + ["======="] + rep
+        + [">>>>>>> branch"] + tail) + "\n"
+    return (worktree,
+            "\n".join(head + own + tail) + "\n",
+            "\n".join(head + cur + tail) + "\n",
+            "\n".join(head + rep + tail) + "\n")
+
+
+def _extract_block_inside_a_file(**kwargs) -> list[ConflictUnit]:
+    from capybase.config import StructuralConfig
+
+    worktree, base, current, replayed = _block_inside_a_file(**kwargs)
+    extractor = ConflictExtractor(
+        _FakeGit(worktree, base=base, current=current, replayed=replayed),
+        structural_config=StructuralConfig(),
+    )
+    return extractor.extract_file_units("t.c", 1, "s")
+
+
+def test_the_split_reads_the_own_base_of_a_merge_style_block():
+    """Extraction splits a marker block before its diff3 refinement runs, and
+    a merge-style marker records no section: at the split the block's own
+    base existed nowhere on the unit, and the count gate read the file's.
+    Six functions inside a file of twenty split into six sub-units, each
+    shipped with an empty base. The split now has the block's own base, and
+    each sub-unit carries its own function's."""
+    subs = _extract_block_inside_a_file()
+    assert len(subs) == 6
+    for k, sub in enumerate(subs):
+        assert f"int f{k}(int x) {{" in sub.base.text, sub.base.text
+        assert "scale" not in sub.base.text
+        assert "replayed" not in sub.base.text
+        assert "int out" not in sub.base.text
+
+
+def test_the_deletion_census_reads_the_own_base_of_a_merge_style_block():
+    """The parent-deletion census counts the base lines each side dropped.
+    Against the file's base every function outside the block is a line both
+    sides dropped, and the flag that refuses the union rules stood for every
+    split block inside a larger file. Against the block's own base this
+    conflict dropped none."""
+    subs = _extract_block_inside_a_file()
+    assert len(subs) == 6
+    for sub in subs:
+        meta = sub.structural_metadata
+        assert meta["parent_has_deletions"] is False
+        assert meta["parent_current_deleted_count"] == 0
+        assert meta["parent_replayed_deleted_count"] == 0
+
+
+def test_the_deletion_census_still_sees_a_side_that_dropped_the_block():
+    """The flag's own case: replayed removed the block current had edited.
+    Every base line of the block is gone from the replayed side."""
+    subs = _extract_block_inside_a_file(replayed_deletes=True)
+    assert len(subs) >= 1
+    for sub in subs:
+        meta = sub.structural_metadata
+        assert meta["parent_has_deletions"] is True
+        assert meta["parent_replayed_deleted_count"] == 48
+        assert meta["parent_current_deleted_count"] == 0
+
+
+def test_the_split_leaves_no_refinement_stamp_behind():
+    """The derivation the split reads is the refinement's, run over the marker
+    units as the parser cut them. Its stamps are for the split alone: the
+    refinement's own seat is after the split, and what it writes there is
+    what a unit carries."""
+    from capybase.config import FutureConfig, StructuralConfig
+
+    worktree, base, current, replayed = _block_inside_a_file()
+    git = _FakeGit(worktree, base=base, current=current, replayed=replayed)
+    # a threshold no block reaches: the units come back as the parser cut them
+    unsplit = ConflictExtractor(git, structural_config=None,
+                                future_config=FutureConfig(entity_split_min_lines=1000))
+    tops = unsplit.extract_file_units("t.c", 1, "s")
+    assert len(tops) == 1 and "parent_unit_id" not in tops[0].structural_metadata
+
+    splitter = ConflictExtractor(git, structural_config=StructuralConfig())
+    subs = splitter._split_units(tops, base_text=base, current_text=current,
+                                 replayed_text=replayed, language="c")
+    assert len(subs) == 6
+    assert all(sub is not tops[0] for sub in subs)
+    for key in ("diff3_refined", "refined_placement", "diff3_projected"):
+        assert key not in tops[0].structural_metadata
