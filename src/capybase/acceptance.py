@@ -287,11 +287,11 @@ def decide(
     # Tier A: D0/D1-class resolutions with complete oracles. "Deterministic"
     # alone is NOT enough — a reproducible heuristic (SBCR, compiler fixits)
     # is D3 and needs the evidence tiers; a policy choice (D2) is
-    # configurable, not exact. (Reuse-design stage 1.)
+    # configurable, not exact. (Reuse-design stage 1.) A dropped
+    # obligation never reaches this test: the STOP above returned for it.
     classes = [e.safety for e in evidence]
     if evidence and all(
             e.deterministic and e.safety in ("exact", "structural")
-            and not e.obligations_dropped
             for e in evidence):
         return PolicyDecision("A", AUTO_APPLY, [
             f"D0/D1 deterministic resolution(s): {len(evidence)} unit(s) "
