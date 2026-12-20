@@ -1753,6 +1753,43 @@ def test_rr17_11_trailing_newline_does_not_drift_the_spliced_span():
     assert AstPreservationValidator().verify(ctx2).passed
 
 
+def test_an_empty_resolution_takes_the_splicer_s_inverted_span():
+    """A conflict block resolved to nothing is a whole-block delete, and
+    empty resolutions are deliberately admitted for several mechanisms.
+    The splicer gives an empty resolution an inverted span that contains
+    nothing. The validator derived the span's end by its own arithmetic,
+    clamped at zero, so the delete spanned one line: the first line after
+    the deleted block. A ``def`` opening there was classed as straddling
+    the span and demoted in the outside fingerprint, and a correct
+    deletion failed as a change outside the conflict block. The span and
+    the text now come from the splicer together."""
+    from capybase.adapters import structural as S
+    from capybase.verification import (
+        _blank_markers, VerificationContext, AstPreservationValidator,
+        ValidationConfig,
+    )
+    worktree = (
+        "<<<<<<< H\n"
+        "def greet():\n    return 'hi'\n"
+        "=======\n"
+        "def other():\n    return 'howdy'\n"
+        ">>>>>>> b\n"
+        "def farewell():\n    return 'bye'\n"
+    )
+    unit = _unit("", "def greet():\n    return 'hi'",
+                 "def other():\n    return 'howdy'", worktree, span=(0, 6))
+    base_outside, _ = S.fingerprint_region(
+        _blank_markers(worktree, "python"), "python", (0, 6))
+    unit.structural_metadata["ast_fingerprint_base_outside"] = base_outside
+    ctx = VerificationContext(unit=unit, candidate=_candidate(""),
+                              config=ValidationConfig())
+    result = AstPreservationValidator().verify(ctx)
+    assert result.passed, (
+        f"a whole-block delete before a def read as an outside change: "
+        f"{result.message}")
+    assert result.features.get("ast_preserved") is True
+
+
 def test_rr17_13_symlinks_survive_the_worktree_swap():
     """RR17-13: temp_worktree_file read `exists()` for its saved
     state — a BROKEN symlink reads as not-existing, so the swap

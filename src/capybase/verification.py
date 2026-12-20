@@ -6957,38 +6957,28 @@ class AstPreservationValidator:
         # marker blocks. Those raw markers corrupt the abstract parse and
         # produce a false AST-preservation failure. Blank them to comments first
         # (same approach as the LSP baseline) so the parse reflects real structure.
-        spliced = splice_resolution(
-            unit.original_worktree_text, unit.marker_span, ctx.candidate.resolved_text
-        )
+        #
+        # The composed text AND its span come from the SPLICE'S own model —
+        # splice_all_resolutions_with_ranges — never from arithmetic of this
+        # validator's. The original marker_span is offsets into the PRE-splice
+        # worktree; after splicing, the line count shifts (a 5-line marker
+        # block resolved to 1 line shifts every subsequent line up by 4), and
+        # reusing it classified the wrong lines as inside/outside (r41: a
+        # sibling node OUTSIDE the original span fell INSIDE the stale one and
+        # left the outside fingerprint — a false FAIL). The count was then
+        # taken through the splice's line model (RR17-11: the raw split("\n")
+        # counted the trailing terminator as a line) but the span's END was
+        # still derived here, clamped at zero — where the splice's contract
+        # says an empty resolution occupies an INVERTED span that contains
+        # nothing. The clamp gave a whole-block delete one line: the first
+        # line after the deleted block, whose `def` was classed as straddling
+        # and demoted in the outside fingerprint (a correct deletion failed).
+        from capybase.adapters.parsers import splice_all_resolutions_with_ranges
+        spliced, _entries = splice_all_resolutions_with_ranges(
+            unit.original_worktree_text,
+            [(unit.marker_span, ctx.candidate.resolved_text)])
         spliced = _blank_markers(spliced, lang)
-        # Recompute the post-splice span: the resolved text occupies
-        # [start, start + n_resolved_lines - 1], NOT the original marker_span.
-        # The original span is offsets into the PRE-splice worktree; after
-        # splicing, the line count shifts (a 5-line marker block resolved to 1
-        # line shifts every subsequent line up by 4). Reusing the original span
-        # classified the wrong lines as inside/outside → a sibling node that was
-        # OUTSIDE the original span became INSIDE the shifted one and was dropped
-        # from the outside fingerprint, producing a spurious mismatch (false FAIL
-        # the model could never satisfy).
-        # RR17-11: count the lines through the SPLICE'S own model —
-        # _resolved_splice_lines (the one shared helper). The raw
-        # split("\n") counted the trailing terminator as a line, so a
-        # 2-line newline-terminated resolution spanned 3 lines and the
-        # outside fingerprint excluded the first UNTOUCHED line below
-        # the conflict — a spurious before/after mismatch (false FAIL
-        # the model could never satisfy). splitlines() (the
-        # blueprint's) is close but a DIFFERENT boundary class than
-        # the splice's own join model (\x0c/\x0b/\u2028 — the
-        # RR3-12 review's law); the exact count is the splice's.
-        from capybase.adapters.parsers import _resolved_splice_lines
-        _wt_lines = unit.original_worktree_text.split("\n")
-        _followed = unit.marker_span[1] + 1 < len(_wt_lines)
-        resolved_lines = _resolved_splice_lines(
-            ctx.candidate.resolved_text, followed=_followed)
-        spliced_span = (
-            unit.marker_span[0],
-            unit.marker_span[0] + max(0, len(resolved_lines) - 1),
-        )
+        _marker_span, spliced_span = _entries[0]
         after_outside, _ = structural.fingerprint_region(
             spliced, lang, spliced_span
         )
