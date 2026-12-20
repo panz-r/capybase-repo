@@ -14940,6 +14940,14 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                     _ot, _sides_f1,
                                                     _base_f1,
                                                     "f1_tier2_fallback")
+                                                # the keep follows the
+                                                # landing's answer at once:
+                                                # the record is written,
+                                                # and a journal sink that
+                                                # raises at the emit below
+                                                # must not have the disk
+                                                # restored under it
+                                                _ot_kept = bool(_fb_landed)
                                                 # the record follows the
                                                 # landing's answer: written
                                                 # before it, the line named
@@ -14955,7 +14963,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                     step_index=self.step,
                                                     path=path)
                                                 if _fb_landed:
-                                                    _ot_kept = True
                                                     accepted = [(_ou, _oc)]
                                                     # s27-72: map update (see tier-1)
                                                     accepted_by_path[path] = accepted

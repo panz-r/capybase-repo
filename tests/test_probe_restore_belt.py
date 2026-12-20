@@ -329,6 +329,28 @@ def test_the_tier2_fallbacks_record_follows_the_landing():
     assert "if _fb_landed" in payload and "else None" in payload
 
 
+def test_the_tier2_fallback_keeps_the_landing_before_it_speaks():
+    """No stand-in drives this seat either (as above), so the window is
+    read as source. The landing writes its record — the path, the side,
+    for the end-of-rebase scan — and the keep flag that holds the
+    handler's restore off the disk stood on the far side of an
+    unguarded emit. A journal sink that raised there left the flag
+    unset: the handler restored the pre-probe bytes under a record
+    that still named the side as landed. The keep is set from the
+    landing's answer, before the journal is asked for anything."""
+    src = Path(inspect.getsourcefile(Orchestrator)).read_text()
+    write = re.search(r"self\._write_worktree_only\(\s*"
+                      r"path, _ot, accepted=None\)", src)
+    assert write, "the tier-2 other-side probe's write moved"
+    window = src[write.end():write.end() + 6000]
+    landing = window.index("_fb_landed = _takeover_land(")
+    keep = window.index("_ot_kept = bool(_fb_landed)")
+    emit = window.index('"f1_tier2_fallback_side",')
+    assert landing < keep < emit, (
+        "the keep is not set between the landing and the emit")
+    assert "_ot_kept = True" not in window, "a second spelling of the keep"
+
+
 def _two_poor_passers_round(tmp_path, monkeypatch, shares):
     """The real step on a gate that passes each side whole and refuses
     the composition; the union share of each passer is ``shares`` in
