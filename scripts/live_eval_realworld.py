@@ -3093,8 +3093,20 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # (tokio-0108's attempt2 produced a CORRECT merge cut at 696 chars;
     # flask-0006's bigger prompt starved the output to empty). The four
     # "truncation-looping" specimen cases are this starvation, not looping.
+    #
+    # The profile's calibrated max_tokens is a FLOOR of the sizing. The
+    # sizing runs after the profile applied, and it sat UNDER the profile's
+    # own cap — 2,240 for a 140-line conflict where the profile says 4,096 —
+    # and the answer was cut at the cap on five draws in a row: the model's
+    # hidden reasoning is billed against the completion, and the visible
+    # answer began past it. A conflict large enough to need more than the
+    # profile's cap is sized by its lines as before.
     _conflict_lines = sum(1 for ln in (case.marker_original or "").splitlines() if ln.strip())
-    cfg.model.max_tokens = min(8192, max(2048, _conflict_lines * 16))
+    _profile_cap = (
+        int(cfg.model.max_tokens or 0)
+        if "max_tokens" in (_profile_knobs or ()) else 0)
+    cfg.model.max_tokens = min(
+        8192, max(2048, _profile_cap, _conflict_lines * 16))
     cfg.model.json_mode = True
     cfg.model.request_timeout_seconds = 600
     cfg.model.generation_timeout_seconds = 240

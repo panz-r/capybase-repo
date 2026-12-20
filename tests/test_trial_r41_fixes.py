@@ -1551,6 +1551,40 @@ def test_fix12_the_reserve_holds_the_requested_completion(monkeypatch):
     assert cfg.model.completion_reserve == 1024
 
 
+def test_the_profile_s_calibrated_cap_floors_the_conflict_sizing(monkeypatch):
+    """libuv-0020 and php-0002: the sizing below ran after the calibration
+    profile applied and sat UNDER the profile's own max_tokens — 2,240 for
+    a 140-line conflict where the profile says 4,096 — and every answer
+    was cut at the cap: the model's hidden reasoning is billed against
+    the completion, and the visible answer began past it. The profile's
+    calibrated cap is a floor of the sizing; a conflict large enough to
+    need more is sized by its lines as before."""
+    from types import SimpleNamespace as NS
+    monkeypatch.delenv("CAPYBASE_COMPLETION_RESERVE", raising=False)
+    monkeypatch.setenv("CAPYBASE_CONTEXT_WINDOW", "8192")
+    le = _load_harness_fresh("le_capfloor")
+    monkeypatch.setattr(le, "_require_provider", lambda: NS())
+
+    def _calibrated(cfg, resolved):
+        cfg.model.max_tokens = 4096                  # the profile's knob
+        return cfg, ["max_tokens"], {}
+    monkeypatch.setattr(le, "apply_to_config", _calibrated)
+    case = le.Case(id="x", path="f.c", language="c", base="", current="",
+                   replayed="", expected_resolved="",
+                   marker_original="".join(f"l{i}\n" for i in range(140)),
+                   dataset="c")
+    cfg = le._config_for(case, has_crate=False)
+    assert cfg.model.max_tokens == 4096              # pre-fix: 2240
+    case.marker_original = "".join(f"l{i}\n" for i in range(500))
+    cfg = le._config_for(case, has_crate=False)
+    assert cfg.model.max_tokens == 8000              # the sizing stands above
+    # no calibrated cap in the profile: the sizing alone, as before
+    monkeypatch.setattr(le, "apply_to_config", lambda c, p: (c, None, {}))
+    case.marker_original = "".join(f"l{i}\n" for i in range(140))
+    cfg = le._config_for(case, has_crate=False)
+    assert cfg.model.max_tokens == 2240
+
+
 def test_fix12_the_recovery_ladder_skips_the_reframe_after_a_truncation():
     from types import SimpleNamespace as NS
     from capybase.orchestrator import _recovery_strategy_for as S
