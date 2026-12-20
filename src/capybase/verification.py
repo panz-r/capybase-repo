@@ -2067,8 +2067,9 @@ class PolicyGateValidator:
     Evaluates a configured ruleset (``PolicyRule``) against statically-extracted
     facts. A ``forbid_import`` rule matches when its pattern is a prefix of any
     imported module; ``forbid_call`` when its pattern is a prefix of any call
-    target. Violations tag ``ConflictUnit.risk_tags`` and (at error severity)
-    become hard failures that block auto-apply.
+    target. Violations tag ``ConflictUnit.risk_tags`` and fail the check;
+    at error severity they become hard failures that block auto-apply, at
+    warning severity they ride the result's warnings.
 
     Cost & safety contract:
 
@@ -2139,7 +2140,10 @@ class PolicyGateValidator:
                 existing.add(f"policy:{vname}")
             ctx.unit.risk_tags = sorted(existing)
 
-        passed = not violations or max_sev != "error"
+        # a finding fails the check whatever its severity: the engine
+        # drops a passing check before the warnings list, and only the
+        # severity decides hard failure from warning (the file's law)
+        passed = not violations
         msg = (
             "policy gate: " + "; ".join(reason for _, _, reason in violations)
             if violations else "policy gate: no violations"
@@ -2319,7 +2323,10 @@ class CodeSmellValidator:
                 existing.add(f"smell:{f.name}")
             ctx.unit.risk_tags = sorted(existing)
 
-        passed = len(findings) == 0 or severity != "error"
+        # a finding fails the check whatever its severity: the engine
+        # drops a passing check before the warnings list, and only the
+        # severity decides hard failure from warning (the file's law)
+        passed = not findings
         msg = (
             "code smells: " + "; ".join(f.detail for f in findings)
             if findings else "code smells: none"

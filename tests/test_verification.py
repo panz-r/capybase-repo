@@ -835,12 +835,16 @@ def test_policy_gate_clean_patch_passes():
 
 
 def test_policy_gate_warning_does_not_hard_fail():
-    """A warning-severity rule flags the patch but does not hard-fail it (the
-    result stays passed; it surfaces as a warning for retry/escalate bias)."""
+    """A warning-severity rule flags the patch but does not hard-fail it: the
+    result stays passed and the violation surfaces as a warning, where
+    the risk engine and the report read it."""
     engine = _gate_engine([_rule("warn_subprocess", "forbid_import", "subprocess", severity="warning")])
     res = engine.verify(_py_unit(), _candidate("import subprocess\nx = 1\n"))
     assert res.passed  # warning → not a hard failure
     assert res.features["policy_violation_count"] == 1
+    assert "policy_gate" in [w.validator for w in res.warnings]
+    gate = [w for w in res.warnings if w.validator == "policy_gate"]
+    assert "subprocess" in gate[0].message
 
 
 def test_policy_gate_error_dominates_warning():
@@ -961,11 +965,15 @@ def test_smell_validator_flags_nan_comparison():
     engine = _smell_engine()
     unit = _py_unit()
     res = engine.verify(unit, _candidate("import numpy as np\nx = a == np.nan\n"))
-    # Default severity is warning → not a hard failure, but flagged.
+    # Default severity is warning → not a hard failure, but flagged — and
+    # the finding reaches the warnings list, as every advisory validator's
+    # does.
+    assert res.passed
     assert res.features["smell_checked"] is True
     assert res.features["smell_count"] == 1
     assert res.features["smell_nan_comparison"] is True
     assert "smell:nan_comparison" in unit.risk_tags
+    assert "code_smell" in [w.validator for w in res.warnings]
 
 
 def test_smell_validator_clean_patch_passes():
