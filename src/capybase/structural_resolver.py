@@ -3684,7 +3684,7 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
     Fires when ALL hold:
     - The conflict's language is NOT a code language (python/rust/js/ts/go/
       java/c/cpp/csharp/kotlin/swift/scala/dart). Markdown, text, yaml,
-      tol, and None (unknown) qualify — these are prose/config where a value
+      toml, and None (unknown) qualify — these are prose/config where a value
       bump is a safe deterministic pick.
     - Each side (base/current/replayed) is ≤ :data:`_TEXT_VALUE_MAX_LINES` lines
       (a value bump, not a structural change).
