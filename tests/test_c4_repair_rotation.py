@@ -149,6 +149,35 @@ def test_rr57_62_phase2_rungs_decline_journaled_never_repeated(tmp_path):
     assert "det_pp" in declined3
 
 
+_TRIO_SKIPS = ("signature_tail_weave_skipped", "decldef_alignment_skipped",
+               "parameter_coherence_repair_skipped")
+
+
+def test_sigtail_decldef_and_paramsig_declines_are_marked_tried(tmp_path):
+    """Three rungs wrote their own rotation and marked their tried-key
+    only after a failed revalidation. A rung that answered None —
+    declined, skip journaled — left the key unmarked, and re-ran and
+    re-journaled the same skip every round on the unchanged buffer,
+    against the law the beam's header states for its siblings."""
+    orch = _c4_orch(tmp_path)
+    accepted: list = []
+    original = "int f() {\n    return 1;\n"
+
+    orch._whole_file_repair(
+        "src/f.c", accepted, original, list(_BRACE_FAILURES),
+        deterministic_only=True)
+    kinds1 = [e[0] for e in orch.journal.events]
+    for skipped in _TRIO_SKIPS:
+        assert skipped in kinds1, (skipped, kinds1)   # each declined, and said so
+
+    orch._whole_file_repair(
+        "src/f.c", accepted, original, list(_BRACE_FAILURES),
+        deterministic_only=True)
+    kinds2 = [e[0] for e in orch.journal.events]
+    for skipped in _TRIO_SKIPS:
+        assert kinds2.count(skipped) == 1, (skipped, kinds2.count(skipped))
+
+
 def test_rr57_62_majority_rescue_decline_is_journaled():
     """The observability half at the gather seat (no loop there — the
     decline journal is the law), pinned at the source grain."""

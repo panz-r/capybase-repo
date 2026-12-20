@@ -17802,6 +17802,7 @@ attach_brief_advisory(
                 det = _try_signature_tail_weave(
                     failures, original, accepted, max(0, fault_idx))
                 if det is None:
+                    _tried.add(f"sigtail:{_sig}")
                     self.journal.emit(
                         "signature_tail_weave_skipped",
                         {"reason": _st_reason},
@@ -17833,6 +17834,7 @@ attach_brief_advisory(
                     read_file=lambda p: self.git.read_worktree_file(p),
                     decline=_dd_why)
                 if det is None:
+                    _tried.add(f"decldef:{_sig}")
                     self.journal.emit(
                         "decldef_alignment_skipped",
                         {"reason": (_dd_why[0] if _dd_why
@@ -17868,6 +17870,8 @@ attach_brief_advisory(
                     # every decline journals (the four-replay lesson:
                     # a silent decline on a live-only accepted state is
                     # unattributable — the next trial reads the reason)
+                    # and marks the rung tried, the beam's law
+                    _tried.add(f"paramsig:{_sig}")
                     self.journal.emit(
                         "parameter_coherence_repair_skipped",
                         {"reason": _pc_reason},
