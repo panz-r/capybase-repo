@@ -109,3 +109,22 @@ def test_a_git_error_from_promote_or_publish_is_one_clean_line_and_rc_2(
     err = capsys.readouterr().err
     assert "index.lock held" in err
     assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("argv, refusal", [
+    (["semantic-enforcement", "--rate-bar", "-1", "."],
+     "--rate-bar must be a positive finite number"),
+    (["semantic-enforcement", "--min-shadowed", "0", "."],
+     "--min-shadowed must be a positive integer"),
+])
+def test_the_enforcement_flag_refusals_use_the_error_prefix(
+        capsys, no_provider, argv, refusal):
+    """The semantic-enforcement command's two flag refusals printed
+    under a prefix of their own; every other refusal the file prints by
+    hand carries ``capybase: error:``."""
+    from capybase.cli import main
+
+    assert main(argv) == 2
+    line = capsys.readouterr().out.strip()
+    assert line.startswith("capybase: error: "), line
+    assert refusal in line

@@ -1875,13 +1875,13 @@ def main(argv: list[str] | None = None) -> int:
         import math as _math2
         _rb = kwargs.get("rate_bar")
         if _rb is not None and not (_math2.isfinite(_rb) and _rb > 0):
-            print(f"semantic-enforcement: --rate-bar must be a "
+            print(f"capybase: error: --rate-bar must be a "
                   f"positive finite number (got {_rb!r}) — the "
                   f"flip gate refuses to run vacuous")
             return 2
         _msx = kwargs.get("min_shadowed")
         if _msx is not None and _msx <= 0:
-            print(f"semantic-enforcement: --min-shadowed must be a "
+            print(f"capybase: error: --min-shadowed must be a "
                   f"positive integer (got {_msx!r})")
             return 2
         decision = consider_from_roots(args.paths, **kwargs)
