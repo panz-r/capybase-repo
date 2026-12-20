@@ -2266,6 +2266,38 @@ def _prepare_with_submodules(case: Case, repo: Path,
     return outcome.rebuilt if outcome.rebuilt is not None else proc
 
 
+def _level_tree_mtimes(repo: Path) -> int:
+    """Give every file of a materialized tree one instant; returns how many.
+
+    A checkout writes a tree's files one after another, and a filesystem
+    stamps them in coarse steps, so a committed generated file can carry an
+    instant before the file it was generated from. git writes php's
+    zend_vm_execute.h before the generator inputs it was produced from, and
+    where a step boundary falls between them the build regenerates the
+    headers with the host's tools: on the tree of php-history-0217, 36 of
+    60 checkouts of those six files did, and the generator of that branch,
+    run by the host's PHP, stops the build. The tree's content is final when the
+    shared tail starts; its timestamps say only which file was written
+    first. Nothing has been built on it yet, so no artifact can be kept
+    wrongly by one instant for all of it. git's own directory is left
+    alone: its index records the stamps it saw.
+    """
+    now = time.time()
+    leveled = 0
+    for root, dirs, files in os.walk(repo):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            if name == ".git":
+                continue
+            try:
+                os.utime(os.path.join(root, name), (now, now),
+                         follow_symlinks=False)
+            except OSError:
+                continue  # a file that left, or one this user may not stamp
+            leveled += 1
+    return leveled
+
+
 def _post_conflict_tail(case: Case, repo: Path,
                         crate_source: Path | None) -> None:
     """The post-conflict setup BOTH materialization modes share:
@@ -2275,6 +2307,9 @@ def _post_conflict_tail(case: Case, repo: Path,
     usable on autotools trees. Runs on the STOPPED-rebase
     worktree — the synthetic flattened one or the real-ancestry
     series-context one (C-0A2 slice 2) alike."""
+    # The tree's content is final here and nothing has been built on it:
+    # one instant for all of it, before any prepare or build reads a stamp.
+    _level_tree_mtimes(repo)
     # Sprint-26 A5: rust era recovery — patch the yanked/broken deps and
     # vendor them so the cargo gate runs offline (the tokio registry class).
     if case.language == "rust" and crate_source is not None:

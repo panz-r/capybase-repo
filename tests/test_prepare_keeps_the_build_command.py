@@ -57,3 +57,42 @@ def test_a_failed_prepare_leaves_no_build_command(tmp_path, monkeypatch):
     monkeypatch.setitem(h._PREPARE_DIAG, case.id, {})
     h._materialize_conflict(case, tmp_path / "r")
     assert h._DETECTED_BUILD_CMD[case.id] == "true"
+
+
+def test_the_tree_takes_one_instant_before_its_first_build(tmp_path, monkeypatch):
+    """A checkout writes a tree's files one after another and a filesystem
+    stamps them in coarse steps, so a committed generated file can carry an
+    instant before the file it is generated from. git writes php's
+    zend_vm_execute.h before the generator inputs it was produced from;
+    where a step boundary falls between them, the build regenerates the
+    headers with the host's tools — and the generator of the 8.4 branch run
+    by the host's PHP 8.5 stops the tree (php-history-0217, and the four
+    cases registered beside it as unbuildable). The tree's content is final
+    when the shared tail starts; its timestamps say nothing but the order
+    the files were written in. There they all take one instant, before any
+    prepare or build, and git's own directory is left alone."""
+    import os
+    import time
+    h = _load_harness()
+    monkeypatch.setattr(
+        h, "resolve_c_build",
+        lambda repo, dataset, default_prepare: ("", "make -j1"))
+    repo = tmp_path / "r"
+    (repo / "Zend").mkdir(parents=True)
+    (repo / ".git").mkdir()
+    (repo / "Zend" / "vm_execute.skl").write_text("input\n")
+    (repo / "Zend" / "vm_execute.h").write_text("generated from the input\n")
+    (repo / ".git" / "index").write_text("")
+    step = 0.001
+    newest = time.time()
+    older = newest - 60 * step          # the checkout's step, sixty times over
+    os.utime(repo / "Zend" / "vm_execute.h", (older, older))
+    os.utime(repo / ".git" / "index", (older, older))
+    case = _case("exit-code-0003")
+    h._post_conflict_tail(case, repo, None)
+    stamps = {str(p.relative_to(repo)): os.stat(p).st_mtime
+              for p in repo.rglob("*") if p.is_file()}
+    assert stamps[".git/index"] == older          # git's own state untouched
+    one = {v for k, v in stamps.items() if k != ".git/index"}
+    assert len(one) == 1, stamps                  # the tree has one instant
+    assert one.pop() >= newest

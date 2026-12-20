@@ -1038,6 +1038,25 @@ own tree the build leaves the committed headers alone and passes.
 - `php-history-0244` (merge `da7558ab4e`, 2025-10-09): the build stops as
   described and no test runs; the merge commit's tree passes 14033.
 
+Why the harness tree regenerated the headers and the merge commit's own
+tree did not was not a property of either tree. A checkout writes a tree's
+files one after another, and the filesystem stamps them in coarse steps:
+git writes `Zend/zend_vm_execute.h` before the generator inputs the
+committed header was produced from (`zend_vm_execute.skl`,
+`zend_vm_gen.php`), and where a step boundary falls between them the
+Makefile's rule for the VM headers sees its inputs as newer and runs the
+generator. Measured (2026-12-20) on the tree of `php-history-0217`, a
+fifth merge of that kind, which stayed in the corpus and stopped the same
+way in a full trial run: without a fix, 3 of 8 materializations
+regenerated the headers.
+
+The eval harness now gives a materialized tree one instant before its
+first prepare or build. On 6 of 6 materializations of that tree the build
+left the committed headers alone; with the human's resolution in the
+conflict's place, the build passed and the suite passed 14047. The four
+cases above left under the race. Whether they return is a build and a
+suite run on each of their own trees, not done at the time of this note.
+
 ### The merge commit's own tree is red (class A) — 2 cases
 
 The trees below differ from their merge commits' trees in nothing that the
