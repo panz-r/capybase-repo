@@ -283,3 +283,49 @@ def test_beam_reaches_the_python_rungs_on_the_terminal_substrate(
 # functions resolve it at call time.
 import tempfile as _tmpfile_mod
 _ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")
+
+
+def test_the_unsplicable_and_the_raising_gate_decline_by_name(monkeypatch):
+    """An unsplicable beam output and a gate that raises each end the
+    rescue; each must say so in the journal, like every other decline
+    in the function."""
+    from capybase import orchestrator as om
+
+    # the beam's output cannot be spliced: _resolved_buffer raises
+    orch = _orch()
+    substrate = [(_unit(), _cand("x\n", "c0"))]
+    monkeypatch.setattr(
+        Orchestrator, "_whole_file_repair",
+        lambda self, *a, **k: [(_unit(), _cand("fixed\n", "c0:mc"))])
+    orch.verification = SimpleNamespace(
+        verify_file=lambda *a, **k: SimpleNamespace(passed=False, hard_failures=[]))
+
+    def _boom(*a, **k):
+        raise ValueError("no span")
+
+    monkeypatch.setattr(om, "_resolved_buffer", _boom)
+    # the pre-check's own splice raises too — it is best-effort
+    assert orch._terminal_beam_rescue("src/m.py", substrate, []) is None
+    declines = [p for n, p in orch.journal.events
+                if n == "terminal_beam_declined"]
+    assert [d["reason"] for d in declines] == ["unsplicable_assembly"]
+    assert declines[0]["round"] == 1
+
+    # the gate raises on the repaired assembly
+    orch = _orch()
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        Orchestrator, "_whole_file_repair",
+        lambda self, *a, **k: [(_unit(), _cand("fixed\n", "c0:mc"))])
+    orch.verification = SimpleNamespace(
+        verify_file=_gate_accepting("fixed\n"))
+
+    def _raise_gate(*a, **k):
+        raise OSError("gate unavailable")
+
+    monkeypatch.setattr(orch.verification, "verify_file", _raise_gate)
+    assert orch._terminal_beam_rescue("src/m.py", substrate, []) is None
+    declines = [p for n, p in orch.journal.events
+                if n == "terminal_beam_declined"]
+    assert [d["reason"] for d in declines] == ["gate_exception"]
+    assert declines[0]["error"].startswith("OSError: gate unavailable")  # exc_text carries the type

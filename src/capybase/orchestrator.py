@@ -9335,6 +9335,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 _before = _resolved_buffer(_original, _round_substrate)
                 _after = _resolved_buffer(_original, beam)
             except Exception:  # noqa: BLE001 — an unsplicable beam output
+                self.journal.emit(
+                    "terminal_beam_declined",
+                    {"path": path, "round": _round,
+                     "reason": "unsplicable_assembly"},
+                    step_index=self.step, path=path)
                 return None
             if not _after or _after == _before:
                 self.journal.emit(
@@ -9348,7 +9353,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     path, substrate[0][0].language, _original, [],
                     repo_root=str(self.git.repo), whole_text=_after,
                     pristine_side_texts=_pristine)
-            except Exception:  # noqa: BLE001 — the gate is best-effort
+            except Exception as exc:  # noqa: BLE001 — the gate is best-effort
+                self.journal.emit(
+                    "terminal_beam_declined",
+                    {"path": path, "round": _round,
+                     "reason": "gate_exception",
+                     "error": exc_text(exc, 160)},
+                    step_index=self.step, path=path)
                 return None
             # R30-F1: own-bytes pass only — a coherence-repaired pass
             # certified text the beam does not carry.

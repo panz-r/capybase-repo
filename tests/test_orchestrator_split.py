@@ -287,7 +287,10 @@ SEAM_MODULE_SIDE_SITES = {
 SEAM_PATCHED_ON_ORCHESTRATOR_ALONE = {
     "_resolved_buffer": {
         "test_declaration_mode_s28.py", "test_orchestrator_split.py",
-        "test_repair_guard_s28.py", "test_terminal_arms_s28.py"},
+        "test_repair_guard_s28.py", "test_terminal_arms_s28.py",
+        # the terminal beam's own decline pin: it raises the splice at
+        # the rescue's two orchestrator-side seats, where the patch holds
+        "test_terminal_beam_s29.py"},
 }
 
 _SRC = REPO / "src" / "capybase"
