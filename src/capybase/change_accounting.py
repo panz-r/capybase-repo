@@ -1033,7 +1033,9 @@ def _derive_missing_for_genuine_merge(
                 res_sections[_i], set()).add(_norm(l))
 
     obligations: list[BranchObligation] = []
-    seen_norm: set[str] = set()
+    # keyed with the table, as the single-branch walk keys it: the same
+    # text under a second TOML table is its own addition
+    seen_norm: set[tuple[str, str | None]] = set()
 
     for side_text, side_label in ((current, "current"), (replayed, "replayed")):
         side_lines = (side_text or "").splitlines()
@@ -1054,14 +1056,14 @@ def _derive_missing_for_genuine_merge(
             if channel in ("comment", "formatting"):
                 continue
             norm = _norm(changed)
-            if norm in seen_norm:
+            hdr = (side_sections[side_idx]
+                   if 0 <= side_idx < len(side_sections) else None)
+            if (norm, hdr) in seen_norm:
                 continue
             # Is this side's addition present in the candidate?
             # Table-scoped for an addition under a TOML header (the
             # same two-container law as the single-branch path).
             present_norms = res_norm
-            hdr = (side_sections[side_idx]
-                   if 0 <= side_idx < len(side_sections) else None)
             if hdr is not None:
                 present_norms = res_by_section.get(hdr, ())
             if norm in present_norms:
@@ -1101,7 +1103,7 @@ def _derive_missing_for_genuine_merge(
                 if exclusive:
                     continue  # exclusive choice — not a dropped addition
             # MISSING — this side's addition was dropped from the merge.
-            seen_norm.add(norm)
+            seen_norm.add((norm, hdr))
             obligations.append(BranchObligation(
                 line=changed, status="MISSING",
                 side=side_label, operation="added", exclusive=False,

@@ -1045,6 +1045,27 @@ def test_the_same_text_added_under_two_tables_obliges_the_second_table():
         ('criterion = "0.3"', "MISSING", False)]
 
 
+def test_the_genuine_merge_walk_judges_each_tables_copy_on_its_own():
+    """One side adds the same ``k = ["t"]`` under two tables and the
+    candidate is a genuine merge. The genuine-merge walk deduplicated by
+    text alone, before its own table-scoped presence test ran: one
+    obligation named the first table's copy, and a candidate holding
+    that one made the second table's addition PRESENT by association —
+    no obligation, no codec and no certificate ever saw it. The
+    single-branch walk judges each table's copy on its own; this walk
+    reads the same key."""
+    base = '[a]\nx = "1"\n\n[b]\ny = "1"\n'
+    side = '[a]\nx = "1"\nk = ["t"]\n\n[b]\ny = "1"\nk = ["t"]\n'
+    merged = base.replace('x = "1"\n', 'x = "1"\n# merged\n')
+    assert _shape(derive_missing_obligations(base, base, side, merged)) == [
+        ('k = ["t"]', "MISSING", False), ('k = ["t"]', "MISSING", False)]
+    # a candidate that keeps the first table's copy still owes the second
+    keeps_first = merged.replace('x = "1"\n# merged\n',
+                                 'x = "1"\n# merged\nk = ["t"]\n')
+    assert _shape(derive_missing_obligations(
+        base, base, side, keeps_first)) == [('k = ["t"]', "MISSING", False)]
+
+
 def test_an_addition_reads_the_container_the_walk_named():
     """The dropped side adds ``serde = "1"`` under ``[dev-dependencies]``
     and the candidate carries the same text under ``[dependencies]``.
