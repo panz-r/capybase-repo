@@ -155,18 +155,22 @@ def test_a_write_leg_failure_declines_the_link_and_keeps_the_round(
     ls-files) and it raised out of populate, letting the harness's
     blanket net replace the module's whole outcome: no rebuild, no
     per-link reasons, a round count of zero where a fetch had
-    succeeded. The write leg declines like the fetch leg."""
+    succeeded. The write leg declines like the fetch leg.
+
+    The failed write is the extraction's. The marker that records the
+    link is no longer a stand-in: the content is the population, and a
+    marker that could not be written is a note on the result."""
     a_bare, a_sha = _remote(tmp_path, "alpha", {"a.txt": "a\n"})
     b_bare, b_sha = _remote(tmp_path, "beta", {"b.txt": "b\n"})
     repo = _case_repo(tmp_path, declared={"ext/alpha", "ext/beta"})
-    orig = sc._record
+    orig = sc._extract
 
-    def _record(gitdir, rel, sha):
+    def _extract(cache, sha, repo, rel, deadline):
         if rel == "ext/alpha":
             raise OSError("no space left on device")
-        orig(gitdir, rel, sha)
+        return orig(cache, sha, repo, rel, deadline)
 
-    monkeypatch.setattr(sc, "_record", _record)
+    monkeypatch.setattr(sc, "_extract", _extract)
     res = sc.populate(
         repo, [sc.Gitlink("ext/alpha", a_sha, str(a_bare)),
                sc.Gitlink("ext/beta", b_sha, str(b_bare))],
