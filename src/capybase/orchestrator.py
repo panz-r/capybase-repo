@@ -30926,6 +30926,26 @@ attach_brief_advisory(prompt, _brief, _window)
         cmd = getattr(self, "_last_gate_cmd", None)
         if not roots or not cmd:
             return False
+        # The transactional contract cannot hold over an unmerged index:
+        # the snapshot's write-tree refuses there and takes no tree, and
+        # a declined repair would then put the worktree bytes back while
+        # the last applied round's staged text stayed in the index — the
+        # bytes the continue commits, judged by no gate. Decline before
+        # anything is applied. A failed read is no clean index.
+        try:
+            _unmerged = self.git.unmerged_paths()
+        except Exception as exc:  # noqa: BLE001 — fail-open, always
+            self.journal.emit(
+                "causal_repair_error",
+                {"stage": "unmerged_index_read",
+                 "error": exc_text(exc, 200)}, step_index=self.step)
+            return False
+        if _unmerged:
+            self.journal.emit(
+                "causal_repair_declined",
+                {"reason": "unmerged index", "unmerged": _unmerged[:8]},
+                step_index=self.step)
+            return False
         state = LoopState()
         # S30-154a: the invocation wall anchor — the ceiling check
         # below reads this ("~2 rounds", never half an hour).

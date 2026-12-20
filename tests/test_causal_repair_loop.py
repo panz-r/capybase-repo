@@ -1574,3 +1574,133 @@ def test_rr17_43_the_obligation_slots_reach_the_third_round_gate():
     reasons2 = st.third_round_denial_reasons(flat, prev, lineage, 0)
     assert "obligations regressed" not in reasons2
 
+
+# ---------------------------------------------------------------------------
+# The transactional contract's floor: the invocation declines over an
+# unmerged index — its snapshot takes no tree there, and a declined
+# repair would leave the last round's staged text in the index.
+# ---------------------------------------------------------------------------
+
+def _banked_round_then_decline(monkeypatch, orch):
+    """The doubles of the banked-mutation pin above: round 0 applies and
+    stages one repair on manager.py, round 1 declines."""
+    import capybase.cluster_repair as cr_mod
+    import capybase.coalesce as co_mod
+    import capybase.orchestrator as orch_mod
+    import capybase.repair_graph as rg_mod
+    import capybase.repair_loop as rl_mod
+    from types import SimpleNamespace as NS
+
+    _diag = NS(path="f.py", symbol="s", severity="error", message="e")
+    _cluster = NS(file_paths={"f.py"}, edits=[1], symbols=[])
+    monkeypatch.setattr(
+        co_mod, "coalesce_roots",
+        lambda keys, diagnostics, clusters: [
+            NS(keys=(k,), evidence=(), diagnostics=[d], cluster=_cluster)
+            for k, d in zip(keys, diagnostics)])
+    monkeypatch.setattr(rg_mod, "build_repair_graph",
+                        lambda *_a, **_k: NS(
+                            nodes={}, edges=[], expanded_tier=99,
+                            ensure_include_tier=lambda: None))
+    monkeypatch.setattr(rg_mod, "extract_repair_cluster",
+                        lambda *a, **k: _cluster)
+    monkeypatch.setattr(rg_mod, "edits_from_diffs",
+                        lambda *a, **k: [])
+    _app = NS(
+        file="manager.py",
+        new_text=("class DatabaseManager:\n"
+                  "    def Repaired(self):\n"
+                  "        return 'repaired'\n"),
+        mechanism="stub", evidence=("e",), changed_lines=(1,),
+        rewrites=(("HasDefaultDatabase", "Repaired"),))
+    _plan = NS(plan_id="p1", origin="model", operations=[_app],
+               expected_effect="eliminate D0", scope=("manager.py",))
+    monkeypatch.setattr(cr_mod, "attempt_cluster_repairs",
+                        lambda *a, **k: [])
+    monkeypatch.setattr(cr_mod, "build_repair_plan",
+                        lambda *a, **k: _plan)
+    monkeypatch.setattr(cr_mod, "verify_plan", lambda *a, **k: [])
+    monkeypatch.setattr(cr_mod, "repair_erases_edits",
+                        lambda a, e: [])
+
+    class _State:
+        def __init__(self):
+            self.rounds = 0
+            self.max_rounds = 2
+
+        def verdict(self, fp, n):
+            return "proceed"
+
+        def record(self, fp, key):
+            self.rounds += 1
+
+        def post_repair_verdict(self, *a, **k):
+            return CONTINUE
+    monkeypatch.setattr(rl_mod, "LoopState", _State)
+    monkeypatch.setattr(rl_mod, "candidate_fingerprint",
+                        lambda d: "fp")
+    monkeypatch.setattr(rl_mod, "delta_progress_key",
+                        lambda *a, **k: (0, 0))
+    monkeypatch.setattr(rl_mod, "lineage_progress_key",
+                        lambda *a, **k: (0, 0))
+    monkeypatch.setattr(orch_mod, "_run_shadows",
+                        lambda *a, **k: None)
+
+    model_calls = {"n": 0}
+
+    def _model_repair(cluster, graph, roots, cand, target):
+        model_calls["n"] += 1
+        return [_app] if model_calls["n"] == 1 else []
+    orch._causal_model_repair = _model_repair
+    orch._portfolio_chooser = lambda: None
+    orch._repair_registry = lambda: None
+    orch._run_tests = lambda label, result, causal_decides=False: False
+    orch._last_causal_delta = NS(root_new_diagnostics=[_diag])
+    orch._last_gate_cmd = "true"
+
+
+def _stage_three_ways(repo: Path, path: str, sides) -> None:
+    """The three stages of ``path`` in the index, as a conflicted merge
+    leaves a path the policy skipped. The worktree is not written."""
+    recs = []
+    for stage, text in enumerate(sides, start=1):
+        oid = git(repo, "hash-object", "-w", "--stdin",
+                  input_text=text).stdout.strip()
+        recs.append(f"100644 {oid} {stage}\t{path}\n")
+    git(repo, "update-index", "--index-info", input_text="".join(recs))
+
+
+def test_a_declined_repair_over_an_unmerged_index_leaves_the_index(
+        tmp_path, monkeypatch):
+    """The repair is entered at the pre-continue gate while a skipped
+    path still holds its unmerged entry. There the snapshot's write-tree
+    refuses and no tree is taken, so the decline's restore put the
+    worktree bytes back and skipped the index: the touched file kept the
+    last round's staged text — the bytes the continue commits, judged
+    by no gate — while the journal said the rollback happened. The
+    invocation declines before anything is applied."""
+    repo = _golden_repo(tmp_path, "unmerged-index")
+    orch = Orchestrator(_config(repo, "true"), repo=str(repo),
+                        resolution_engine=None)
+    _banked_round_then_decline(monkeypatch, orch)
+    _stage_three_ways(repo, "skipped.py", ("base\n", "ours\n", "theirs\n"))
+    assert git(repo, "write-tree", check=False).returncode != 0
+    # ^ the refusal the snapshot meets: "error building trees"
+    before_bytes = (repo / "manager.py").read_bytes()
+    before_entry = git(repo, "ls-files", "-s", "--", "manager.py").stdout
+    before_unmerged = git(repo, "ls-files", "-u", "--", "skipped.py").stdout
+
+    assert orch._try_causal_repair(StepResult(step_index=1)) is False
+
+    assert git(repo, "ls-files", "-s", "--", "manager.py").stdout \
+        == before_entry                     # pre-fix: the staged repair
+    assert git(repo, "ls-files", "-u", "--", "skipped.py").stdout \
+        == before_unmerged
+    assert (repo / "manager.py").read_bytes() == before_bytes
+    events = _spin_journal_events(orch)
+    kinds = [e["event_type"] for e in events]
+    assert "causal_repair_round" not in kinds        # nothing was applied
+    assert "causal_repair_rolled_back" not in kinds  # nothing to roll back
+    assert any(e["event_type"] == "causal_repair_declined"
+               and e["payload"].get("unmerged") == ["skipped.py"]
+               for e in events), kinds

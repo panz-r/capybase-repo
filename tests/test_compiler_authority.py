@@ -252,7 +252,10 @@ def _ci_stub(tmp_path):
     orch.git = SimpleNamespace(
         repo=str(tmp_path),
         write_worktree_file=lambda path, data:
-        (tmp_path / path).write_bytes(data))
+        (tmp_path / path).write_bytes(data),
+        # the causal repair reads the index before it attempts anything:
+        # a transactional repair declines over an unmerged one
+        unmerged_paths=lambda: [])
     return orch
 
 
