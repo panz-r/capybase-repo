@@ -199,6 +199,26 @@ def test_enabled_validator_produces_warning(tmp_path):
     assert any(w.validator == "referenced_symbol_dropped" for w in result.warnings)
 
 
+def test_the_fast_path_still_runs_the_dependency_validator(tmp_path):
+    """The fast path's skip set once spelled this validator by a name no
+    validator carries, so the validator ran under it all along — and
+    still does. That is the kept behavior: the validator's warning is
+    what the risk engine reads to retry a merge that dropped a
+    dependency."""
+    (tmp_path / "validators.py").write_text("def validate(x):\n    return x\n")
+    unit = _unit("validate(data)\n", "validate(data)\n", "validate(data)\n")
+    from capybase.verification import VerificationEngine
+
+    engine = VerificationEngine(
+        [DependencyPreservationValidator(slice_search_globs=[str(tmp_path / "*.py")])],
+        ValidationConfig(reject_if_drops_referenced_symbol=True),
+    )
+    result = engine.verify(unit, CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m", prompt_version="v", resolved_text="data\n"
+    ), fast_verify=True)
+    assert any(w.validator == "referenced_symbol_dropped" for w in result.warnings)
+
+
 def test_conflict_features_not_clobbered_by_validator(tmp_path):
     """Validator features merge without overwriting conflict-spine keys."""
     (tmp_path / "validators.py").write_text("def validate(x):\n    return x\n")

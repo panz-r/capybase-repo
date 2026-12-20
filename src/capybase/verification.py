@@ -10708,7 +10708,7 @@ class VerificationEngine:
         _fast_skip = frozenset({
             "ast_preservation", "preservation_heuristic", "both_sides_represented",
             "intent_coverage", "unattributed_code", "obligation",
-            "needs_human", "verifier_model", "dependency_preservation",
+            "needs_human", "verifier_model",
             "future_obligation", "rust_syntax", "ccs_syntax", "python_syntax",
         })
         for v in self.validators:
