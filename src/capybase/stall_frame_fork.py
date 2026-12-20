@@ -466,14 +466,14 @@ def try_stall_frame_fork(orch, result) -> bool:
             obls = None
         subject = ""
         try:
-            _msg = Path(str(orch.git.repo)) / ".git" / \
-                "rebase-merge" / "message"
-            if _msg.is_file():
-                for _ln in _msg.read_text(
-                        encoding="utf-8", errors="replace").splitlines():
-                    if _ln.strip():
-                        subject = _ln.strip()[:120]
-                        break
+            # the stopped rebase's message, resolved through the
+            # backend: in a linked worktree `.git` is a pointer file
+            # and the joined path is never one
+            for _ln in (orch.git._read_rebase_ref("message") or ""
+                        ).splitlines():
+                if _ln.strip():
+                    subject = _ln.strip()[:120]
+                    break
         except Exception:  # noqa: BLE001 — advisory
             subject = ""
         return {

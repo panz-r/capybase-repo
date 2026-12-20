@@ -57,6 +57,9 @@ class _Git:
     def write_worktree_file(self, path, data):
         (self.repo / path).write_bytes(data)
 
+    def _read_rebase_ref(self, key):
+        return None            # no stopped rebase behind this fake
+
 
 @dataclass
 class _Unit:
@@ -1004,3 +1007,36 @@ def test_a_multi_frame_restore_that_cannot_run_names_each_file(monkeypatch):
     restores = _failed_restores(fake)
     assert restores, "the restores that could not run are not journaled"
     assert {p["path"] for p in restores} == set(files)
+
+
+def test_the_applied_commit_subject_is_read_through_git(tmp_path):
+    """The tie question's state tells the decider the applied commit's
+    subject. The fork read the stopped rebase's message file at
+    `repo/.git/rebase-merge/message` — in a linked worktree `.git` is a
+    pointer file, the joined path is never one, and the state silently
+    lost the subject. The backend resolves the state file through git."""
+    from capybase.git_backend import GitBackend
+    from tests.test_empty_side_decision import _linked_worktree
+
+    wt = _linked_worktree(tmp_path, "Drop the stale frame\n\nbody\n")
+    backend = GitBackend(repo=str(wt))
+    fake = _tie_fake()
+    plain = fake.git                      # the write face stays the fake's
+
+    class _Git:
+        repo = plain.repo         # the merged buffer stays the fake's
+
+        def _read_rebase_ref(self, key):
+            return backend._read_rebase_ref(key)
+
+        def write_worktree_file(self, path, data):
+            plain.write_worktree_file(path, data)
+
+        def read_blob(self, ref, path):
+            return plain.read_blob(ref, path)
+
+    fake.git = _Git()
+    client = _Client(_outcome(CUR_OPT))
+    _fork(fake, client)
+    (q, _unit_key), = client.asks
+    assert "applied commit subject: Drop the stale frame" in "\n".join(q.context)

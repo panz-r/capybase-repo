@@ -16,8 +16,6 @@ never imports orchestrator at module scope.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 from capybase.conflict_model import CandidateResolution, ConflictUnit
 from capybase.unit_outcomes import UnitOutcome
 from capybase.verification import structural_gate_applies
@@ -335,14 +333,14 @@ class EmptySideMixin:
             obliged = sorted(req & def_names)
             subject = ""
             try:
-                _msg = Path(str(self.git.repo)) / ".git" / \
-                    "rebase-merge" / "message"
-                if _msg.is_file():
-                    for _ln in _msg.read_text(
-                            encoding="utf-8", errors="replace").splitlines():
-                        if _ln.strip():
-                            subject = _ln.strip()[:120]
-                            break
+                # the stopped rebase's message, resolved through the
+                # backend: in a linked worktree `.git` is a pointer file
+                # and the joined path is never one
+                for _ln in (self.git._read_rebase_ref("message") or ""
+                            ).splitlines():
+                    if _ln.strip():
+                        subject = _ln.strip()[:120]
+                        break
             except Exception:  # noqa: BLE001 — advisory
                 subject = ""
             return {

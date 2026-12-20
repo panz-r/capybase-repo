@@ -87,7 +87,43 @@ class _Client:
 
 @dataclass
 class _Git:
+    """The backend's face the fork reads: the rebase state file, under
+    the repo's own `.git` (a plain repository; a linked worktree's state
+    lives behind the pointer file, which the real backend resolves)."""
     repo: Path
+
+    def _read_rebase_ref(self, key: str):
+        p = self.repo / ".git" / "rebase-merge" / key
+        if not p.exists():
+            return None
+        return p.read_text(encoding="utf-8", errors="replace").strip() or None
+
+
+def _linked_worktree(tmp_path: Path, message: str) -> Path:
+    """A linked worktree of a fresh repository, stopped in a rebase whose
+    message file sits where git keeps a worktree's state — behind the
+    worktree's `.git` POINTER FILE, never at the joined path."""
+    from tests.conftest import git
+
+    main = tmp_path / "main"
+    main.mkdir()
+    (main / "f.txt").write_text("x\n", encoding="utf-8")
+    git(main, "init", "-q", "-b", "main")
+    git(main, "config", "user.email", "t@t")
+    git(main, "config", "user.name", "t")
+    git(main, "add", "f.txt")
+    git(main, "commit", "-qm", "base")
+    wt = tmp_path / "wt"
+    git(main, "worktree", "add", "-q", "--detach", str(wt), "HEAD")
+    state_dir = Path(git(wt, "rev-parse", "--git-path",
+                         "rebase-merge").stdout.strip())
+    if not state_dir.is_absolute():
+        state_dir = wt / state_dir
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "message").write_text(message, encoding="utf-8")
+    assert (wt / ".git").is_file()                 # the pointer file
+    assert not (wt / ".git" / "rebase-merge" / "message").exists()
+    return wt
 
 
 class _FakeOrch:
@@ -443,3 +479,26 @@ def test_declined_rewrite_payload_carries_the_survivor_lines():
     assert payload["outcome"] == "declined_rewrite"
     assert payload["survivor_lines"] == len(survivor.splitlines())
     assert payload["survivor_lines"] > payload["base_lines"]
+
+
+# ---------------------------------------------------------------------------
+# the applied commit's subject, read where git keeps it
+# ---------------------------------------------------------------------------
+
+def test_the_applied_commit_subject_is_read_through_git(tmp_path):
+    """The fork's state tells the decider the applied commit's subject.
+    It read the stopped rebase's message file at `repo/.git/rebase-merge/
+    message` — in a linked worktree `.git` is a pointer file, the joined
+    path is never one, and the state silently lost the subject. The
+    backend resolves the state file through git."""
+    from capybase.git_backend import GitBackend
+
+    wt = _linked_worktree(tmp_path, "Drop the stale encoder tests\n\nbody\n")
+    era = {"vote": "replayed", "cur_hits": 0, "rep_hits": 4,
+           "cur_churn": 31, "rep_churn": 464}
+    fake = _FakeOrch(era=era, subject="")
+    fake.git = GitBackend(repo=str(wt))
+    client = _Client(_outcome(HONOR))
+    _drive_full(fake, client)
+    state = "\n".join(_question_of(client).context)
+    assert "applied commit subject: Drop the stale encoder tests" in state
