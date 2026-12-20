@@ -117,6 +117,10 @@ def _multi_hunk_rust_unit():
         current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="            max_retries: 5,"),
         replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="            max_retries: 3,\n            timeout_ms: 10000,"),
         original_worktree_text=base, marker_span=(8, 10),
+        # The extractor's answer for the enclosing node, as the structural
+        # enrichment sets it from the worktree text; the inventory names
+        # that, never a base-file search for the worktree row.
+        enclosing_symbol="pub fn new() -> Self {",
     )
 
 

@@ -844,9 +844,7 @@ def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0,
     the right signal for what must change, not the preserve directive.
     """
     try:
-        from capybase.adapters.abstract_parser import (
-            parse_file, enclosing_unit, all_units_flat,
-        )
+        from capybase.adapters.abstract_parser import parse_file, all_units_flat
         from capybase.adapters.structural_context import render_structural_context
         from capybase.adapters.structural_diff import compute_structural_diff_3way
         base_text = unit.base.text or ""
@@ -926,36 +924,43 @@ def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0,
                     f"  …and {len(unit_lines) - _MAX_STRUCT_CTX_UNITS} more "
                     f"(total {len(unit_lines)} structural units)"
                 )
-            # Highlight which unit this conflict falls inside.
-            if unit.marker_span is not None:
-                enc = enclosing_unit(ir, unit.marker_span)
-                if enc and enc.name:
-                    lines.append(f"This conflict is inside: {enc.kind.upper()} {enc.name}")
-                    # The preserve directive is TENTATIVE: shown on the first
-                    # attempt (attempt 0) to orient the model, OMITTED on
-                    # subsequent repairs. The file-structure inventory above is
-                    # always shown — it's orientation. But "preserve ALL units"
-                    # can over-constrain a small model on a second repair where
-                    # the correct fix may legitimately restructure a unit
-                    # (inlining, splitting). On a retry the validator feedback
-                    # is the authoritative signal for what must change.
-                    if attempt == 0:
-                        if len(flat) > 40:
-                            # D7b (s27): "preserve ALL 210 units" over-
-                            # constrains a huge inventory (protobuf-0001's
-                            # unittest.cc) — the directive orients, it does
-                            # not demand verbatim preservation of every
-                            # unit the file ever had.
-                            lines.append(
-                                f"The file has {len(flat)} structural units; "
-                                f"preserve the file's overall structure and "
-                                f"both sides' intent in the conflict region."
-                            )
-                        else:
-                            lines.append(
-                                f"Required: preserve ALL units listed above in the merged output "
-                                f"(the file has {len(flat)} structural unit(s))."
-                            )
+            # Highlight which unit this conflict falls inside — from the
+            # extractor's answer, read from the WORKTREE text the marker
+            # span lives in. A search of the base file's unit spans for the
+            # worktree row compares two frames: every line a side inserted
+            # or deleted above the block moves the row off the base grid
+            # and names the wrong unit. The kind is resolved by NAME in the
+            # inventory; a name is not a coordinate.
+            sym = unit.enclosing_symbol
+            if sym:
+                kind = next((u.kind for u in flat if u.name == sym), "")
+                lines.append(
+                    f"This conflict is inside: {(kind or 'symbol').upper()} {sym}")
+                # The preserve directive is TENTATIVE: shown on the first
+                # attempt (attempt 0) to orient the model, OMITTED on
+                # subsequent repairs. The file-structure inventory above is
+                # always shown — it's orientation. But "preserve ALL units"
+                # can over-constrain a small model on a second repair where
+                # the correct fix may legitimately restructure a unit
+                # (inlining, splitting). On a retry the validator feedback
+                # is the authoritative signal for what must change.
+                if attempt == 0:
+                    if len(flat) > 40:
+                        # D7b (s27): "preserve ALL 210 units" over-
+                        # constrains a huge inventory (protobuf-0001's
+                        # unittest.cc) — the directive orients, it does
+                        # not demand verbatim preservation of every
+                        # unit the file ever had.
+                        lines.append(
+                            f"The file has {len(flat)} structural units; "
+                            f"preserve the file's overall structure and "
+                            f"both sides' intent in the conflict region."
+                        )
+                    else:
+                        lines.append(
+                            f"Required: preserve ALL units listed above in the merged output "
+                            f"(the file has {len(flat)} structural unit(s))."
+                        )
             return "\n".join(lines) + "\n\n"
 
         # Single-hunk (or full-file sides): compute the full 3-way diff.

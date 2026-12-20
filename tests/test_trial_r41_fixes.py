@@ -1024,6 +1024,65 @@ def test_fix7_raw_fragment_sides_fall_back_to_the_file_inventory():
     assert "File structure:" in blk
 
 
+def _shifted_multi_hunk_unit():
+    """A raw-side multi-hunk Python unit whose worktree carries lines
+    inserted above the block: the block sits inside beta, but its
+    worktree row falls on gamma's rows in the base file."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    base = (
+        "def alpha():\n    a = 1\n" + "    a = a + 1\n" * 6
+        + "    return a\n\n\n"
+        "def beta():\n    b = 1\n    b += 1\n    b += 1\n    b += 1\n"
+        "    return b\n\n\n"
+        "def gamma():\n    g = 1\n" + "    g = g + 1\n" * 3
+        + "    return g\n")
+    bl = base.split("\n")
+    assert bl[13] == "    b += 1" and bl[19] == "def gamma():", bl
+    assert len(base) > 200                 # the inventory path's floor
+    pad = ["# a side's edit above the block, carried by the auto-merge "
+           "context"] * 8
+    block = (["<<<<<<< HEAD"] + ["    b += 2"] * 3 + ["======="]
+             + ["    b += 3"] * 3 + [">>>>>>> feat"])
+    worktree = "\n".join(pad + bl[:13] + block + bl[16:])
+    span = (13 + len(pad), 13 + len(pad) + len(block) - 1)
+    assert span[0] > 19          # the worktree row lands on gamma's rows
+    return ConflictUnit(
+        session_id="s", step_index=1, path="app.py", language="python",
+        conflict_type="UU", unit_id="app.py:%d:0" % (span[0] + 1),
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="    b += 2\n" * 3),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="    b += 3\n" * 3),
+        original_worktree_text=worktree, marker_span=span,
+        enclosing_symbol="beta")
+
+
+def test_the_file_inventory_names_the_extractors_enclosing_unit():
+    """The multi-hunk branch — raw sides, the base far larger, the
+    frame-divergent shape by definition — searched the BASE file's unit
+    spans for the conflict's WORKTREE row. Every line a side inserted or
+    deleted above the block moves the worktree rows off the base grid,
+    which is the ordinary case for the branch: the search named a
+    neighbouring unit, or none, where the extractor had already read the
+    enclosing symbol from the worktree text. The sentence now comes from
+    the extractor's answer; the kind is resolved by name, never by a
+    coordinate."""
+    from capybase.resolution_engine import _structural_context_block
+    unit = _shifted_multi_hunk_unit()
+    blk = _structural_context_block(unit)
+    assert "File structure:" in blk
+    inside = [ln for ln in blk.splitlines()
+              if ln.startswith("This conflict is inside")]
+    assert inside == ["This conflict is inside: FUNCTION beta"], blk  # pre-fix: gamma
+    # without an extractor answer there is no sentence to make
+    unit.enclosing_symbol = None
+    blk = _structural_context_block(unit)
+    assert "This conflict is inside" not in blk
+    assert "File structure:" in blk
+
+
 def test_fix8_name_alignment_keys_on_the_declaration_keyword():
     """`struct Worker` and `impl Worker` share a name: the impl
     fragment was handed the struct as its base (tikv-0015 #s1)."""
