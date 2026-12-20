@@ -6673,6 +6673,15 @@ def _container_trailer(
     """
     if language == "python" or not enc_lines:
         return []
+    # The close is the last NON-BLANK line, as the preamble reads it. A
+    # container text may end in blank lines ("}\n\n" → ["}", ""]): read
+    # literally, the last line is no close, the locator answered [], and a
+    # rebuild whose emit_trailer the preamble had set lost the close brace
+    # and the trailer whole. The lines after the close are no trailer.
+    close_idx = len(enc_lines) - 1
+    while close_idx > 0 and not enc_lines[close_idx].strip():
+        close_idx -= 1
+    enc_lines = enc_lines[:close_idx + 1]
     last = enc_lines[-1]
     if last.strip() not in ("}", "};"):
         return []  # not a brace-closed container

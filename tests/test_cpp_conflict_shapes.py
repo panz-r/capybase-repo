@@ -675,6 +675,28 @@ def test_rr55_20_trailer_scan_refusals():
         ["void b() {\n    y();\n}"], "cpp") == ["    // trailing note", "}"]
 
 
+def test_the_trailer_locator_finds_the_close_past_trailing_blank_lines():
+    """The preamble that decides whether to emit a container's trailer
+    reads the close as the text's last NON-BLANK line; the locator that
+    finds the trailer read the literal last line. After the one-line law
+    a container text ending in blank lines normalizes to lines ending
+    ``["}", ""]``: the preamble set emit_trailer, the locator answered
+    nothing, and the rebuilt container went out with its header and its
+    bodies and no close brace — an unbalanced container where a
+    deterministic resolution exists, and the trailing comment run lost."""
+    from capybase.structural_resolver import _container_trailer
+    closed = ["class Store {", "    int a;", "}"]
+    assert _container_trailer(closed, ["int a;"], "cpp") == ["}"]
+    assert _container_trailer(closed + [""], ["int a;"], "cpp") == ["}"]
+    assert _container_trailer(closed + ["", ""], ["int a;"], "cpp") == ["}"]
+    noted = ["class Store {", "    int a;", "", "    // kept", "}"]
+    assert _container_trailer(noted + [""], ["int a;"], "cpp") == (
+        ["", "    // kept", "}"])
+    # a text whose last non-blank line is no close is still no container
+    assert _container_trailer(["class Store {", "    int a;", ""], ["int a;"],
+                              "cpp") == []
+
+
 def test_rr55_23_guard_forced_emission_is_flat():
     """RR55-23: on the GUARDED framing path (the RR51-02/10 flags
     forced False) body_indent still read enc line 1 — on a multi-line
