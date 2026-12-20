@@ -14,13 +14,8 @@ import re
 import tempfile
 
 from capybase.unit_outcomes import UnitOutcome
+from capybase.verification import _parse_cc_error_path
 from capybase.whole_file_sides import FRAGMENT_GUARD_FLOOR, _fragment_share
-
-#: A ``file:line`` or ``file:line:col`` coordinate in a compiler's line, by
-#: the repository's path or by the worktree's.
-_LOCATION = re.compile(
-    r"(?<![\w.])((?:\.{1,2}/)?(?:[\w.\-@]+/)*[\w.\-]+\.[A-Za-z][\w.\-]{0,5})"
-    r":(\d+)(?::\d+)?")
 
 
 #: A compiler line that is not an error's: a note's or a warning's. The gate
@@ -43,9 +38,18 @@ def _build_error_lines(failure) -> "list[str]":
 
 
 def _located_files(text: str) -> "set[str]":
-    """The files a text's coordinates name."""
-    return {m.group(1).replace("\\", "/")
-            for m in _LOCATION.finditer(text or "")}
+    """The files a text's coordinates name, each line by the one
+    diagnostic-location grammar the gate and the stall fork read: the
+    colon dialect, the paren dialect and the traceback form. A grammar of
+    the tracker's own saw no paren dialect, and admitted any token shaped
+    like a coordinate — a prose reference included, which then acquitted a
+    round of its own file's failure."""
+    files: set[str] = set()
+    for line in (text or "").splitlines():
+        named, _line = _parse_cc_error_path(line)
+        if named:
+            files.add(named.replace("\\", "/"))
+    return files
 
 
 class _BetterBufferTracker:

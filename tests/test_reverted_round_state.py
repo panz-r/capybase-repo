@@ -176,6 +176,30 @@ def test_where_a_round_fails_is_read_from_the_locations_its_errors_name():
     assert _BetterBufferTracker.fails_in_file(_in_the_build(elsewhere), None) is True
 
 
+def test_where_a_round_fails_is_read_through_the_one_location_grammar():
+    """The tracker read coordinates with a grammar of its own, beside the
+    one the gate and the stall fork read. It saw no paren dialect — tsc's
+    and MSVC's ``src/index.ts(12,5)`` — and admitted any token shaped like
+    a coordinate, a prose reference included. With a prose reference the
+    only located name and the repaired file's own error in the paren
+    dialect, the round was acquitted of its own file's failure, and ranked
+    above every round that fails in the file: the inverse of the law the
+    method states."""
+    from capybase.orchestrator import _BetterBufferTracker
+    file = "src/app.ts"
+    prose = "see docs/build.md:42"
+    assert _BetterBufferTracker.fails_in_file(_in_the_build([
+        prose, "src/app.ts(12,5): error TS2304: Cannot find name 'x'"]),
+        file) is True
+    # the file's error in the colon dialect is the same answer
+    assert _BetterBufferTracker.fails_in_file(_in_the_build([
+        prose, "src/app.ts:12:5: error TS2304: Cannot find name 'x'"]),
+        file) is True
+    # and a round whose every error is in another file is still another's
+    assert _BetterBufferTracker.fails_in_file(_in_the_build(
+        ["src/other.ts(3,1): error TS2322: bad type"]), file) is False
+
+
 def test_a_note_or_a_warning_does_not_say_a_round_fails_in_the_file():
     """The gate collects every compiler line that carries the word "error",
     and a note can carry it in a name: GCC's "in expansion of macro
