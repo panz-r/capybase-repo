@@ -129,7 +129,25 @@ def test_rescue_declines_when_no_side_verifies_and_restores():
     probes = [p for e, p in orch.journal.events
               if e == "side_takeover_rescue_probe"]
     assert len(probes) == 2 and all(not p["passed"] for p in probes)
-    # worktree restored to the spliced buffer after the failed probes
+    # worktree restored to the recorded text after the failed probes
+    assert orch._writes[-1] == _SPLICED
+
+
+def test_a_failed_disk_read_restores_the_recorded_worktree_text(tmp_path):
+    """The rescue runs at repair exhaustion: the buffer is the last
+    repaired text, never accepted, while the worktree holds the content
+    that was — the recorded worktree text. On a read of the disk that
+    fails, the restore's fallback is that text. The capture took the
+    buffer for it, so a decline after a failed read wrote the
+    never-accepted repair to the file the caller then went on from."""
+    repaired = _SPLICED.replace("broken {{{\n", "repaired {{{\n")
+    assert repaired != _SPLICED
+    orch = _orch(_PassVer(ok_texts=set()))
+    orch.git.repo = str(tmp_path / "nowhere")   # the disk read fails
+    out = orch._try_side_takeover_rescue(
+        "f.c", "c", _SPLICED, _units(), repaired, wall_deadline=None)
+    assert out is None
+    assert repaired not in orch._writes
     assert orch._writes[-1] == _SPLICED
 
 

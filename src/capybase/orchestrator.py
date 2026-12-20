@@ -29477,11 +29477,11 @@ attach_brief_advisory(prompt, _brief, _window)
         # and never wrote it. Restore the pre-probe disk state on decline,
         # never the buffer (the wsr rung's restore contract is mid-loop and
         # does not transfer here). The capture and its closure are the
-        # helper's: the disk text, the buffer only as a failed read's
-        # fallback. The worktree is left holding what it held before the
-        # probes, so the caller's remaining exhaustion arms and the
-        # end-of-step write operate on it.
-        _restore_pre_probe = self._pre_probe_capture(path, buffer)
+        # helper's: the disk text, the recorded worktree text (``original``)
+        # only as a failed read's fallback — the buffer never. The worktree
+        # is left holding what it held before the probes, so the caller's
+        # remaining exhaustion arms and the end-of-step write operate on it.
+        _restore_pre_probe = self._pre_probe_capture(path, original)
         outcomes: dict[str, tuple[bool, object]] = {}
         import time as _probe_time
 

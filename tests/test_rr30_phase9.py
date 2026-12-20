@@ -215,8 +215,9 @@ def test_rr30_42_probe_loop_restores_on_exception():
     orch = _orch(_RaiseOnSecond(ok_texts=set()))
     with pytest.raises(RuntimeError):
         orch._try_side_takeover_rescue(*_args(orch))
-    # the worktree is restored to the PRE-PROBE text (the buffer —
-    # the fake repo path has no file, so the fallback applies)
+    # the worktree is restored to the PRE-PROBE text (the recorded
+    # worktree text — the fake repo path has no file, so the fallback
+    # applies)
     assert orch._writes[-1] == _SPLICED
 
 
