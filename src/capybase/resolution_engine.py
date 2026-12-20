@@ -7176,18 +7176,21 @@ def _context_line(cand_lines: "list[str]", marked: "list[str]", index: int,
     conflict (``step`` is -1 before it and +1 after it), widened until the
     window is found once. None when the candidate does not carry those
     lines: the unit's own text has neither the lines before its conflict
-    nor those after it."""
+    nor those after it. At the marked text's edge the window is as wide as
+    the edge has: a conflict one line above the file's end is known by
+    that one line."""
     for width in range(2, 9):
         window = [marked[index + step * k] for k in range(width)
                   if 0 <= index + step * k < len(marked)]
-        if len(window) < 2:
+        if not window:
             return None
+        n = len(window)
         if step < 0:
-            found = [j for j in range(width - 1, len(cand_lines))
-                     if cand_lines[j - width + 1:j + 1] == window[::-1]]
+            found = [j for j in range(n - 1, len(cand_lines))
+                     if cand_lines[j - n + 1:j + 1] == window[::-1]]
         else:
-            found = [j for j in range(0, len(cand_lines) - width + 1)
-                     if cand_lines[j:j + width] == window]
+            found = [j for j in range(0, len(cand_lines) - n + 1)
+                     if cand_lines[j:j + n] == window]
         if len(found) > 1:
             continue
         return found[0] if found else None

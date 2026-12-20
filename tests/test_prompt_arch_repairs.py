@@ -413,6 +413,69 @@ def _whole_file_unit(current: str, replayed: str, path="include/uv.h"):
     )
 
 
+# ---------------------------------------------------------------------------
+# A conflict one line above its file's end, in a candidate that is the
+# file. The lines the marked text has on either side of the markers are
+# what find the conflict there, known in the candidate by a window of the
+# marked text's lines running away from it — two lines at least, and at
+# the file's last line there is one.
+# ---------------------------------------------------------------------------
+
+_LAST = "int last(void) { return 0; }"
+
+
+def _edge_unit(head: list):
+    """A marker unit in a file that ends, with no newline, one line after
+    its conflict; ``head`` is what stands before it."""
+    marked = "\n".join([*head, "<<<<<<< ours", "    x = 1;", "=======",
+                        "    x = 2;", ">>>>>>> theirs", _LAST])
+    return ConflictUnit(
+        session_id="s", step_index=1, path="f.c", language="c",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="b"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="    x = 1;"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="    x = 2;"),
+        original_worktree_text=marked, marker_span=(len(head), len(head) + 4))
+
+
+def _edge_head():
+    return [f"int before_{i}(void) {{ return {i}; }}" for i in range(20)]
+
+
+def test_a_conflict_one_line_above_the_files_end_is_placed():
+    """The after-context is the file's last line: a window of one line,
+    found once in the candidate. The helper answered None at every
+    width, and the candidate that was the file read as the unit's own
+    text."""
+    from capybase.resolution_engine import _block_place
+    head = _edge_head()
+    lines = [*head, "    x = 3;", _LAST]
+    assert _block_place(lines, _edge_unit(head)) == (20, 21)
+
+
+def test_a_conflict_at_the_files_first_line_one_line_above_its_end_is_placed():
+    """Nothing stands before the conflict and one line after it: the
+    resolution is the candidate's first line."""
+    from capybase.resolution_engine import _block_place
+    assert _block_place(["    x = 3;", _LAST], _edge_unit([])) == (0, 1)
+
+
+def test_a_file_candidate_one_line_after_its_conflict_keeps_the_error_line(
+        default_profile):
+    """A whole-file repair hands the builder the file, and the
+    compiler's line is the file's own. Unplaced, the file read as the
+    unit's text and the line was shifted back by the conflict's offset:
+    the window opened twenty lines above the error."""
+    head = _edge_head()
+    lines = [*head, "    x = 3;", _LAST]
+    p = build_shattered_repair_prompt(
+        _edge_unit(head), _candidate("\n".join(lines)),
+        [_fail("f.c:22:18: error: expected ';' before '}'")])
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 14 and nums[-1] == 22, nums
+    assert f"{22:5d}| {_LAST}" in p
+
+
 def _errno_list(tail):
     """A header: sixty plain lines, fifty entries of one macro list, the
     given tail, sixty plain lines."""
