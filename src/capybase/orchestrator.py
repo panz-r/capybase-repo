@@ -16424,8 +16424,9 @@ attach_brief_advisory(prompt, _brief, _budget)
         if not errors:
             return _decline("declined_no_diagnostics")
 
-        # the windowed context: ±15 lines around each diagnostic's
-        # line, capped (the whole file cannot ride the window)
+        # the windowed context: ±15 lines around each of the first three
+        # diagnostics' lines (at most ninety-three lines; the whole file
+        # cannot ride the window)
         lines = buffer.split("\n")
         centers = []
         from capybase.context_builder import SharedBuilderCore
@@ -16447,8 +16448,6 @@ attach_brief_advisory(prompt, _brief, _budget)
         keep: set = set()
         for c in centers[:3]:
             keep.update(range(max(0, c - 16), min(len(lines), c + 15)))
-        if len(keep) > 130:
-            keep = set(sorted(keep)[:130])
         ctx = "\n".join(
             f"{i + 1}: {lines[i]}" for i in sorted(keep))
         prompt = (

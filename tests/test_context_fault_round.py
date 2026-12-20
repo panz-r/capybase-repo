@@ -563,3 +563,27 @@ def test_an_over_window_prompt_declines_before_the_call():
     assert last["window"] == 1024 and last["output_tokens~"] == 2048
     assert last["prompt_tokens~"] + 2048 > 1024 - 256
     assert last["estimator"]
+
+
+def test_no_diagnostic_window_is_dropped_by_a_line_cap():
+    """The prompt's context window carried a 130-line cap after the
+    windows were built. Three windows of thirty-one lines hold at most
+    ninety-three, so the cap suggested a budget law that did not exist:
+    no diagnostic's window could be dropped by it."""
+    import re
+
+    fake = _FakeOrch()
+    big = "".join(f"int line_{i}(void) {{ return {i}; }}\n"
+                  for i in range(1, 5001))
+    fake.buffer = big
+    (fake.repo / fake.path).write_text(big, encoding="utf-8")
+    fake._seam_entry_diagnostics = [
+        "src/f.c:10:1: error: first", "src/f.c:2500:1: error: second",
+        "src/f.c:4990:1: error: third"]
+    fake.engine.response = BAD_EDITS
+    _round(fake)
+    prompt, = fake.engine.prompts
+    numbered = re.findall(r"(?m)^(\d+): ", prompt)
+    assert 2500 in map(int, numbered) and 4990 in map(int, numbered)
+    assert 10 in map(int, numbered)
+    assert len(numbered) <= 93          # three windows of thirty-one
