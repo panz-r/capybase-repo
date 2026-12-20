@@ -1074,7 +1074,10 @@ def _try_deterministic_cc_repair(
                 if not candidate_line.endswith(";") and not candidate_line.endswith("{") \
                         and not candidate_line.endswith("}") and not candidate_line.endswith(":") \
                         and not candidate_line.endswith(","):
-                    lines[i] = candidate_line + ";"
+                    # The cell keeps its own \r (the consensus twin's law):
+                    # a CRLF file stays CRLF end to end.
+                    lines[i] = candidate_line + ";" + (
+                        "\r" if lines[i].endswith("\r") else "")
                     repaired = "\n".join(lines)
                     break
 
@@ -1152,11 +1155,17 @@ def _try_deterministic_cc_repair(
         # literal starts (or ends without termination).
         if target_idx < len(lines):
             line = lines[target_idx]
+            # The cell's carriage return, when it carries one: what the arm
+            # appends goes BEFORE it. Appended after it, the closing quote
+            # landed on the far side of the return and the literal stayed
+            # unterminated.
+            _cr = "\r" if line.endswith("\r") else ""
+            _cell = line[:-1] if _cr else line
             # Strip line comments before counting quotes — a `'` or `"`
             # inside a // comment (e.g. `// don't`) must not trigger a
             # stray quote append.
-            _comment_pos = line.find("//")
-            _code_part = line[:_comment_pos] if _comment_pos >= 0 else line
+            _comment_pos = _cell.find("//")
+            _code_part = _cell[:_comment_pos] if _comment_pos >= 0 else _cell
             for q in ('"', "'", "*/"):
                 count = 0
                 i = 0
@@ -1171,12 +1180,12 @@ def _try_deterministic_cc_repair(
                     i += 1
                 if q in ("*/",):
                     # Block comment close
-                    if "/*" in line and "*/" not in line:
-                        lines[target_idx] = line + " */"
+                    if "/*" in _cell and "*/" not in _cell:
+                        lines[target_idx] = _cell + " */" + _cr
                         repaired = "\n".join(lines)
                         break
                 elif count % 2 == 1:
-                    lines[target_idx] = line + q
+                    lines[target_idx] = _cell + q + _cr
                     repaired = "\n".join(lines)
                     break
 
