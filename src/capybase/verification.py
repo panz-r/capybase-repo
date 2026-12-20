@@ -10816,9 +10816,9 @@ class VerificationEngine:
         doctrine and the repair rungs that borrow from a side.
         To the duplicate-definition check the sides are a baseline too: a
         name a side's own file already carries in several rows is not
-        introduced by the merge. To the LSP diagnostics check likewise: an
-        error a side's own file already carried is not introduced by the
-        merge (each side is one more run of the tool).
+        introduced by the merge. To the two diagnostics checks likewise —
+        LSP, clippy: an error a side's own file already carried is not
+        introduced by the merge (each side is one more run of the tool).
 
         Returns the same ``VerificationResult`` shape so ``RiskEngine.decide``
         and the orchestrator consume it unchanged. ``unit_id``/``candidate_id``
@@ -12439,7 +12439,8 @@ class VerificationEngine:
         if language == "rust":
             self._run_clippy_check(
                 path, original, whole, repo_root, hard, features,
-                whole_is_pristine=_whole_is_pristine
+                whole_is_pristine=_whole_is_pristine,
+                sides=pristine_side_texts,
             )
 
         # Shadow tests (Phase B): best-effort run of tests for this module.
@@ -12856,6 +12857,7 @@ class VerificationEngine:
         features: dict[str, float | int | str | bool],
         *,
         whole_is_pristine: bool = False,
+        sides: list[str] | None = None,
     ) -> None:
         """Run ``cargo clippy`` and flag NEW lint findings the merge introduces.
 
@@ -12878,6 +12880,15 @@ class VerificationEngine:
         and comments the SECOND side's out, so a probed second side's own
         findings would be absent from that baseline and read as
         merge-introduced.
+
+        That law's other half is the LSP check's too (``sides``, the two
+        stage sides where the seat passes them): a finding a side's own file
+        already carried was there before the merge, and a merged whole is
+        held to no finding the blanked original or either side carries. Each
+        side is one more run of the tool, the side written to the file for
+        its run as the two texts above are. A side the tool does not check
+        abstains the whole check as an unchecked baseline does: deltaed
+        without that side, its own findings read as new.
         """
         features.setdefault("clippy_checked", False)
         features.setdefault("clippy_new_finding_count", 0)
@@ -12914,7 +12925,8 @@ class VerificationEngine:
             return
         # Baseline: temporarily write the marker-blanked (one-side) original,
         # run clippy, then restore the saved worktree state.
-        with temp_worktree_file(repo_root, path, _blank_markers_one_side(original, "rust"),
+        baseline_src = _blank_markers_one_side(original, "rust")
+        with temp_worktree_file(repo_root, path, baseline_src,
                                 journal=self._probe_journal):
             baseline = lsp_mod.run_clippy(
                 repo_root, cargo_path=self.config.cargo_path
@@ -12926,6 +12938,22 @@ class VerificationEngine:
             return
         features["clippy_checked"] = True
         baseline_diags = list(baseline.diagnostics)
+        checked_texts = {baseline_src}
+        for side in (sides or ()):
+            if not side or not side.strip() or side in checked_texts:
+                continue
+            checked_texts.add(side)
+            with temp_worktree_file(repo_root, path, side,
+                                    journal=self._probe_journal):
+                side_run = lsp_mod.run_clippy(
+                    repo_root, cargo_path=self.config.cargo_path
+                )
+            if not side_run.checked:
+                # the side's findings are unknown; deltaed without them its
+                # own read as new, and the merge that kept them is refused
+                features["clippy_checked"] = False
+                return
+            baseline_diags.extend(side_run.diagnostics)
         new_findings = compute_diagnostic_delta(
             baseline_diags, list(after.diagnostics),
             suppress_codes=set(self.config.rust_suppress_codes or []),

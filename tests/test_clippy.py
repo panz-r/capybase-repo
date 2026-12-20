@@ -213,3 +213,99 @@ def test_clippy_pristine_side_suppressed_against_the_marker_file(
                              whole_text=side, repo_root=str(tmp_path))
     assert _clippy(res), "a side's own lint stopped flagging"
     assert res.features["clippy_new_finding_count"] == 1
+
+
+_FIRST = (
+    "pub struct Config { pub port: u16 }\n"
+    "impl Config {\n"
+    "    pub fn new() -> Self { Config { port: 8080 } }\n"
+    "}\n"
+)
+_SECOND = (
+    "pub struct Config { pub port: u16 }\n"
+    "impl Config {\n"
+    "    pub fn new() -> Self { Config { port: 9090 + 0 } }\n"
+    "}\n"
+)
+# a genuine merge: the second side's line kept, and a line neither side has
+_MERGED = (
+    "pub struct Config { pub port: u16 }\n"
+    "impl Config {\n"
+    "    pub fn new() -> Self { Config { port: 9090 + 0 } }\n"
+    "    pub fn is_http(&self) -> bool { self.port == 8080 }\n"
+    "}\n"
+)
+
+
+def _linting_run(monkeypatch, *, unchecked_for=()):
+    """A clippy that reports one finding per live `+ 0` line of the file on
+    disk, and does not check at all when the disk holds a given text."""
+    import capybase.adapters.lsp as lsp_mod
+
+    def _stub_clippy(repo_root, *, cargo_path="cargo", deny_warnings=True,
+                     timeout=180):
+        source = (Path(repo_root) / "src" / "config.rs").read_text()
+        if source in unchecked_for:
+            return lsp_mod.Diagnostics(checked=False, tool="stub")
+        diags = [
+            lsp_mod.Diagnostic(
+                severity="error", line=i,
+                message="identity operation on port (`+ 0` applied)")
+            for i, line in enumerate(source.splitlines())
+            if "+ 0" in line and not line.lstrip().startswith("//")
+        ]
+        return lsp_mod.Diagnostics(checked=True, tool="stub",
+                                   diagnostics=diags)
+
+    monkeypatch.setattr(lsp_mod, "run_clippy", _stub_clippy)
+    return VerificationEngine.default(
+        ValidationConfig(enable_clippy=True, clippy_severity="error"))
+
+
+_MARKED = (
+    "pub struct Config { pub port: u16 }\n"
+    "impl Config {\n"
+    "<<<<<<< H\n"
+    "    pub fn new() -> Self { Config { port: 8080 } }\n"
+    "=======\n"
+    "    pub fn new() -> Self { Config { port: 9090 + 0 } }\n"
+    ">>>>>>> b\n"
+    "}\n"
+)
+
+
+def test_clippy_holds_a_merge_to_no_lint_a_side_s_file_carried(
+        tmp_path, monkeypatch):
+    """The baseline is the blanked original — the FIRST side's lines live,
+    the SECOND side's commented out — so a merge keeping the second side's
+    code was held to a finding that side's own file carried, and at error
+    severity a compiling merge was refused. The two stage sides are
+    baselines the way the LSP check's are: each is one more run of the
+    tool."""
+    engine = _linting_run(monkeypatch)
+    res = engine.verify_file(
+        "src/config.rs", "rust", _MARKED, [], whole_text=_MERGED,
+        pristine_side_texts=[_FIRST, _SECOND], repo_root=str(tmp_path))
+    refused = [f.message for f in res.hard_failures if f.validator == "clippy"]
+    assert refused == []
+    assert res.features["clippy_checked"] is True
+    assert res.features["clippy_new_finding_count"] == 0
+    # without the sides the same merge is measured against the blanked base
+    res = engine.verify_file(
+        "src/config.rs", "rust", _MARKED, [], whole_text=_MERGED,
+        repo_root=str(tmp_path))
+    assert res.features["clippy_new_finding_count"] == 1
+
+
+def test_clippy_abstains_when_a_side_s_run_is_unchecked(
+        tmp_path, monkeypatch):
+    """A side the tool does not check abstains the whole check, as an
+    unchecked baseline does: deltaed without that side, its own findings
+    read as new."""
+    engine = _linting_run(monkeypatch, unchecked_for=(_SECOND,))
+    res = engine.verify_file(
+        "src/config.rs", "rust", _MARKED, [], whole_text=_MERGED,
+        pristine_side_texts=[_FIRST, _SECOND], repo_root=str(tmp_path))
+    assert res.features["clippy_checked"] is False
+    assert res.features["clippy_new_finding_count"] == 0
+    assert not [f for f in res.hard_failures if f.validator == "clippy"]
