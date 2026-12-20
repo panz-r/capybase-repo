@@ -364,7 +364,9 @@ def try_stall_frame_fork(orch, result) -> bool:
     rep_text = sides.get("replayed") or ""
     if not cur_text.strip() or not rep_text.strip():
         return _decline("declined_empty_side", path)
-    merged_paths = orch._step_merged_paths(result)
+    # step_scoped: the evidence COUNTS the step's merged paths, and the
+    # unit-loop channel is cross-step stale (the attribution arm's law)
+    merged_paths = orch._step_merged_paths(result, step_scoped=True)
     file_p = Path(orch.git.repo) / path
     try:
         # RR59-04: the substrate snapshot feeds _restore — disk

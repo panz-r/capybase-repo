@@ -290,6 +290,24 @@ def test_tie_honor_current_writes_the_frame():
     assert p["phase"] == "tie" and p["outcome"] == "frame_current"
 
 
+def test_the_tie_evidence_counts_this_step_s_merged_paths_alone():
+    """The tie wire's question tells the model how many other files this
+    step also merged. The unit-loop channel accumulates across steps and
+    is never cleared, so on the second step of a rebase whose first
+    merged anything, the count named those paths too — at the one ask
+    where a model authorizes a destructive whole-file take. The
+    attribution arm reads the step's own channels for its count; the
+    evidence built one screen down did not."""
+    fake = _tie_fake()
+    fake._units_by_path = {"pkg/prior.c": [_Unit("pkg/prior.c:1:0")]}
+    client = _Client(_outcome(CUR_OPT))
+    assert _fork(fake, client) is True
+    (q, _unit_key), = client.asks
+    state = "\n".join(q.context)
+    assert "this step also merged 0 other files" in state
+    assert "pkg/prior.c" not in state
+
+
 def test_tie_honor_replayed_writes_the_frame():
     fake = _tie_fake()
     client = _Client(_outcome(REP_OPT))
