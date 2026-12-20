@@ -28053,19 +28053,34 @@ attach_brief_advisory(prompt, _brief, _window)
             path, units[0].original_worktree_text or base_text)
         try:
             self._write_worktree_only(path, cur, accepted=None)
+            # The side rides as a pristine side: that arms the repair
+            # exemption (a preprocessor-blind brace counter never
+            # "repairs" a side whose braces sit in #if branches — the
+            # build decides).
             val = self.verification.verify_file(
                 path, language, units[0].original_worktree_text or base_text, [],
                 repo_root=str(self.git.repo), whole_text=cur,
-                whole_is_pristine_side=True)
+                whole_is_pristine_side=True, pristine_side_texts=[cur])
             if not val.passed:
                 _restore_pre_probe()
+                self.journal.emit(
+                    "deletion_respect_swap_declined",
+                    {"path": path, "reason": "verify_failed",
+                     "hard_failures": [
+                         str(f.message) for f in val.hard_failures][:3]},
+                    step_index=self.step, path=path)
                 return None
-            # R1 (s22): the rung may have repaired the swapped-in text — write
-            # and carry the repaired version (what was validated).
-            _rt = getattr(val, "resolved_text", None)
-            if _rt is not None:
-                cur = _rt
-                self._write_worktree_only(path, cur, accepted=None)
+            # R1 (s22): a pristine side that needed a coherence repair to
+            # pass is no longer the pristine side. Decline the swap, as the
+            # true-side portfolio does, rather than ship a repaired side
+            # as "the verified upstream side".
+            if getattr(val, "resolved_text", None) is not None:
+                _restore_pre_probe()
+                self.journal.emit(
+                    "deletion_respect_swap_declined",
+                    {"path": path, "reason": "coherence_repair_needed"},
+                    step_index=self.step, path=path)
+                return None
             # S30-163a: THE BUILD ADJUDICATION — the swap's final text must
             # pass the session's targeted build, or at least not break a
             # buffer that passed it (the redis-0032 doctrine: a floor never
@@ -28279,11 +28294,17 @@ attach_brief_advisory(prompt, _brief, _window)
         # the text the gate rejected.
         _restore_pre_probe = self._pre_probe_capture(
             path, units[0].original_worktree_text or base_text)
+        # The step's sides are the baseline the whole-file gate holds the
+        # pruned buffer to — a row of a name a side already carries is
+        # not the prune's — and they arm the repair exemption: the buffer
+        # was cut out of them.
+        _sides = [t for t in (sides.get("current", ""), rep) if t.strip()]
         try:
             self._write_worktree_only(path, pruned, accepted=None)
             val = self.verification.verify_file(
                 path, language, units[0].original_worktree_text or base_text, [],
-                repo_root=str(self.git.repo), whole_text=pruned)
+                repo_root=str(self.git.repo), whole_text=pruned,
+                pristine_side_texts=_sides or None)
             if not val.passed:
                 # The bytes go back before the verdict is journaled: a sink
                 # that raises mid-emit must not strand the probed side on
@@ -28293,8 +28314,16 @@ attach_brief_advisory(prompt, _brief, _window)
                 return None
             _rt = getattr(val, "resolved_text", None)
             if _rt is not None:
+                # The pruned buffer is a rescue product, not a pristine
+                # side: a coherence repair it needed is kept — what was
+                # validated ships — and named.
                 pruned = _rt
                 self._write_worktree_only(path, pruned, accepted=None)
+                self.journal.emit(
+                    "deletion_respect_prune",
+                    {"repaired": "coherence_repair_adopted",
+                     "buffer_in_replayed": round(in_rep, 4)},
+                    step_index=self.step, path=path)
             # S30-163a: the same build adjudication as the swap arm — a floor
             # never breaks a buffer that passed the session's targeted build.
             if not self._deletion_respect_build_adjudication(

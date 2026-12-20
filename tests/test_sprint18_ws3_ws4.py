@@ -1371,3 +1371,89 @@ def test_prune_restores_pre_probe_bytes_when_the_verify_raises(tmp_path: Path):
     else:
         raise AssertionError("the raise must reach the caller")
     assert (repo / "app.py").read_text() == pre
+
+
+class _RepairedVerdict:
+    """A verifier verdict that passes only after a coherence repair: the
+    repair set resolved_text, so the text the arm handed over came back
+    changed."""
+
+    passed = True
+    resolved_text = "<repaired>"
+    hard_failures: list = []
+
+
+def test_the_swap_declines_a_side_the_verifier_repaired(tmp_path: Path):
+    """The swap handed the verifier the upstream side as a pristine side
+    but named no pristine-side text, so the repair exemption stayed
+    disarmed: on a side whose braces sit inside conditional arms the
+    preprocessor-blind brace counter "repaired" the pristine side, the
+    arm adopted the mutation, and the candidate shipped as the verified
+    upstream side. The side now rides as a pristine side (the exemption
+    armed), and a side that still comes back repaired is declined — a
+    repaired side is no longer the pristine side — with a named event."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    pre = (repo / "app.py").read_text()
+    seen: dict = {}
+
+    def _verify(*a, **k):
+        seen.update(k)
+        return _RepairedVerdict()
+    orch.verification.verify_file = _verify
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], PURE)
+    assert out is None              # pre-fix: a candidate carrying "<repaired>"
+    assert seen.get("pristine_side_texts") == [CUR]      # pre-fix: None
+    assert seen.get("whole_is_pristine_side") is True
+    declined = [e.payload for e in orch.journal.read_events()
+                if e.event_type == "deletion_respect_swap_declined"]
+    assert [d["reason"] for d in declined] == ["coherence_repair_needed"]
+    assert (repo / "app.py").read_text() == pre
+
+
+def test_the_swap_journals_its_verify_failed_decline(tmp_path: Path):
+    """The swap's verify-failed decline was the one decline in the family
+    with no event; the prune arm journals its twin."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    orch.verification.verify_file = lambda *a, **k: _FailedVerdict()
+    assert orch._try_deletion_respect_swap(
+        "app.py", "python", [unit], PURE) is None
+    declined = [e.payload for e in orch.journal.read_events()
+                if e.event_type == "deletion_respect_swap_declined"]
+    assert [d["reason"] for d in declined] == ["verify_failed"]
+
+
+def test_the_prune_verifies_against_the_step_s_sides_and_names_a_repair(
+        tmp_path: Path):
+    """The prune arm verified its pruned buffer with no side baseline at
+    all, and adopted the verifier's repair without a journal line. The
+    step's two sides now ride as the baseline, and an adopted repair is
+    journaled: the pruned buffer is a rescue product, so a repair it
+    needs is kept — but no candidate ships carrying one unnamed."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _mirror_repo(repo)
+    orch = _orch(repo)
+    unit = _mirror_unit(repo)
+    seen: dict = {}
+
+    def _verify(*a, **k):
+        seen.update(k)
+        return _RepairedVerdict()
+    orch.verification.verify_file = _verify
+    out = orch._try_deletion_respect_swap(
+        "app.py", "python", [unit], M_REP)   # the buffer IS the replayed side
+    assert seen.get("pristine_side_texts") == [M_CUR, M_REP]  # pre-fix: None
+    assert out is not None and out[0][1].resolved_text == "<repaired>"
+    events = [e.payload for e in orch.journal.read_events()
+              if e.event_type == "deletion_respect_prune"]
+    assert [p.get("repaired") for p in events if p.get("repaired")] == [
+        "coherence_repair_adopted"]
+    assert (repo / "app.py").read_text() == "<repaired>"
