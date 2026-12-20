@@ -690,3 +690,13 @@ def test_rr24_24_claim_keys_roundtrip_without_exploding():
     assert payload["input_claims"] == ["claim_id_123", "other"]
     r2 = Decision.from_dict(payload)
     assert r2.input_claims == ("claim_id_123", "other")
+
+
+def test_parse_s_docstring_states_the_first_colon_law():
+    """``EntityRef.parse``'s docstring was a concatenation expression —
+    not a docstring at all — so ``__doc__`` was None and the colon-split
+    law reached no docstring reader."""
+    doc = " ".join((EntityRef.parse.__doc__ or "").split())
+    assert EntityRef.parse.__doc__ is not None
+    assert "FIRST colon" in doc
+    assert "symbol:Class::method" in doc

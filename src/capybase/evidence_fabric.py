@@ -107,11 +107,6 @@ ENTITY_KINDS = frozenset({
     "model_invocation", "unit",
 })
 
-_KEY_SPLIT_NOTE = (
-    "the kind is everything before the FIRST colon — symbol ids may "
-    "contain colons (symbol:Class::method), candidate ids carry "
-    "tree refs (candidate:tree:abc)")
-
 
 def _check_kind(kind: str) -> str:
     if kind not in ENTITY_KINDS:
@@ -149,7 +144,9 @@ class EntityRef:
     @classmethod
     def parse(cls, text: str) -> "EntityRef | None":
         """Parse a key; None on anything malformed (a foreign string
-        is data, not a crash). """ + _KEY_SPLIT_NOTE
+        is data, not a crash). The kind is everything before the FIRST
+        colon — symbol ids may contain colons (symbol:Class::method),
+        candidate ids carry tree refs (candidate:tree:abc)."""
         if not isinstance(text, str) or ":" not in text:
             return None
         kind, stable_id = text.split(":", 1)
