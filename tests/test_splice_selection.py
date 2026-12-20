@@ -464,3 +464,34 @@ def test_rr24_33_embedded_newlines_in_glue_lines_are_declined():
     # controls: honest glue within budget still passes
     got = ans(["a", "b"])
     assert got is not None and got[1][0]["lines"] == ["a", "b"]
+
+
+def test_a_splice_that_fails_validation_is_recorded_in_the_ledger(monkeypatch):
+    """The strictness decline one arm below writes the attempt ledger's
+    skip row. A splice whose text failed validation wrote none: the
+    ledger's ordered-splice rows held the accepts and the strictness
+    skips alone, and a splice that produced a candidate and failed read
+    as never having run."""
+    from types import SimpleNamespace
+
+    import capybase.orchestrator as orch_mod
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+
+    orch = object.__new__(Orchestrator)
+    orch.journal = SimpleNamespace(emit=lambda *a, **k: None)
+    orch.step = 1
+    orch.config = Config()
+    orch.verification = SimpleNamespace(verify=lambda u, c, **k: SimpleNamespace(
+        passed=False,
+        hard_failures=[SimpleNamespace(message="the ordered text is unbalanced")]))
+    rows = []
+    orch._record_resolution_attempt = lambda outcome, **kw: rows.append(kw)
+    monkeypatch.setattr(orch_mod, "window_ask", lambda *a, **k: 4096)
+    monkeypatch.setattr(
+        orch_mod, "round_complete",
+        lambda *a, **k: SimpleNamespace(
+            text=json.dumps({"order": ["A1", "A2", "R1"]})))
+    assert orch._try_ordered_splice(_unit(fitness=0.55)) is None
+    assert [(r["mechanism"], r["decision"], r["reason"]) for r in rows] == [
+        ("ordered_splice", "skip", "failed validation")]

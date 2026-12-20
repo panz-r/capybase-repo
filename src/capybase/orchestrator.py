@@ -4353,6 +4353,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                  "failures": [f.message for f in validation.hard_failures]},
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id,
             )
+            self._record_decline(  # the skip record, as the arm below writes
+                unit, mechanism="ordered_splice", candidate=cand,
+                validation=validation, reason="failed validation")
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation,
                                            "ordered_splice"):
@@ -5722,7 +5725,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         try:
             restored_validation = self.verification.verify(unit, restored)
             self._journal_validation(unit, restored, restored_validation)
-        except Exception:  # noqa: BLE001 — the repair is best-effort
+        except Exception as exc:  # noqa: BLE001 — the repair is best-effort
+            # a verification that raised is a refusal too, and is said
+            self.journal.emit(
+                "intent_coverage_repair_declined",
+                {"candidate_id": cand.candidate_id,
+                 "reason": "the restored text's verification raised: "
+                           + exc_text(exc, 160)},
+                step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id,
+            )
             return cand, validation
         if not restored_validation.passed:
             self.journal.emit(

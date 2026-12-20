@@ -394,3 +394,20 @@ def test_the_funnels_vocabulary_knows_each_event():
          "the whole-file gate failed on the restored text: y"),
         ("answer_line_declined", "the gate still fails")}
     assert fun["quarantine"] == []
+
+
+def test_a_verification_that_raises_names_the_refusal():
+    """The restored text's verification raising is a refusal too. It
+    handed back the answer in silence, while the two arms beside it —
+    nothing restored, the restored text refused — each journal."""
+    def _raise(unit, cand):
+        raise RuntimeError("the verifier is down")
+
+    orch, events = _orch(_raise)
+    answer = _candidate(_ANSWER)
+    first = _verdict(True, "answer")
+    cand, validation = orch._try_intent_coverage_repair(_unit(), answer, first)
+    assert cand is answer and validation is first
+    declined = [e for e in events if e[0] == "intent_coverage_repair_declined"]
+    assert len(declined) == 1, [e[0] for e in events]
+    assert "the verifier is down" in declined[0][1]["reason"]
