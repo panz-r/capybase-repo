@@ -7113,29 +7113,40 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # writes nothing — the worktree equals HEAD.
         _snap = self.git.snapshot_unmerged()
         unmerged = [u.path for u in self.git.list_unmerged_paths()]
-        for path in unmerged:
-            self.git._run_ok(["checkout", "HEAD", "--", path],
-                             what=f"plan rescue restore {path}")
-        for path, lines in new_texts.items():
-            _p = Path(self.git.repo, path)
-            if not lines:        # RR18-40's law at the landing: an
-                if _p.exists():  # EMPTY result is a deletion, not a
-                    _p.unlink()  # 0-byte blob
-                continue
-            _body = "\n".join(lines)
-            if _eol.get(path, True):
-                _body += "\n"
-            # RR60-04's family completion: the landing writes carry
-            # carriers (the transport's texts are carrier-faithful
-            # now) — a strict write raised (the R66-IC1 posture) or,
-            # pre-fix, shipped the mint. The write is atomic
-            # (write_worktree_file), as the transport landing's is.
-            self.git.write_worktree_file(
-                path, _body.encode("utf-8", "surrogateescape"))
-        _gate, _gnote = "unavailable", "empty construction"
-        if new_texts:
-            _gate, _gnote = self._transport_landing_gate(
-                _snap, list(new_texts))
+        # The install is belted. A raise inside it — a checkout that fails,
+        # a write that meets a full disk — leaves every path before the
+        # failing one at HEAD and some texts written; the raise lands in a
+        # net that journals, the fall-through gather sees no conflict units
+        # for those paths, and the pick's edits are dropped. That is the
+        # leak the continue-failed arm below restores against. The conflict
+        # goes back byte-exactly, and the raise goes on.
+        try:
+            for path in unmerged:
+                self.git._run_ok(["checkout", "HEAD", "--", path],
+                                 what=f"plan rescue restore {path}")
+            for path, lines in new_texts.items():
+                _p = Path(self.git.repo, path)
+                if not lines:        # RR18-40's law at the landing: an
+                    if _p.exists():  # EMPTY result is a deletion, not a
+                        _p.unlink()  # 0-byte blob
+                    continue
+                _body = "\n".join(lines)
+                if _eol.get(path, True):
+                    _body += "\n"
+                # RR60-04's family completion: the landing writes carry
+                # carriers (the transport's texts are carrier-faithful
+                # now) — a strict write raised (the R66-IC1 posture) or,
+                # pre-fix, shipped the mint. The write is atomic
+                # (write_worktree_file), as the transport landing's is.
+                self.git.write_worktree_file(
+                    path, _body.encode("utf-8", "surrogateescape"))
+            _gate, _gnote = "unavailable", "empty construction"
+            if new_texts:
+                _gate, _gnote = self._transport_landing_gate(
+                    _snap, list(new_texts))
+        except Exception:
+            self._restore_plan_rescue_landing(_snap, list(new_texts))
+            raise
         if _gate == "revert":
             self._shadow_emit(
                 "replay_plan_landing_reverted",
@@ -7539,23 +7550,31 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # landing gate's revert is only possible through these records.
         _snap = self.git.snapshot_unmerged()
         unmerged = [u.path for u in self.git.list_unmerged_paths()]
-        for path in unmerged:
-            self.git._run_ok(["checkout", "HEAD", "--", path],
-                             what=f"rescue restore {path}")
+        # The install is belted, as the plan rescue's is: a raise inside it
+        # puts the conflict back byte-exactly before it goes on, or the
+        # fall-through gather finds no conflict units and the pick's edits
+        # are dropped (the leak the continue-failed arm below names).
+        try:
+            for path in unmerged:
+                self.git._run_ok(["checkout", "HEAD", "--", path],
+                                 what=f"rescue restore {path}")
 
-        for path, text in results.items():
-            # the resolved-file write is atomic (write_worktree_file's
-            # tmp+replace): a crash or ENOSPC mid-write must not leave a
-            # truncated resolved file in the stopped rebase's worktree
-            self.git.write_worktree_file(
-                path, text.encode("utf-8", "surrogateescape"))
-        # S30-183: THE LANDING GATE — judge the landed tree BEFORE the
-        # add/continue commits it. Introduced regressions (vs the HEAD
-        # baseline, by diagnostic family) revert the landing to the
-        # snapshot and defer this stop to the resolver; absence of a
-        # gate and infra-shaped failures land (fail-open).
-        _gate, _gnote = self._transport_landing_gate(
-            _snap, list(results))
+            for path, text in results.items():
+                # the resolved-file write is atomic (write_worktree_file's
+                # tmp+replace): a crash or ENOSPC mid-write must not leave a
+                # truncated resolved file in the stopped rebase's worktree
+                self.git.write_worktree_file(
+                    path, text.encode("utf-8", "surrogateescape"))
+            # S30-183: THE LANDING GATE — judge the landed tree BEFORE the
+            # add/continue commits it. Introduced regressions (vs the HEAD
+            # baseline, by diagnostic family) revert the landing to the
+            # snapshot and defer this stop to the resolver; absence of a
+            # gate and infra-shaped failures land (fail-open).
+            _gate, _gnote = self._transport_landing_gate(
+                _snap, list(results))
+        except Exception:
+            self._restore_plan_rescue_landing(_snap, list(results))
+            raise
         if _gate == "revert":
             self._shadow_emit(
                 "patch_map_transport_reverted",
@@ -7781,13 +7800,20 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # snapshot's state: the resolver's own file stands and this
             # transport declines to it.
             _snap = self.git.snapshot_unmerged()
-            for path, text in results.items():
-                self.git._run_ok(["checkout", "HEAD", "--", path],
-                                 what=f"partial restore {path}")
-                self.git.write_worktree_file(
-                    path, text.encode("utf-8", "surrogateescape"))
-            _gate, _gnote = self._transport_landing_gate(
-                _snap, list(results))
+            # The install is belted, as the two whole-commit landings'
+            # are: a raise inside it puts the conflict back byte-exactly
+            # before it reaches the net below, which only journals.
+            try:
+                for path, text in results.items():
+                    self.git._run_ok(["checkout", "HEAD", "--", path],
+                                     what=f"partial restore {path}")
+                    self.git.write_worktree_file(
+                        path, text.encode("utf-8", "surrogateescape"))
+                _gate, _gnote = self._transport_landing_gate(
+                    _snap, list(results))
+            except Exception:
+                self._restore_plan_rescue_landing(_snap, list(results))
+                raise
             if _gate == "revert":
                 self._shadow_emit(
                     "patch_map_partial_reverted",
