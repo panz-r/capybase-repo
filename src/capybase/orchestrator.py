@@ -24704,23 +24704,17 @@ attach_brief_advisory(prompt, _brief, _window)
                     and outcome._seen_normalized_hashes[norm_hash] >= conv_threshold):
                 # Advisory validators: soft heuristics that signal a semantic
                 # judgment, not a correctness defect. When these are the ONLY
-                # blockers on a compiled, cycling candidate, accept it.
-                _ADVISORY = frozenset({
-                    "preservation_heuristic",
-                    "both_sides_represented",
-                    "obligation",
-                    "intent_coverage",
-                    "unattributed_code",
-                })
+                # blockers on a compiled, cycling candidate, accept it. The
+                # set is the module's, as every sibling seat reads it.
                 blocking = [
                     w for w in validation.warnings
-                    if w.validator in _ADVISORY
+                    if w.validator in _ZB_ADVISORY
                 ]
                 # RR30-09: dangerous exclusive classes decline.
                 _unsafe_exclusive = _hatch_blocks_unsafe_exclusive(blocking)
                 non_advisory = [
                     w for w in validation.warnings
-                    if w.validator not in _ADVISORY
+                    if w.validator not in _ZB_ADVISORY
                 ]
                 if blocking and not non_advisory:
                     # S31T7-F2/F2b (polars-0014's 0.03): THE SECOND
