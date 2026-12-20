@@ -178,7 +178,10 @@ def _acquire_lock_file(repo: str | Path) -> bool:
                 # it let two concurrent runs mutate one worktree
                 # under a lock that reported success to both). An
                 # unparseable lock evicts only when EMPTY and older
-                # than a grace window (a crashed pre-write create).
+                # than a grace window (a crashed pre-write create), or
+                # when TORN and older than the staleness bound (a writer
+                # killed mid-write; no healthy run holds the lock for
+                # a day, so past the bound nothing can still be writing).
                 try:
                     json.loads(p.read_text(encoding="utf-8"))
                     _parseable = True
@@ -189,7 +192,11 @@ def _acquire_lock_file(repo: str | Path) -> bool:
                         _st = p.stat()
                     except OSError:
                         return False
-                    if _st.st_size > 0 or (time.time() - _st.st_mtime) < 5.0:
+                    _age = time.time() - _st.st_mtime
+                    if _st.st_size > 0:
+                        if _age < _STALE_NO_PROC_LOCK_SECONDS:
+                            return False
+                    elif _age < 5.0:
                         return False
                 try:
                     p.unlink()    # stale — evict, retry once
