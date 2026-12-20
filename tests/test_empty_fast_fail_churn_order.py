@@ -124,3 +124,89 @@ def test_churn_failure_degrades_to_fixed_order(tmp_path: Path, monkeypatch):
     assert outcome is not None
     assert outcome.accepted.provenance == "deterministic_source_current_only", (
         "degraded ordering must reproduce the pre-fix behavior exactly")
+
+
+# The same law one scope down: the whole-file sides the second arm tries
+# when no unit-level side verified. Current adds one line, replayed two.
+_WF_BASE = "fn keep() {\n    done();\n}\n"
+_WF_CUR = _WF_BASE + "cur_only();\n"
+_WF_REP = _WF_BASE + "rep_a();\nrep_b();\n"
+
+
+def _whole_file_unit(current: str, replayed: str) -> ConflictUnit:
+    return ConflictUnit(
+        session_id="s", step_index=0, path="lib.rs", language="rust",
+        unit_id="lib.rs:whole", unit_kind="whole_file", marker_span=None,
+        base=ConflictSide(label="BASE", text=_WF_BASE),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=current),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=replayed),
+        original_worktree_text=current,
+    )
+
+
+def _p2_orch(tmp_path: Path, *, current: str, replayed: str) -> Orchestrator:
+    """No unit-level side verifies; both whole-file sides do — the
+    whole-side arm picks between two passing candidates."""
+
+    class _WholeSidesPass:
+        def verify(self, unit, cand, **kw):
+            return VerificationResult(
+                candidate_id=cand.candidate_id, unit_id=cand.unit_id,
+                passed=False, hard_failures=[], warnings=[], features={},
+            )
+
+        def verify_file(self, *a, **kw):
+            return VerificationResult(
+                candidate_id="lib.rs:whole", unit_id="lib.rs:whole",
+                passed=True, hard_failures=[], warnings=[], features={},
+            )
+
+    orch = _orch(tmp_path)
+    orch.verification = _WholeSidesPass()
+    orch._micro_stage_sides = lambda p: (
+        {"current": current, "replayed": replayed}, _WF_BASE)
+    return orch
+
+
+def _recover(orch: Orchestrator, current: str, replayed: str):
+    unit = _whole_file_unit(current, replayed)
+    return orch._empty_fast_fail_recovery(unit, _failed_candidate(unit))
+
+
+def test_whole_side_arm_takes_the_churn_winner(tmp_path: Path):
+    """Both whole sides verify and replayed churns more: replayed ships.
+    The arm kept a fixed order while its sibling sorted by churn, so
+    current shipped whatever the churn said."""
+    orch = _p2_orch(tmp_path, current=_WF_CUR, replayed=_WF_REP)
+    outcome = _recover(orch, _WF_CUR, _WF_REP)
+    assert outcome is not None
+    assert outcome.mechanism == "p2_whole_side_fallback"
+    assert outcome.accepted.resolved_text == _WF_REP
+    assert any(e == "p2_wholeside_accept" and p.get("side") == "replayed"
+               for e, p in _events(orch.journal))
+
+
+def test_whole_side_arm_takes_current_when_current_churns_more(tmp_path: Path):
+    orch = _p2_orch(tmp_path, current=_WF_REP, replayed=_WF_CUR)
+    outcome = _recover(orch, _WF_REP, _WF_CUR)
+    assert outcome is not None
+    assert outcome.accepted.resolved_text == _WF_REP
+
+
+def test_whole_side_arm_churn_failure_degrades_to_fixed_order(
+        tmp_path: Path, monkeypatch):
+    """A broken churn computation must not lose the arm: it degrades to
+    the fixed order, as the sibling arm does, and still lands a side."""
+    def _boom(*a, **kw):
+        raise RuntimeError("simulated churn failure")
+    monkeypatch.setattr("capybase.merge_intent.side_churn", _boom)
+    orch = _p2_orch(tmp_path, current=_WF_CUR, replayed=_WF_REP)
+    outcome = _recover(orch, _WF_CUR, _WF_REP)
+    assert outcome is not None
+    assert outcome.mechanism == "p2_whole_side_fallback"
+    assert outcome.accepted.resolved_text == _WF_CUR
+
+
+def _events(journal):
+    """(event, payload) pairs from a journal, read back from its file."""
+    return [(e.event_type, e.payload) for e in journal.read_events()]

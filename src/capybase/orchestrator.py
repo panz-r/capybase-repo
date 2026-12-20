@@ -21871,7 +21871,21 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             _sides_p2, _base_p2 = self._micro_stage_sides(unit.path)
             if _sides_p2:
-                for _side_name in ("current", "replayed"):
+                # The single-side arm's law, one scope down (S28-38): the
+                # churn winner ships when both whole sides verify. The
+                # fixed order shipped current whatever the churn said.
+                try:
+                    from capybase.merge_intent import side_churn as _churn_p2
+                    _churns_p2 = {
+                        s: _churn_p2(_base_p2 or "",
+                                     _sides_p2.get(s, "") or "")
+                        for s in ("current", "replayed")
+                    }
+                    _order_p2 = sorted(_churns_p2, key=_churns_p2.get,
+                                       reverse=True)
+                except Exception:  # noqa: BLE001 — best-effort, as above
+                    _order_p2 = ("current", "replayed")
+                for _side_name in _order_p2:
                     _side_text = _sides_p2.get(_side_name, "")
                     if not _side_text.strip():
                         continue
