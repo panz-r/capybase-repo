@@ -32025,7 +32025,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     {"rung": 2, "reason": "no usable fill",
                      "prompt_chars": len(prompt)},
                     step_index=self.step)
-                return []
+                continue
             pat = pattern_from_family(fam, fill=fill.strip())
             if pat is None:
                 self.journal.emit(
@@ -32034,7 +32034,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                           "template's grammar",
                      "prompt_chars": len(prompt)},
                     step_index=self.step)
-                return []
+                continue
             text_file = cand_texts.get(diag.path or "", "")
             new_text, changed, pairs, _why = apply_pattern(
                 text_file, pat, language_for(diag.path or ""))
@@ -32046,7 +32046,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                f"({_why[:80]})",
                      "prompt_chars": len(prompt)},
                     step_index=self.step)
-                return []
+                continue
             self.journal.emit(
                 "causal_repair_model_rung",
                 {"rung": 2, "name": "template_fill", "accepted": True,
