@@ -63,13 +63,6 @@ class SiteExample:
     s0: str                    # the site's before-lines (joined)
     s1: str                    # the site's after-lines (joined)
     repeats: int = 0           # occurrences of THIS exact pair
-    first_index: int = -1      # the first site's line index in S0
-    ordinal: int = -1          # WHICH occurrence this row is (the
-    #                         # correlation's disambiguator — a
-    #                         # repeated pair is MANY sites, and
-    #                         # the ordinal indexes the target's
-    #                         # matches; -1 = unset: a multi-match
-    #                         # lookup then reads AMBIGUOUS)
 
 
 @dataclass
@@ -129,15 +122,13 @@ def mine_repeated_sites(path: str, before_text: str,
             continue
         key = (removed, added)
         if key not in pairs:
-            pairs[key] = {"count": 0, "first_index": i1}
+            pairs[key] = {"count": 0}
         pairs[key]["count"] += 1
     if not pairs:
         report.ambiguous = True
         report.note = "no mined hunks"
         return report
-    sites = [SiteExample(s0=k[0], s1=k[1],
-                         repeats=v["count"],
-                         first_index=v["first_index"])
+    sites = [SiteExample(s0=k[0], s1=k[1], repeats=v["count"])
              for k, v in pairs.items()
              if v["count"] >= min_repeats]
     report.distinct_pairs = len(pairs)
