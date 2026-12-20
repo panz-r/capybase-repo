@@ -382,34 +382,26 @@ def probe_context_window(model_cfg: ModelConfig) -> tuple[ProbeResult, int]:
                 detail=f"{model_cfg.model!r} listed but no context_length field; "
                        f"set [model] context_window manually",
             ), 0
-        not_found = True
-    else:
-        not_found = True
 
-    # Model not in /v1/models (or no model list at all). As a last resort, try
-    # /props — a single-model server may still report n_ctx there even when the
-    # /v1/models list is empty or missing our model by id.
+    # The model is not in /v1/models, or there is no model list. As a last
+    # resort, try /props — a single-model server may still report n_ctx there
+    # even when the /v1/models list is empty or missing our model by id.
     props_window = _read_window_from_props(model_cfg)
     if props_window > 0:
         return ProbeResult(
             "context_window", ok=True,
             detail=f"{model_cfg.model!r} n_ctx={props_window} (/props)",
         ), props_window
-    if not_found:
-        # Distinguish "no model list" from "model not listed" for the message.
-        if not isinstance(models, list):
-            return ProbeResult(
-                "context_window", ok=False,
-                detail="/v1/models returned no model list",
-            ), 0
+    # Distinguish "no model list" from "model not listed" for the message.
+    if not isinstance(models, list):
         return ProbeResult(
             "context_window", ok=False,
-            detail=f"{model_cfg.model!r} not found in /v1/models; "
-                   f"set [model] context_window manually",
+            detail="/v1/models returned no model list",
         ), 0
     return ProbeResult(
         "context_window", ok=False,
-        detail="/v1/models returned no model list",
+        detail=f"{model_cfg.model!r} not found in /v1/models; "
+               f"set [model] context_window manually",
     ), 0
 
 

@@ -274,9 +274,6 @@ def _expand_to_safe_boundary(
     # edge never moved at all. Compute lo, THEN expand hi.
     new_lo = max(0, lo)
     for i in range(lo, max(lo - 10, -1), -1):
-        if i < 0:
-            new_lo = 0
-            break
         stripped = lines[i].strip() if i < len(lines) else ""
         # Blank line is always safe.
         if not stripped:
@@ -300,9 +297,6 @@ def _expand_to_safe_boundary(
     # you weren't reading). Symmetric to the lo expansion above.
     new_hi = hi
     for i in range(hi, min(hi + 10, len(lines))):
-        if i >= len(lines):
-            new_hi = min(hi, len(lines) - 1)
-            break
         stripped = lines[i].strip()
         if not stripped:
             new_hi = i
