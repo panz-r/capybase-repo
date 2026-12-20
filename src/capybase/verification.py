@@ -11719,8 +11719,9 @@ class VerificationEngine:
                                 features["build_infra_abstain"] = _sig
                                 features["build_infra_evidence"] = _sig_ev
                                 # (the middle slot — whether the check
-                                # ran — is not read: a clean parse and
-                                # no parse at all leave the same unknown)
+                                # ran — is read below for the record's
+                                # wording only; either way the outcome
+                                # is the same unknown)
                                 _abs_failed, _abs_ran, _infra_fb = (
                                     _single_file_syntax_check(
                                         f"build machinery failure ({_sig})"))
