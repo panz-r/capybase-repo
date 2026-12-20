@@ -83,3 +83,23 @@ def test_rr23_05_no_handlerless_logger_ever_leaks(tmp_path):
                for h in log2.handlers)
     assert not any(isinstance(h, _logging.NullHandler)
                    for h in log2.handlers)
+
+
+def test_a_non_quiet_configure_restores_the_logging_error_protocol(tmp_path):
+    """A quiet configure mutes the stdlib's emit-failure traceback for
+    the whole process; the next non-quiet configure must give it back,
+    or one quiet call silences handler failures for the process's life."""
+    import logging
+
+    from capybase.logging_setup import configure_logging
+
+    real = logging.raiseExceptions
+    try:
+        configure_logging(quiet=True, data_dir=tmp_path)
+        assert logging.raiseExceptions is False
+        configure_logging(verbose=True, data_dir=tmp_path)
+        assert logging.raiseExceptions is True
+        configure_logging(data_dir=tmp_path)
+        assert logging.raiseExceptions is True
+    finally:
+        logging.raiseExceptions = real

@@ -107,9 +107,9 @@ def configure_logging(
     # error ---' plus a traceback TO STDERR: under --quiet the
     # porcelain contract (RR23-10) treats any byte as failure, and a
     # possibly-successful rebase reported failure. Best-effort
-    # logging, silent on emit failure.
-    if quiet:
-        logging.raiseExceptions = False
+    # logging, silent on emit failure. The flag is the process's, not
+    # the logger's, so a non-quiet configure writes it back.
+    logging.raiseExceptions = not quiet
     # RR23-05: a read-only home skipped the file handler and a
     # non-verbose run has no console handler — an EMPTY handler list
     # with propagate=False lets logging.lastResort dump RAW warning
