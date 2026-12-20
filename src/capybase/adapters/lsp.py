@@ -21,8 +21,9 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from capybase.git_backend import replace_worktree_file
 from capybase.process_hygiene import _run_bounded
-from typing import Protocol
+from typing import Callable, Protocol
 
 
 @dataclass
@@ -153,10 +154,15 @@ class RustAnalyzerRunner:
         cargo_path: str = "cargo",
         *,
         timeout: int = 120,
+        journal: "Callable[[str, dict], None] | None" = None,
     ) -> None:
         self.rust_analyzer_path = rust_analyzer_path
         self.cargo_path = cargo_path
         self.timeout = timeout
+        #: Where the probe's own failures are said (a restore that could
+        #: not put the file back): the verification engine wires its build
+        #: state's sink, which the orchestrator journals. None says nothing.
+        self._journal = journal
 
     def check(self, source: str, *, path: str, repo_root: str) -> Diagnostics:
         # Prefer cargo check if this is part of a cargo project. Use the NEAREST
@@ -167,6 +173,14 @@ class RustAnalyzerRunner:
         if crate_dir is not None or _has_cargo_manifest(repo_root):
             return self._check_cargo(source, path, repo_root, crate_dir)
         return self._check_rust_analyzer(source, path, repo_root)
+
+    def _say_failed_restore(self, exc: OSError, path: str) -> None:
+        """A restore that could not put the probed file back is said here,
+        with its path: the file now holds the probed text, or is absent."""
+        if self._journal is not None:
+            self._journal("verify_probe_restore_failed", {
+                "path": path,
+                "error": f"{type(exc).__name__}: {exc}"[:160]})
 
     def _check_cargo(
         self, source: str, path: str, repo_root: str,
@@ -184,11 +198,20 @@ class RustAnalyzerRunner:
         target_path = Path(repo_root) / path
         original: bytes | None = None
         created = not target_path.exists()
+        # A SYMLINK is its own state (RR17-13, the whole-file probes' law):
+        # the backend's write would put a regular file over the link, and
+        # the restore would leave it there. The link is unlinked for the
+        # swap and re-created on restore; the bytes it points at are never
+        # the probe's to save.
+        is_link = target_path.is_symlink()
+        link_dest = os.readlink(target_path) if is_link else None
         # RR43-39: bound BEFORE the try — the finally references it on
         # the created path; an exception between the exists() probe and
         # the walk (a hostile parent path) must not turn cleanup into a
         # NameError that masks the honest checked=False decline.
         _created_parents: list[Path] = []
+        # set by the belt below: the restore then only says its own failure
+        _body_failed = False
         try:
             # RR39-08: read_bytes INSIDE the belt — a directory at the
             # target path raised IsADirectoryError OUTSIDE it (and a
@@ -196,7 +219,7 @@ class RustAnalyzerRunner:
             # the narrow tuple): the honest checked=False abstain
             # aborted the whole verification thread instead. The belt
             # widens to OSError (FileNotFoundError ⊂ OSError).
-            if target_path.exists():
+            if target_path.exists() and not is_link:
                 original = target_path.read_bytes()
             # RR19-54: a candidate adding a module in a NEW nested
             # directory wrote into a nonexistent parent — the
@@ -213,12 +236,18 @@ class RustAnalyzerRunner:
                         break
                     _pp = _pp.parent
             target_path.parent.mkdir(parents=True, exist_ok=True)
+            if is_link:
+                # missing_ok, the law every unlink of this path carries: a
+                # link removed between the probe above and here is no
+                # reason to abstain — the restore re-creates it
+                target_path.unlink(missing_ok=True)
             # RR28-11: house text carries lone surrogates for any
             # non-UTF-8 byte (RR17-46 surrogateescape decode) —
             # a strict write crashes on exactly the files that
-            # most need the honest "not checked" degradation
-            target_path.write_text(
-                source, encoding="utf-8", errors="surrogateescape")
+            # most need the honest "not checked" degradation. The
+            # backend's write: a failed one leaves the file as it was.
+            replace_worktree_file(
+                target_path, source.encode("utf-8", "surrogateescape"))
             # RR39-09's stdin wall + ceiling + RR57-78's session
             # kill (the candidate-authored build.rs's grandchildren
             # cannot hold the pipes past expiry)
@@ -228,10 +257,29 @@ class RustAnalyzerRunner:
                          else _CARGO_HARD_CEILING_S),
                 cwd=run_cwd)
         except (OSError, UnicodeError):
+            _body_failed = True
             return Diagnostics(checked=False, tool="cargo")
         finally:
-            if original is not None:
-                target_path.write_bytes(original)
+            if is_link and link_dest is not None:
+                # a restore that raises is said to the journal and never
+                # replaces the belt's abstention — with the probe's answer
+                # standing, it raises as before
+                try:
+                    target_path.unlink(missing_ok=True)
+                    os.symlink(link_dest, target_path)
+                except OSError as exc:
+                    self._say_failed_restore(exc, path)
+                    if not _body_failed:
+                        raise
+            elif original is not None:
+                # the saved bytes go back by the same write, under the
+                # same law as the link above
+                try:
+                    replace_worktree_file(target_path, original)
+                except OSError as exc:
+                    self._say_failed_restore(exc, path)
+                    if not _body_failed:
+                        raise
             elif created:
                 # s27-74 (ninth pass): the candidate source was a NEW file —
                 # the old finally only restored pre-existing files, leaking

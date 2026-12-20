@@ -187,3 +187,104 @@ def test_the_c_build_branch_says_a_failed_restore_and_keeps_the_body_s_exception
     assert (tmp_path / "src" / "main.c").read_bytes() == _SRC.encode()
     assert [e[0] for e in events] == ["verify_probe_restore_failed"]
     assert events[0][1]["path"] == "src/main.c"
+
+
+# --- the Rust runner's cargo check: its own swap and restore ---------------
+
+_CARGO_SRC = "fn probed() {}\n"
+
+
+def _crate(tmp_path):
+    root = tmp_path / "crate"
+    (root / "src").mkdir(parents=True)
+    (root / "Cargo.toml").write_text("[package]\nname = 'x'\n")
+    return root
+
+
+def _cargo_stand_in(monkeypatch, run=None):
+    """cargo a stand-in that passes and prints nothing, or ``run``."""
+    from capybase.adapters import lsp
+
+    class _Proc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(lsp, "_resolve", lambda p: "/usr/bin/cargo")
+    monkeypatch.setattr(lsp, "_run_bounded",
+                        run or (lambda argv, **k: (_Proc(), False)))
+
+
+def test_the_cargo_probe_writes_no_file_in_place(tmp_path, monkeypatch):
+    """The cargo check swaps the buffer into the module's place and the
+    saved bytes back without one in-place write."""
+    from capybase.adapters import lsp
+    _cargo_stand_in(monkeypatch)
+    root = _crate(tmp_path)
+    module = root / "src" / "lib.rs"
+    module.write_bytes(_BEFORE)
+
+    def _no_in_place(self, data, *a, **k):
+        raise AssertionError(f"in-place write at {self}")
+
+    monkeypatch.setattr(pathlib.Path, "write_text", _no_in_place)
+    monkeypatch.setattr(pathlib.Path, "write_bytes", _no_in_place)
+    d = lsp.RustAnalyzerRunner()._check_cargo(_CARGO_SRC, "src/lib.rs", str(root))
+    assert d.checked
+    assert module.read_bytes() == _BEFORE
+    assert [p.name for p in module.parent.iterdir()] == ["lib.rs"]
+
+
+def test_the_cargo_probe_leaves_a_symlinked_module_a_link(tmp_path, monkeypatch):
+    """A module that is a link stays a link: the link is set aside for the
+    swap and re-created after, and what it points at is never written."""
+    from capybase.adapters import lsp
+    _cargo_stand_in(monkeypatch)
+    root = _crate(tmp_path)
+    pointed = root / "real.rs"
+    pointed.write_text("fn real() {}\n")
+    (root / "src" / "lib.rs").symlink_to(pointed)
+    d = lsp.RustAnalyzerRunner()._check_cargo(_CARGO_SRC, "src/lib.rs", str(root))
+    assert d.checked
+    assert (root / "src" / "lib.rs").is_symlink()
+    assert pointed.read_text() == "fn real() {}\n"
+
+
+def test_the_cargo_probe_says_a_failed_restore(tmp_path, monkeypatch):
+    """A clean probe, a restore whose replace fails: the failure is said
+    with its path and raises, as nothing else is leaving."""
+    from capybase.adapters import lsp
+    _cargo_stand_in(monkeypatch)
+    root = _crate(tmp_path)
+    (root / "src" / "lib.rs").write_bytes(_BEFORE)
+    _fail_replace(monkeypatch, 2)
+    events, sink = _recorder()
+
+    with pytest.raises(OSError, match="No space left"):
+        lsp.RustAnalyzerRunner(journal=sink)._check_cargo(
+            _CARGO_SRC, "src/lib.rs", str(root))
+
+    assert [e[0] for e in events] == ["verify_probe_restore_failed"]
+    assert events[0][1]["path"] == "src/lib.rs"
+    assert (root / "src" / "lib.rs").read_text() == _CARGO_SRC
+
+
+def test_the_cargo_probe_keeps_its_abstention_when_the_restore_fails_too(
+        tmp_path, monkeypatch):
+    """The probe's belt abstains on an error; a restore that fails after
+    it is said and does not replace the abstention with its own error."""
+    from capybase.adapters import lsp
+    _cargo_stand_in(monkeypatch)
+    root = _crate(tmp_path)
+    (root / "src" / "lib.rs").write_bytes(_BEFORE)
+
+    def _dies(argv, **k):
+        raise OSError("cargo vanished")
+
+    monkeypatch.setattr(lsp, "_run_bounded", _dies)
+    _fail_replace(monkeypatch, 2)
+    events, sink = _recorder()
+    d = lsp.RustAnalyzerRunner(journal=sink)._check_cargo(
+        _CARGO_SRC, "src/lib.rs", str(root))
+    assert d.checked is False
+    assert [e[0] for e in events] == ["verify_probe_restore_failed"]

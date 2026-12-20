@@ -14191,7 +14191,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                             and accepted):
                         try:
                             from capybase.adapters import lsp as _lsp_fb
-                            _fb_runner = _lsp_fb.RustAnalyzerRunner(timeout=300)
+                            _fb_runner = _lsp_fb.RustAnalyzerRunner(
+                                timeout=300,
+                                journal=lambda ev, payload: self.journal.emit(
+                                    ev, payload, step_index=self.step,
+                                    path=payload.get("path")))
                             _fb_buf = _resolved_buffer(original, accepted)
                             _fb = _fb_runner.check(
                                 _fb_buf, path=path,

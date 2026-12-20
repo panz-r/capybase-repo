@@ -764,8 +764,10 @@ def future_apply_probe(
             if full_path.exists():
                 full_path.unlink()
         else:
-            full_path.parent.mkdir(parents=True, exist_ok=True)
-            full_path.write_bytes(resolved_content)
+            # the backend's write: a write that fails part-way leaves the
+            # probe worktree's file as the checkout left it
+            from capybase.git_backend import replace_worktree_file
+            replace_worktree_file(full_path, resolved_content)
 
         # 2b. Sequence mode: apply intervening source commits touching the same
         # path before testing the future commit. This eliminates false positives

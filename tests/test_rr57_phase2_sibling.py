@@ -132,6 +132,27 @@ def test_rr57_52_non_utf8_sibling_resolves_and_stages(tmp_path):
         shutil.rmtree(repo, ignore_errors=True)
 
 
+def test_the_sibling_resolution_goes_through_the_backends_write(
+        tmp_path, monkeypatch):
+    """The sibling the human resolved is written from the merge's blob and
+    staged. The write was in place — the open truncated the worktree
+    file before a byte of the blob landed — and is the backend's now."""
+    from capybase import git_backend
+    from capybase.materialization import _resolve_sibling_conflicts
+    landed: list[str] = []
+    real = git_backend.os.replace
+    monkeypatch.setattr(git_backend.os, "replace",
+                        lambda s, d: (landed.append(str(d)), real(s, d))[1])
+    repo, merge_sha = _conflicted(tmp_path, sibs=[("side.py", b"s\n")])
+    try:
+        res = _resolve_sibling_conflicts(str(repo), merge_sha, "case.py")
+        assert res == ["side.py"]
+        assert landed == [os.path.join(str(repo), "side.py")]
+        assert (repo / "side.py").read_bytes() == b"human resolved\n"
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+
+
 def test_rr57_51_kept_gitlink_sibling_gets_the_loud_record(tmp_path):
     """A KEPT gitlink sibling (submodule commits live in the
     submodule's ODB — `git show` fails 'fatal: bad object' on them)

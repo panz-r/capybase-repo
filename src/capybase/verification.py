@@ -12598,6 +12598,7 @@ class VerificationEngine:
             # S30-240: unbounded — a cold first compile takes what
             # the tree needs; a capped baseline was worse than none
             timeout=None,
+            journal=self._probe_journal,
         )
         # Baseline: the original file with conflict markers blanked to ONE side
         # so it parses as valid Rust (no duplicate-definition noise from the
@@ -12772,6 +12773,7 @@ class VerificationEngine:
             # silently deactivated the gate on the big trees where
             # manifest conflicts live.
             timeout=None,
+            journal=self._probe_journal,
         )
         # RR29-47: resolve the NEAREST manifest directory (the sibling
         # syntax check's own resolution) — a bare repo_root run never

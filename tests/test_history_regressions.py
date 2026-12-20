@@ -243,6 +243,41 @@ def test_future_probe_with_deleted_file_detects_breakage(repo: Path):
     )
 
 
+def test_the_future_probe_writes_the_resolved_file_through_the_backends_write(
+        repo: Path, monkeypatch):
+    """The probe writes the resolution into its throwaway worktree before
+    it applies the future commits. The write was in place — a torn one
+    left the probe judging a truncated file — and is the backend's now."""
+    import os
+    from capybase import git_backend
+    from capybase.git_backend import GitBackend
+    from capybase.history import ReplayCommit, future_apply_probe
+
+    (repo / "f.txt").write_text("line1\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.txt").write_text("line1\nline2\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "edit f")
+    future = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "main")
+    future_commit = ReplayCommit(
+        oid=future, parent_oid=base, subject="edit f", body_summary="",
+        touched_files=["f.txt"], diffstat={}, patch_id="", index=1,
+    )
+    landed: list[str] = []
+    real = git_backend.os.replace
+    monkeypatch.setattr(git_backend.os, "replace",
+                        lambda s, d: (landed.append(str(d)), real(s, d))[1])
+    result = future_apply_probe(
+        GitBackend(repo), resolved_path="f.txt", resolved_content=b"line1\n",
+        future_commits=[future_commit],
+    )
+    assert result.probed is True
+    assert [os.path.basename(d) for d in landed] == ["f.txt"]
+    assert "capybase-futureprobe-" in landed[0]
+
+
 def test_future_probe_empty_future_patch_degrades_gracefully(repo: Path):
     """B6: a future commit whose text patch is empty (e.g. mode-change-only) —
     the probe must degrade to probed=False (no-signal), not escalate or crash."""

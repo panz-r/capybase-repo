@@ -413,6 +413,7 @@ def _resolve_sibling_conflicts(target_repo, merge_sha: str,
     if not conflict_path:
         return resolutions
     from capybase.git_backend import run_git_bytes
+    from pathlib import Path
     st = run_git_bytes(target_repo, "-c", "rerere.enabled=false",
                        "status", "--porcelain", "-z",
                        env=plumbing_env())
@@ -441,10 +442,11 @@ def _resolve_sibling_conflicts(target_repo, merge_sha: str,
             env=plumbing_env())
         target_file = os.path.join(str(target_repo), p)
         if blob.returncode == 0:
-            os.makedirs(os.path.dirname(target_file)
-                        or str(target_repo), exist_ok=True)
-            with open(target_file, "wb") as fh:
-                fh.write(blob.stdout)
+            # the backend's write (temp + replace, the artifact-write law):
+            # a write that fails part-way leaves whatever stood there as
+            # it was, where the in-place open truncated it first
+            from capybase.git_backend import replace_worktree_file
+            replace_worktree_file(Path(target_file), blob.stdout)
             if _git(target_repo, "add", "--", p).returncode == 0:
                 resolutions.append(p)
             # a failed add leaves the sibling honestly unmerged and
