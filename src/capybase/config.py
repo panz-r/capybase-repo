@@ -1570,21 +1570,16 @@ class Config(_FloatWallBase):
 
 def _collect_leaf_sources(
     sources: dict[str, str], table: dict, source: str,
-    *, skip_existing: bool = False,
 ) -> None:
     """Record dotted paths -> ``source`` for every leaf key in a raw toml
-    table (depth 2: section.key — the schema's fixed shape). Precedence:
-    with ``skip_existing`` the caller's earlier (higher-precedence) layer
-    wins; used for the config-dir layer under a repo-local override."""
+    table (depth 2: section.key — the schema's fixed shape). A later layer
+    overwrites an earlier one's record."""
     for section_name, section in table.items():
         if not isinstance(section, dict):
             sources[section_name] = source
             continue
         for key in section:
-            dotted = f"{section_name}.{key}"
-            if skip_existing and dotted in sources:
-                continue
-            sources[dotted] = source
+            sources[f"{section_name}.{key}"] = source
 
 
 def _normalize_config_dict(
