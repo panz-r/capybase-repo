@@ -41,6 +41,7 @@ from capybase.conflict_model import (
 )
 from capybase.brace_depth import agreed_arms_depth, depth_feedback, net_brace_depth
 from capybase.future_obligations import _KEY_RE as _EXTRACTOR_KEY_RE
+from capybase.git_backend import replace_worktree_file
 from capybase.provenance import provenance_mechanism
 from capybase.langs import DUPLICATE_CHECK_LANGUAGES, LITERAL_MASK_LANGUAGES, STRUCTURAL_GATE_LANGUAGES, has_structural_tooling, is_c_family, is_cpp
 from capybase.adapters.language import extensions_of, is_header_path
@@ -10601,6 +10602,14 @@ class VerificationEngine:
         # event sink); verify_file consults it before running full builds.
         self.build_state = BuildStateTracker()
 
+    def _probe_journal(self, event: str, payload: dict) -> None:
+        """Where the verification probes' own failures are said: the
+        build state's sink, which the orchestrator wires to the journal.
+        An engine built without build state says nothing."""
+        _bs = getattr(self, "build_state", None)
+        if _bs is not None:
+            _bs.emit(event, payload)
+
     @classmethod
     def default(
         cls,
@@ -11468,8 +11477,8 @@ class VerificationEngine:
                     """
                     nonlocal whole
                     whole = _pre_repair_whole
-                    target_path.write_bytes(
-                        whole.encode("utf-8", "surrogateescape"))
+                    replace_worktree_file(
+                        target_path, whole.encode("utf-8", "surrogateescape"))
                     features["coherence_repair_reverted"] = True
                     features.pop("coherence_repair_applied", None)
                     features["syntax_revert_evidence"] = evidence
@@ -11482,12 +11491,14 @@ class VerificationEngine:
                 # UNBOUNDED; the first build warms the shared
                 # ccache and every later build is incremental.
                 _bs_t0 = _bs_time.monotonic()
+                # set by the arm below when the build's own body raised:
+                # the restore then only says its own failure
+                _body_exc: BaseException | None = None
                 try:
-                    target_path.parent.mkdir(parents=True, exist_ok=True)
                     if _target_is_symlink:
                         target_path.unlink()
-                    target_path.write_bytes(
-                        whole.encode("utf-8", "surrogateescape"))
+                    replace_worktree_file(
+                        target_path, whole.encode("utf-8", "surrogateescape"))
                     syntax_checked = True
                     # Stamp the oracle before it runs: a build that dies
                     # leaves the journal the name of the command that was
@@ -12041,19 +12052,20 @@ class VerificationEngine:
                     features.pop("syntax_passed", None)
                     features["syntax_outcome"] = "unknown"
                     msg = f"build branch infra failure: {exc}"
+                except BaseException as _exc:
+                    _body_exc = _exc
+                    raise
                 finally:
                     # Restore the pre-check worktree state immediately; the
                     # orchestrator writes the final buffer later iff validation
-                    # passes. The symlink leg is temp_worktree_file's
-                    # (RR17-13): the link is re-created on restore, never
-                    # replaced by a stray regular file.
-                    if _target_is_symlink and _symlink_dest is not None:
-                        target_path.unlink(missing_ok=True)
-                        os.symlink(_symlink_dest, target_path)
-                    elif saved is not None:
-                        target_path.write_bytes(saved)
-                    elif target_path.exists():
-                        target_path.unlink(missing_ok=True)
+                    # passes. The legs are temp_worktree_file's own (RR17-13:
+                    # the link is re-created on restore, never replaced by a
+                    # stray regular file), and a restore that fails is said
+                    # to the journal, never raised over the body's exception.
+                    _restore_worktree_file(
+                        repo_root, path, is_symlink=_target_is_symlink,
+                        symlink_dest=_symlink_dest, saved=saved,
+                        journal=self._probe_journal, over=_body_exc)
                 # TRIAL-R43 IC12: a compile_commands FAIL is a VERDICT on
                 # this exact TU under the project's own flags — the build
                 # legs below it (link-only, sibling-only, -Werror, the
@@ -12774,7 +12786,8 @@ class VerificationEngine:
             # worse than before
             _crate_dir = repo_root
         # After state: write the resolved manifest, run cargo check.
-        with temp_worktree_file(repo_root, path, whole):
+        with temp_worktree_file(repo_root, path, whole,
+                                journal=self._probe_journal):
             after = runner._check_cargo(whole, path, _crate_dir)
         if not after.checked:
             # cargo absent / failed → not checked (never a false fail).
@@ -12788,7 +12801,8 @@ class VerificationEngine:
         # cargo-checked, then restored. TOML comments use ``#``, which is the
         # default blanking prefix.
         _baseline_src = _blank_markers_one_side(original)
-        with temp_worktree_file(repo_root, path, _baseline_src):
+        with temp_worktree_file(repo_root, path, _baseline_src,
+                                journal=self._probe_journal):
             baseline = runner._check_cargo(
                 _baseline_src, path, _crate_dir)
         if not baseline.checked:
@@ -12869,7 +12883,8 @@ class VerificationEngine:
         # so we write it temporarily for the "after" run, then the blanked
         # original for the baseline, then restore whatever was on disk.
         # After state: write the resolved file, run clippy.
-        with temp_worktree_file(repo_root, path, whole):
+        with temp_worktree_file(repo_root, path, whole,
+                                journal=self._probe_journal):
             after = lsp_mod.run_clippy(
                 repo_root, cargo_path=self.config.cargo_path
             )
@@ -12886,7 +12901,8 @@ class VerificationEngine:
             return
         # Baseline: temporarily write the marker-blanked (one-side) original,
         # run clippy, then restore the saved worktree state.
-        with temp_worktree_file(repo_root, path, _blank_markers_one_side(original, "rust")):
+        with temp_worktree_file(repo_root, path, _blank_markers_one_side(original, "rust"),
+                                journal=self._probe_journal):
             baseline = lsp_mod.run_clippy(
                 repo_root, cargo_path=self.config.cargo_path
             )
@@ -13434,7 +13450,8 @@ class VerificationEngine:
         target, lang = located
         if lang == "rust":
             # Run against the RESOLVED file, restoring whatever was on disk.
-            with temp_worktree_file(repo_root, path, whole):
+            with temp_worktree_file(repo_root, path, whole,
+                                    journal=self._probe_journal):
                 ok, rc, outpath = _run_rust_shadow_test(
                     target, repo_root, cargo_path=self.config.cargo_path,
                     command=self.config.rust_test_command,
@@ -13468,7 +13485,8 @@ class VerificationEngine:
         # RR-N-38: same law as Rust — write the resolved file for the
         # run (the test imports the module from disk), restore after.
         try:
-            with temp_worktree_file(repo_root, path, whole):
+            with temp_worktree_file(repo_root, path, whole,
+                                    journal=self._probe_journal):
                 # RR58-18 (RF-973): the pytest shadow runs the same
                 # class of candidate code as cargo's grandchildren-
                 # holding-pipes twins — route through _run_bounded
@@ -13623,8 +13641,41 @@ def _blank_markers(text: str, language: str | None = None) -> str:
     return "\n".join(out)
 
 
+def _restore_worktree_file(repo_root: str, path: str, *, is_symlink: bool,
+                           symlink_dest: str | None, saved: bytes | None,
+                           journal: Callable[[str, dict], None] | None = None,
+                           over: BaseException | None = None) -> None:
+    """The legs ``temp_worktree_file`` restores by, shared with the C
+    build's inline branch: the link is re-created, the saved bytes go
+    back by the backend's write, a file the probe created is removed.
+
+    A restore that raises ``OSError`` leaves the file holding the probed
+    text, or absent. It is said to ``journal`` (with the path), and
+    with ``over`` set — an exception already leaving the body — it is
+    never raised in its place: the body's own failure is the one the
+    caller answers for, and the restore's is the journal's to carry."""
+    try:
+        target = Path(repo_root) / path
+        if is_symlink and symlink_dest is not None:
+            target.unlink(missing_ok=True)
+            os.symlink(symlink_dest, target)
+        elif saved is not None:
+            replace_worktree_file(target, saved)
+        elif target.exists():
+            target.unlink(missing_ok=True)
+    except OSError as exc:
+        if journal is not None:
+            journal("verify_probe_restore_failed", {
+                "path": path,
+                "error": f"{type(exc).__name__}: {exc}"[:160]})
+        if over is None:
+            raise
+
+
 @contextmanager
-def temp_worktree_file(repo_root: str, path: str, text: str) -> Iterator[Path]:
+def temp_worktree_file(repo_root: str, path: str, text: str, *,
+                       journal: Callable[[str, dict], None] | None = None,
+                       ) -> Iterator[Path]:
     """Temporarily write ``text`` to ``repo_root/path``, restoring the original after.
 
     The save/write/restore idiom for whole-file verification: the resolved file
@@ -13635,8 +13686,15 @@ def temp_worktree_file(repo_root: str, path: str, text: str) -> Iterator[Path]:
     this context manager centralizes it so the restore is never skipped on an
     exception (a missed restore would leave a corrupt file for the next case).
     One seat stays inline: the C build's branch predates the helper and is
-    too wide to re-indent into a ``with``, so it carries the same
-    symlink/restore legs by hand (see its own comment).
+    too wide to re-indent into a ``with``, so it writes and restores through
+    the same two functions (see its own comment).
+
+    Both the swap and the restore take the backend's write
+    (``git_backend.replace_worktree_file``): a failed one leaves the file
+    as it was, never truncated. ``journal`` is where a restore that raises
+    ``OSError`` is said (``verify_probe_restore_failed``, with the path)
+    instead of being raised over the body's exception — with no exception
+    leaving the body, it raises as before.
 
     If the file did not exist before, it is removed on exit (we created it).
     Yields the ``Path`` of the written file.
@@ -13649,27 +13707,26 @@ def temp_worktree_file(repo_root: str, path: str, text: str) -> Iterator[Path]:
     # text written THROUGH it, mutating whatever the link points at.
     # A link is unlinked for the swap and re-created on restore; its
  # bytes never ride `saved`. (The report's PERMISSION leg is not
-    # reproducible: write_text truncates the existing inode in place,
-    # so the mode — 0o755 included — survives the round trip.)
-    import os as _os
+    # reproducible: the write preserves the mode across the replace.)
     is_symlink = target.is_symlink()
-    symlink_dest = _os.readlink(target) if is_symlink else None
+    symlink_dest = os.readlink(target) if is_symlink else None
     saved = (target.read_bytes()
              if target.exists() and not is_symlink else None)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
         if is_symlink:
             target.unlink()
-        target.write_bytes(text.encode("utf-8", "surrogateescape"))
+        replace_worktree_file(target, text.encode("utf-8", "surrogateescape"))
         yield target
-    finally:
-        if is_symlink and symlink_dest is not None:
-            target.unlink(missing_ok=True)
-            _os.symlink(symlink_dest, target)
-        elif saved is not None:
-            target.write_bytes(saved)
-        elif target.exists():
-            target.unlink(missing_ok=True)
+    except BaseException as _body_exc:
+        # the body raised: its exception is the one that leaves
+        _restore_worktree_file(
+            repo_root, path, is_symlink=is_symlink, symlink_dest=symlink_dest,
+            saved=saved, journal=journal, over=_body_exc)
+        raise
+    else:
+        _restore_worktree_file(
+            repo_root, path, is_symlink=is_symlink, symlink_dest=symlink_dest,
+            saved=saved, journal=journal)
 
 
 def _top_level_identities(text: str, language: str | None) -> str | None:
