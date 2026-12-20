@@ -1746,7 +1746,12 @@ class CentralInvestigator:
                                   "uncertainty": uncertainty})
         state = SeatState(graph=self.graph, strategy=strategy, brief=brief,
                                symbol=symbol)
-        if unit_id is not None:
+        # Cache NON-EMPTY briefs only, as the file-level seat does: an
+        # investigation that ran and found nothing was cached forever,
+        # and a correspondence a sibling unit chose for the same seed
+        # never reached this unit's retry (the memo answer stood ahead
+        # of the registry).
+        if unit_id is not None and brief:
             self.unit_states[unit_id] = state
         return brief
 

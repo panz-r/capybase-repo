@@ -87,6 +87,49 @@ def test_second_unit_with_same_seed_hits_the_registry_zero_new_asks(repo):
     assert ev and ev[-1]["registry_hit"] is True
 
 
+class _NoneThenMoved:
+    """A decision transport that refuses the evolved form until told to
+    pick it: the first investigation over the seed finds nothing, and the
+    next chooses."""
+
+    def __init__(self):
+        self.pick = False
+        self.questions = []
+
+    def __call__(self, url, body, headers, timeout):
+        import json
+        q = json.loads(body.decode("utf-8"))
+        self.questions.append(q)
+        q1 = q.get("questions", {}).get("q", {})
+        crit = list(q1.get("criteria", {}))
+        if "evolved form" in q1.get("instructions", ""):
+            if self.pick:
+                for o in crit:
+                    if "src/new/passes.cpp" in o:
+                        return {"choice": o}
+            return {"choice": "NONE_OF_THE_ABOVE"}
+        return {"choice": "moved_to_object"}
+
+
+def test_an_empty_brief_is_not_memoized_over_the_registry(repo):
+    """The class's own law: one unit's seed serves every unit with the
+    same seed. Unit A investigated and found nothing, and its empty
+    brief was memoized before the registry was consulted. A sibling then
+    chose a correspondence for the seed — and A's retry still answered
+    the memoized nothing, where a fresh unit answers the brief. The
+    file-level seat stores non-empty briefs alone; the unit seat does
+    too now."""
+    transport = _NoneThenMoved()
+    inv = CentralInvestigator(str(repo), _client(transport), journal=_Journal())
+    assert inv.brief_for(_unit("u1")) == ""
+    assert "u1" not in inv.unit_states
+    transport.pick = True
+    assert inv.brief_for(_unit("u2"))              # the sibling chooses
+    assert ("src/old/factory.cpp", "Transform") in inv.registry
+    again = inv.brief_for(_unit("u1"))
+    assert again and "src/new/passes.cpp" in again
+
+
 def test_registry_accumulates_only_chosen_correspondences(repo):
     """B-mode (no client): surfaced-but-unscreened correspondences do
     NOT enter the registry — accumulation requires a CHOICE."""

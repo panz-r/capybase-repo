@@ -22284,7 +22284,9 @@ attach_brief_advisory(prompt, _brief, _window)
         unit_id = (getattr(unit, "unit_id", None)
                    or getattr(unit, "id", None) or None)
         state = inv.unit_states.get(unit_id) if unit_id else None
-        if state is not None:
+        # the memo serves a brief that is one: the seat stores non-empty
+        # briefs alone, and a state without one consults again
+        if state is not None and state.brief:
             return state.brief
         brief = self._cascade_mechanism(
             "semantic_investigation",
