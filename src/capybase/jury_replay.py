@@ -307,10 +307,11 @@ class CorpusReplayReport:
     idempotent: bool = True
     # Evidence-reference integrity: no verdict cites an unresolved artifact.
     evidence_ref_violations: int = 0
-    # Candidate buffers the verbatim canary could not read, by name —
-    # the corpus-level channel for naming what could not be examined
-    # (each drop already failed the canary; the names keep it from
-    # being silent about why).
+    # Artifacts a replay could not examine, by name — the candidate
+    # buffers the verbatim canary could not read, and the verdict and
+    # frozen-code files a session skipped: the corpus-level channel for
+    # naming what could not be examined (each drop already failed the
+    # canary; the names keep it from being silent about why).
     corrupt_artifacts: list[str] = field(default_factory=list)
 
     @property
@@ -424,7 +425,6 @@ def replay_session(
         return result
 
     verdict_files = sorted(verdict_dir.glob("*.json"))
-    result.verdict_files_replayed = len(verdict_files)
     if not verdict_files:
         result.skipped = True
         result.skip_reason = "empty jury_verdict dir"
@@ -503,6 +503,9 @@ def replay_session(
         if not _ok or not isinstance(verdict_data, dict):
             result.corrupt_artifacts.append(vfp.name)
             continue
+        # a file is replayed when it loads; one the tolerant reader
+        # skipped is named above and is not counted among them
+        result.verdict_files_replayed += 1
         claim = _reconstruct_claim(verdict_data)
         c_verdict = _reconstruct_verdict(
             verdict_data.get("contradiction_verdict"), "contradiction")
@@ -691,6 +694,10 @@ def replay_corpus(
         if res.skipped:
             continue
         report.sessions_replayed += 1
+        # the names ride up with the counts: a session's skip-and-name
+        # died here, and a corpus with a corrupt verdict in every
+        # session answered ok with nothing named anywhere
+        report.corrupt_artifacts.extend(res.corrupt_artifacts)
         report.verdict_files_replayed += res.verdict_files_replayed
         report.claim_decisions_replayed += len(res.claim_replays)
         report.fingerprint_violations += res.fingerprint_violations

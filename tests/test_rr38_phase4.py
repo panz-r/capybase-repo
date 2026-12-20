@@ -42,9 +42,9 @@ def test_rr38_05_truncated_verdict_named_not_fatal():
         res = replay_session("case1", "sess1", Path(td) / "sess1")
         assert not res.skipped                   # pre-fix: raises
         assert len(res.claim_replays) == 1       # the healthy verdict
-        assert res.verdict_files_replayed == 2
-        assert res.corrupt_artifacts == ["v2.json"]   # named, never
-        #                     silent — and the idempotency leg re-read
+        assert res.verdict_files_replayed == 1   # the torn one is named,
+        assert res.corrupt_artifacts == ["v2.json"]   # never counted and
+        #                     never silent — and the idempotency leg re-read
         #                     the same dir without crashing either.
         assert res.idempotent
 

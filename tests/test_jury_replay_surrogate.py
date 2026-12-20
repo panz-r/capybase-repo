@@ -86,6 +86,28 @@ def test_a_surrogate_bearing_artifact_never_crashes_the_corpus_replay(
     assert report.sessions_replayed == 1
 
 
+def test_the_corpus_replay_names_the_verdict_it_skipped_and_counts_the_rest(
+        tmp_path):
+    """The per-file load names a corrupt verdict file on the session's
+    result and skips it — skip-and-name, the module's doctrine. The name
+    died at the session: the corpus seat copied the numeric violations
+    onto its report and left the names behind, and the session had
+    counted every file before the loop. A corpus with one corrupt verdict
+    per session answered ok and exited 0 with nothing named anywhere, and
+    reported N files replayed where N-1 ran."""
+    from capybase.jury_replay import replay_corpus
+
+    root = tmp_path / "corpus"
+    sess = _surrogate_session(root)
+    (sess / "comment_artifacts" / "jury_verdict" / "b.json").write_text(
+        '{"claim_id": "LC1.2", "claim_te')
+    report = replay_corpus(root)
+    assert report.sessions_replayed == 1
+    assert report.corrupt_artifacts == ["b.json"]
+    assert report.verdict_files_replayed == 1
+    assert report.claim_decisions_replayed == 1
+
+
 def test_canary_compares_a_surrogate_bearing_candidate_buffer(tmp_path):
     """(fails pre-fix): the candidate-buffer read of the verbatim
     canary decoded strictly and its advisory catch silently dropped
