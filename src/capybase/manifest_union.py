@@ -501,6 +501,19 @@ def _manifest_codec():
             if hdr is not None:
                 target_header = hdr
         cand_lines = text.splitlines(keepends=True)
+        # One obligation stands per table, and two tables can carry the
+        # same line. The second's transplant found the anchor again, in
+        # the first table, and set the line there a second time — a
+        # duplicate key no build accepts — where the second table never
+        # received it. The line already standing in the target table is
+        # present: nothing to transplant, and that obligation stays open.
+        in_target = target_header is None
+        for raw_line in cand_lines:
+            line_header = _is_toml_table_header(raw_line)
+            if line_header is not None:
+                in_target = line_header == target_header
+            elif in_target and raw_line.strip() == item_stripped:
+                return None
         header_seen = target_header is None
         for j, raw_line in enumerate(cand_lines):
             cl = raw_line.strip()

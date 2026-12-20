@@ -729,3 +729,40 @@ def test_same_text_addition_under_second_table_yields_the_obligation():
     mmissing = [o for o in merge if o.status == "MISSING"]
     assert len(mmissing) == 1
     assert mmissing[0].line.strip() == 'serde = "1"'
+
+
+def test_two_tables_copies_do_not_land_twice_in_the_first_table():
+    """A dropped side adds one dependency under ``[dependencies]`` and
+    the same text under ``[dev-dependencies]``; the candidate keeps
+    neither. The walk mints one obligation per table, which is right:
+    each addition is judged in its own table. Both carry the same line,
+    and the transplant resolved its anchor and its target table to the
+    line's FIRST occurrence for both — so the second copy was inserted
+    under ``[dependencies]`` again, a duplicate key no build accepts,
+    ``[dev-dependencies]`` never received it, and the certificate said
+    APPLIED. A line already standing in the target table is present:
+    the transplant declines, and the second table's copy stays an open
+    obligation for the model."""
+    import tomllib
+
+    from capybase.change_accounting import derive_missing_obligations
+
+    base = ('[dependencies]\nregex = "1"\n\n'
+            '[dev-dependencies]\ntempfile = "3"\n')
+    side = ('[dependencies]\nregex = "1"\nplumbing = "0.1"\n\n'
+            '[dev-dependencies]\ntempfile = "3"\nplumbing = "0.1"\n')
+    missing = [o for o in derive_missing_obligations(base, base, side, base)
+               if o.status == "MISSING"]
+    assert [o.line for o in missing] == ['plumbing = "0.1"', 'plumbing = "0.1"']
+    r = propose_manifest_union(base, missing, other_side_text=side)
+    assert r.status == STATUS_APPLIED
+    assert r.text.count('plumbing = "0.1"') == 1
+    tomllib.loads(r.text)                # a duplicate key would raise
+    assert 'plumbing = "0.1"' in r.text.split("[dev-dependencies]")[0]
+    # the genuine-merge walk's obligations place the same way
+    merged = base.replace('regex = "1"\n', 'regex = "1"\n# merged\n')
+    missing = [o for o in derive_missing_obligations(base, base, side, merged)
+               if o.status == "MISSING"]
+    r = propose_manifest_union(merged, missing, other_side_text=side)
+    assert r.text.count('plumbing = "0.1"') == 1
+    tomllib.loads(r.text)
