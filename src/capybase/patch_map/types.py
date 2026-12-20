@@ -33,10 +33,6 @@ class Span:
     def is_empty(self) -> bool:
         return self.end < self.start
 
-    @property
-    def line_count(self) -> int:
-        return max(0, self.end - self.start + 1)
-
 
 def span_bounds(start: int, end: int) -> "tuple[int, int]":
     """The half-open bounds ``[lo, hi)`` a 1-based inclusive ``start..end``
@@ -126,16 +122,6 @@ class ChangeGroup:
     created: bool = False
     deleted: bool = False
     changes: tuple[HunkChange, ...] = ()
-
-    @property
-    def changed_paths(self) -> tuple[str, ...]:
-        """The paths this group touches in source/target coordinates."""
-        paths = []
-        if self.old_path:
-            paths.append(self.old_path)
-        if self.new_path and self.new_path != self.old_path:
-            paths.append(self.new_path)
-        return tuple(paths)
 
 
 class MappingKind(Enum):
