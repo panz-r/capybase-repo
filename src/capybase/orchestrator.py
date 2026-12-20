@@ -30641,6 +30641,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     if proc.returncode == 0 else None)
                 cand_texts = {}
                 target_texts = {}
+                from capybase.materialization import blob_in_tree
                 for pth in paths:
                     try:
                         # RR57-90: bytes + surrogateescape + NO newline
@@ -30664,6 +30665,16 @@ attach_brief_advisory(prompt, _brief, _window)
                             cand_texts[pth] = ""
                     if tree_oid:
                         blob = self.git.read_blob(tree_oid, pth)
+                        if blob is None and blob_in_tree(
+                                self.git.repo, tree_oid, pth):
+                            # The tree still names the path and its blob
+                            # would not read: a read failure, not a
+                            # deletion — the worktree arm's law, on the
+                            # tree's own test. Mapped to "" the diff
+                            # states the candidate's whole text as an
+                            # addition; the path is declined this round.
+                            cand_texts.pop(pth, None)
+                            continue
                         target_texts[pth] = (blob or b"").decode(
                             "utf-8", "surrogateescape")
                 from capybase.repair_graph import (

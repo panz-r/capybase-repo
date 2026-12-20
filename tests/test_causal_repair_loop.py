@@ -1179,11 +1179,11 @@ def test_wall_ceiling_stops_the_ladder(tmp_path, monkeypatch):
     assert stop and stop[0]["payload"]["elapsed_s"] <= 0.5
 
 
-def _banked_round_orch(tmp_path, monkeypatch, round_word):
+def _banked_round_orch(tmp_path, monkeypatch, round_word, diag_path="f.py"):
     """The causal loop on a golden repo, its graph, plan and verification
     stubbed: round 0 applies a plan and earns CONTINUE, round 1 declines.
     The pre-apply round gate answers ``round_word`` — a word, or a
-    callable answering one."""
+    callable answering one. The root diagnostic names ``diag_path``."""
     import capybase.cluster_repair as cr_mod
     import capybase.coalesce as co_mod
     import capybase.orchestrator as orch_mod
@@ -1196,7 +1196,7 @@ def _banked_round_orch(tmp_path, monkeypatch, round_word):
     cfg = _config(repo, "true")
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
 
-    _diag = NS(path="f.py", symbol="s", severity="error", message="e")
+    _diag = NS(path=diag_path, symbol="s", severity="error", message="e")
     _cluster = NS(file_paths={"f.py"}, edits=[1], symbols=[])
     monkeypatch.setattr(
         co_mod, "coalesce_roots",
@@ -1314,6 +1314,48 @@ def test_the_round_gate_answers_the_module_s_own_word(monkeypatch):
     state = LoopState(max_rounds=2)
     monkeypatch.setattr(rl_mod, "PROCEED", "go on", raising=False)
     assert state.verdict("fp1", applications=1) == "go on"
+
+
+def test_a_failed_tree_read_declines_the_path_instead_of_a_deletion(
+        tmp_path, monkeypatch):
+    """A causal round reads HEAD's tree for each path's target text.
+    ``read_blob`` answers None for a path the tree does not hold AND
+    for a read that failed; mapped to "" the failure read as a file
+    HEAD never held, and the diff derived the candidate's whole text
+    as an addition — a repair the round could act on. The worktree arm
+    guards the same conflation; the tree arm asks the tree before it
+    maps."""
+    import capybase.repair_graph as rg_mod
+    orch, _repo = _banked_round_orch(
+        tmp_path, monkeypatch, "proceed", diag_path="manager.py")
+    seen = {}
+    monkeypatch.setattr(rg_mod, "edits_from_diffs",
+                        lambda target, cand, **_k: seen.update(
+                            target=dict(target), cand=dict(cand)) or [])
+    monkeypatch.setattr(orch.git, "read_blob", lambda rev, path: None)
+    orch._try_causal_repair(StepResult(step_index=1))
+    assert seen, "the round derived no edits"
+    # HEAD's tree names manager.py and its blob would not read
+    assert "manager.py" not in seen["target"], seen["target"]
+    assert "manager.py" not in seen["cand"], seen["cand"]
+
+
+def test_an_unread_new_file_is_still_the_candidate_s_addition(
+        tmp_path, monkeypatch):
+    """The other half of the same read: a path HEAD's tree does not
+    name reads as absent — the diff states the candidate's addition,
+    as it always did."""
+    import capybase.repair_graph as rg_mod
+    orch, repo = _banked_round_orch(
+        tmp_path, monkeypatch, "proceed", diag_path="brand_new.py")
+    (repo / "brand_new.py").write_text("added = 1\n")
+    seen = {}
+    monkeypatch.setattr(rg_mod, "edits_from_diffs",
+                        lambda target, cand, **_k: seen.update(
+                            target=dict(target), cand=dict(cand)) or [])
+    orch._try_causal_repair(StepResult(step_index=1))
+    assert seen["target"].get("brand_new.py") == ""
+    assert seen["cand"].get("brand_new.py") == "added = 1\n"
 
 
 def test_a_rollback_puts_the_gate_s_stashes_back_with_the_tree(
