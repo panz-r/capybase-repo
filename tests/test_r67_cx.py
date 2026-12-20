@@ -96,6 +96,8 @@ def test_the_build_narrowing_folds_the_suffix_case(tmp_path):
     # a source narrows whatever its case
     assert _template_build_command(template, "src/Main.CPP") == "make Main.o"
     assert _template_build_command(template, "src/a.c") == "make a.o"
+    # a template that does not format is None, an attribute access included
+    assert _template_build_command("make {stem.o}", "src/vdbe.c") is None
     # the preflight: an upper-cased header with only a template is uncovered
     config = NS(validation=NS(cc_build_command="",
                              cc_build_target_template=template),

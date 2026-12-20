@@ -8846,7 +8846,10 @@ def _template_build_command(template: str, path: str) -> "str | None":
         return None
     try:
         return template.format(stem=Path(path).stem)
-    except (KeyError, IndexError, ValueError):
+    # an attribute-access field (``{stem.o}`` for ``{stem}.o``) raises
+    # AttributeError, as a placeholder the gate never supplies raises
+    # KeyError: a typo is a template that does not format, not a crash
+    except (KeyError, IndexError, ValueError, AttributeError):
         return None
 
 

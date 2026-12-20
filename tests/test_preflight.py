@@ -485,6 +485,7 @@ def test_preflight_a_build_template_covers_sources_but_not_headers(repo: Path):
     "make {target}.o",        # a placeholder the gate never supplies
     "make {}.o",              # a positional one
     "make {stem",             # not a format string at all
+    "make {stem.o}",          # an attribute access: a plausible typo
 ])
 def test_preflight_a_template_the_format_refuses_covers_nothing(
         repo: Path, template: str):
