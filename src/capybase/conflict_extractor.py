@@ -1340,7 +1340,11 @@ def _split_unit_at_entities(
     # worktree span (padding inflates it).
     _side_lines = max(len((cur_text or "").splitlines()),
                       len((rep_text or "").splitlines()))
-    if _side_lines > 200 and is_c_family(lang):
+    # The oversized-side class threshold: ONE number, read at this seam
+    # gate and at the merge floor further down, so the two cannot split
+    # the class between them.
+    _oversized_at = 200
+    if _side_lines > _oversized_at and is_c_family(lang):
         # RR5-26: SYMMETRICALLY — the gate watches the larger SIDE
         # (either side may carry the oversized table), but the seams
         # were minted for cur_pts only: a REPLAYED-side initializer
@@ -1485,7 +1489,7 @@ def _split_unit_at_entities(
     # back into 2 mega-fragments, defeating the split's purpose (the prompt
     # stayed 13.5K tokens over the 8K window). Below the merge floor only
     # when the region is small enough to need merging.
-    _eff_min_sub = (min_sub_lines if _side_lines < 200
+    _eff_min_sub = (min_sub_lines if _side_lines < _oversized_at
                     else max(4, _side_lines // 12))
     _decider = _frag_side if _broadcasted else "both"
     # TRIAL-R39 (D, the live verification run): in the empty-side shape a

@@ -1564,3 +1564,21 @@ def test_the_split_leaves_no_refinement_stamp_behind():
     assert all(sub is not tops[0] for sub in subs)
     for key in ("diff3_refined", "refined_placement", "diff3_projected"):
         assert key not in tops[0].structural_metadata
+
+
+def test_the_oversized_side_threshold_is_one_number():
+    """The seam gate compared the larger side against 200 and the merge
+    floor against 200 again, two seats of one class threshold written
+    apart: a change to one would have given oversized regions their
+    table seams without the raised floor, or the reverse."""
+    import inspect
+    import re
+
+    from capybase import conflict_extractor
+
+    src = inspect.getsource(conflict_extractor._split_unit_at_entities)
+    assert re.findall(r"\b(\d+)\b", " ".join(
+        ln for ln in src.splitlines()
+        if "_oversized_at" in ln or "_side_lines >" in ln
+        or "_side_lines <" in ln)) == ["200"]
+    assert src.count("_oversized_at") == 3     # the one read and its two seats
