@@ -798,6 +798,15 @@ class JuryPipelineMixin:
                     )
                 continue
             if not claims:
+                # the clean zero-claim answer is the one skip no fault
+                # explains: recorded by name, in either mode, so a
+                # comment that went unjuried leaves a trace
+                self.journal.emit(
+                    "jury_shadow_skipped",
+                    {"lineage_id": action.lineage_id,
+                     "reason": "atomize: clean zero-claim answer"},
+                    step_index=self.step, path=path,
+                )
                 continue
             for claim in claims:
                 claims_evaluated += 1

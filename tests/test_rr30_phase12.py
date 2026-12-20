@@ -41,6 +41,33 @@ def test_rr30_01_warned_empty_is_a_degradation():
     assert "jury_shadow_skipped" in gate         # shadow records
 
 
+def test_a_clean_zero_claim_answer_is_journaled_in_both_modes(tmp_path):
+    """The clean zero-claim answer is the legitimate skip (above), and
+    the skip was silent: the raise arm and the warns arm each record a
+    typed event, the clean arm recorded nothing, so a rewritten comment
+    went unjuried without a trace."""
+    from types import SimpleNamespace as NS
+
+    from tests.test_scaffold_floor_m12 import _orch
+
+    for mode in ("shadow", "enforce"):
+        orch = _orch(tmp_path, f"rr30-zero-{mode}")
+        orch.resolution_engine = NS(
+            raw_complete=lambda prompt, **kw: '{"claims": []}')
+        out = orch._run_jury(
+            "m.py", NS(succeeded=True, buffer="int main(){return 0;}\n",
+                       final_plan=NS(actions=[NS(
+                           operation="rewrite", text="the code holds",
+                           lineage_id="L1")])),
+            [], "c", "int main(){return 0;}\n", "int main(){return 1;}\n",
+            "int main(){return 2;}\n", mode=mode)
+        assert out == []
+        evs = [e.payload for e in orch.journal.read_events()
+               if e.event_type == "jury_shadow_skipped"]
+        assert [(p.get("lineage_id"), p.get("reason")) for p in evs] == [
+            ("L1", "atomize: clean zero-claim answer")], mode
+
+
 def test_rr30_02_origin_falls_back_to_the_classifier():
     """RR30-02 (fails pre-fix): the parse fallback was the constant
     origin_uncertain — classify_claim_origin was imported into the
