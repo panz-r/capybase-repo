@@ -70,6 +70,7 @@ SPLIT_MODULES = {
     # orchestrator inherits (the stage-5 law); listed so the acyclicity
     # and size pins cover it
     "empty_side": [],
+    "deletion_respect": [],
     "stall_frame_fork": [],
     "series_recovery": [],
 }
@@ -97,6 +98,36 @@ def test_empty_side_family_is_a_mixin_the_orchestrator_inherits():
     text = (REPO / "src/capybase/empty_side.py").read_text()
     assert not re.search(r"(?<![.\w])_true_stage_sides\(", text)
     assert "_orch_mod._true_stage_sides(" in text
+
+
+def test_the_deletion_respect_family_is_a_mixin_the_orchestrator_inherits():
+    """The deletion-respect family — the pre-stage swap and its mirror the
+    prune, the build adjudication both pass and the targeted build
+    verdict it reads, and the acceptance entry the arms share — moved
+    verbatim out of orchestrator.py as self-bound methods: they stay on
+    Orchestrator through inheritance (instance overrides and getsource
+    keep working), the two patch seams the family crosses (the stage
+    read and the brace check) resolve through orchestrator's globals,
+    and no bare call of either name remains on the module side. The
+    probe-capture helper the arms share with the other probe seats
+    stayed in the orchestrator."""
+    import re
+    from capybase.deletion_respect import DeletionRespectMixin
+    assert O.Orchestrator.__mro__[6] is DeletionRespectMixin  # after the empty-side mixin
+    for name in ("_swap_build_verdict", "_deletion_respect_build_adjudication",
+                 "_try_deletion_respect_swap", "_deletion_respect_candidate",
+                 "_try_deletion_respect_prune"):
+        assert name in DeletionRespectMixin.__dict__
+        assert getattr(O.Orchestrator, name) is getattr(DeletionRespectMixin, name)
+    text = (REPO / "src/capybase/deletion_respect.py").read_text()
+    for seam in ("_true_stage_sides", "_braces_balanced"):
+        assert not re.search(r"(?<![.\w])" + seam + r"\(", text), seam
+        assert "_orch_mod." + seam + "(" in text, seam
+    orch = (REPO / "src/capybase/orchestrator.py").read_text()
+    for name in ("_swap_build_verdict", "_try_deletion_respect_swap",
+                 "_try_deletion_respect_prune"):
+        assert "def " + name + "(" not in orch, name
+    assert "def _pre_probe_capture(" in orch   # the shared helper stayed
 
 
 def test_reexport_identity():
