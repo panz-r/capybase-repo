@@ -719,7 +719,6 @@ def _run_calibrate(
     enable_factors: tuple[str, ...] = (),
     task: str | None = None,
     out=sys.stdout,
-    err=sys.stderr,
     client_factory: Callable[[ModelConfig], object] | None = None,
 ) -> int:
     """Run calibration against the model named in ``config.model``.
@@ -943,7 +942,6 @@ def _run_calibrate_embeddings(
     json_output: bool = False,
     dry_run: bool = False,
     out=sys.stdout,
-    err=sys.stderr,
     client_factory: Callable[[ModelConfig, str], object] | None = None,
 ) -> int:
     """Calibrate the embedding-retrieval similarity floor for the active model.
