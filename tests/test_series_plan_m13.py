@@ -419,3 +419,49 @@ def test_rr20_20_typechange_is_a_modification_not_unknown(tmp_path):
         assert "file:a.py" in getattr(edge, "evidence", ())
     finally:
         shutil.rmtree(repo, ignore_errors=True)
+
+
+def test_a_reserved_stem_an_import_names_is_a_dependency(tmp_path):
+    """The dependency walk silenced a reserved stem outright, while the
+    downstream map — the same law, one file down — lets it match on
+    import lines, because an import of a generic name IS a module
+    reference. A module renamed to util.py and imported by the next
+    commit read NO_KNOWN_DEPENDENCY, and origin selection could skip an
+    origin the map's own evidence supports."""
+    repo = Path(tempfile.mkdtemp(prefix="reserved-stem-", dir=str(tmp_path)))
+    _git_text(repo, "init", "-q", "-b", "main")
+    _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+              "commit", "-qm", "seed", "--allow-empty")
+    base = _git_text(repo, "rev-parse", "HEAD").stdout.strip()
+
+    def _sha():
+        return _git_text(repo, "rev-parse", "HEAD").stdout.strip()
+
+    (repo / "helpers_old.py").write_text("def thing():\n    return 1\n")
+    _git_text(repo, "add", "-A")
+    _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+              "commit", "-qm", "C1 add the helper")
+    _git_text(repo, "mv", "helpers_old.py", "util.py")
+    _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+              "commit", "-qm", "C2 rename to util")
+    c2 = _sha()
+    (repo / "caller.py").write_text(
+        "from util import thing\n\n\ndef run():\n    return thing()\n")
+    _git_text(repo, "add", "-A")
+    _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+              "commit", "-qm", "C3 import util")
+    c3 = _sha()
+    (repo / "notes.txt").write_text("the util folder holds shared helpers\n")
+    _git_text(repo, "add", "-A")
+    _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+              "commit", "-qm", "C4 prose")
+    c4 = _sha()
+
+    plan = build_series_plan(repo, base, "HEAD")
+    edge = plan.dependencies[(c3, c2)]
+    assert edge.kind == DEPENDENT, edge.evidence
+    assert any(e.startswith("rename-mention:helpers_old.py->util.py")
+               for e in edge.evidence), edge.evidence
+    # the reserved stem in prose alone is still no mention
+    prose = plan.dependencies[(c4, c2)]
+    assert prose.kind == NO_KNOWN_DEPENDENCY, prose.evidence

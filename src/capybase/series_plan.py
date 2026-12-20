@@ -361,13 +361,28 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
                 # DEPENDENT edge onto every later commit in the
                 # series, densifying the dependency graph and
                 # sending backtracking down impossible origins.
-                if len(stem) < 2 or stem.lower() in _RESERVED_STEMS:
+                if len(stem) < 2:
                     continue
+                # RR17-19 (the downstream map's refinement, at this seat):
+                # a generic stem in PROSE is not a module mention, but a
+                # generic stem in an IMPORT LINE is evidence by
+                # construction ('import util' IS a module reference) —
+                # the reserved stems are gated to import lines, not
+                # silenced. Silenced here and gated there, a module
+                # renamed to util.py and imported by the next commit
+                # read NO_KNOWN_DEPENDENCY on the edge while the map
+                # held the mention.
+                reserved = stem.lower() in _RESERVED_STEMS
                 pat = re.compile(rf"\b{re.escape(stem)}\b")
                 for f, text in later.texts.items():
                     if f == new_name:
                         continue  # the renamed file itself — counted above
-                    if pat.search(text):
+                    hit = (
+                        any(ln.lstrip().startswith(("import ", "from "))
+                            and pat.search(ln)
+                            for ln in text.splitlines())
+                        if reserved else bool(pat.search(text)))
+                    if hit:
                         ev.append(f"rename-mention:{old}->{new_name}"
                                   f" in {f}")
                         break
