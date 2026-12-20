@@ -817,6 +817,73 @@ def test_kept_progress_stands_when_no_pose_passes_the_gate(tmp_path):
         ("attempt", "lib.py:1:0", "accept")]
 
 
+def _four_composed(tmp_path, *, base=None, engine=None):
+    """Four composed units of one file. The suite's words at entry name
+    nine failures; the rung reads the first eight to locate a unit, and
+    they name one in the first unit alone — the line lying in the fourth
+    stands ninth. So the first pose or mirror is kept (the gate then
+    names the fourth's line alone, none new among all nine), and with
+    the words moved the fourth is the located one. The gate passes the
+    next candidate. The composed file holds the units' lines at 2-4,
+    6-8, 10-12 and 14-16."""
+    blocks, spans = _four_blocks()
+    units = [_unit(f"lib.py:{span[0]}:0", span=span, original=blocks,
+                   base=base) for span in spans]
+    on_disk = splice_all_resolutions(blocks, [(span, UNION) for span in spans])
+    orch = _FakeOrch(
+        tmp_path, evidence=("lib.py:3:1: expected ';'",
+                            *(f"test failed: check_{k}" for k in range(7)),
+                            "lib.py:15:1: expected ';'"),
+        verify=[True, True], gate=[False, True], on_disk=on_disk,
+        gate_lines=[["lib.py:15:1: expected ';'"], []],
+        engine=engine or _engine({"resolved_text": MERGED}))
+    return (orch, [_accepted(u, UNION, "combination_search") for u in units])
+
+
+def test_after_a_kept_pose_the_next_ask_goes_to_the_unit_the_gate_now_names(
+        tmp_path):
+    """Four composed units, and the step poses three. At entry the words
+    the rung reads locate the first unit alone; its pose is kept — the
+    gate's failures on that tree are a strict subset — and the one left
+    lies in the fourth, past the three the entry order poses. The asks
+    that follow walked that order still — the second and the third,
+    neither named by a line now — and the fourth went unasked. After a
+    keep the remaining order is derived again: on the kept tree's words,
+    and within what the step has left to spend."""
+    from capybase.composition_reopen import KEPT, try_reopen_composed
+    orch, outcomes = _four_composed(tmp_path)
+    eng = orch.resolution_engine
+    replies = [json.dumps({"resolved_text": MERGED})] * 2
+
+    def _complete(prompt, *, json_mode=False, max_tokens=None, **kw):
+        eng.asks.append(prompt)
+        return LLMResponse(text=replies.pop(0), finish_reason="stop")
+
+    eng.raw_complete = _complete
+    assert try_reopen_composed(orch, _result(*outcomes)) is True
+    assert len(eng.asks) == 2
+    assert [o.accepted.resolved_text for o in outcomes] == [
+        MERGED, UNION, UNION, MERGED]
+    kept, = _events(orch, KEPT)
+    assert kept["candidate"] == "model" and kept["units"] == ["lib.py:2:0"]
+
+
+def test_after_a_kept_mirror_the_next_mirror_is_the_unit_the_gate_now_names(
+        tmp_path):
+    """The mirrors walk the same order. A union kept on progress is
+    followed by the mirror of the unit the remaining failure lies in,
+    within the step's mirror budget — not by the next union of the
+    entry order."""
+    from capybase.composition_reopen import KEPT, REOPENED, try_reopen_composed
+    orch, outcomes = _four_composed(tmp_path, base="", engine=_engine(REFUSAL))
+    assert try_reopen_composed(orch, _result(*outcomes)) is True
+    assert orch.resolution_engine.asks == []
+    assert [o.accepted.resolved_text for o in outcomes] == [
+        MERGED, UNION, UNION, MERGED]
+    assert [p["units"] for p in _events(orch, KEPT)] == [["lib.py:2:0"]]
+    assert [p["units"] for p in _events(orch, REOPENED)] == [["lib.py:23:0"]]
+
+
 # ---------------------------------------------------------------------------
 # a step with composed units in more than one file
 # ---------------------------------------------------------------------------

@@ -72,7 +72,10 @@ them. Without such a file no line is marked, and the order falls back to
 the unit's range in a fresh composition of the accepted texts. A keep
 moves the words and the file on together: the gate that kept the candidate
 judged the kept tree, its words on that tree are the suite's words from
-the keep on, and the kept file is the one they place lines in.
+the keep on, and the kept file is the one they place lines in. The units
+still to be mirrored or posed are ordered again by those words — a unit
+already asked is not asked again, and the step's budgets bound the calls
+as at entry.
 
 Nothing here vets its own candidate: not whether the merge is right, not
 whether it keeps a side. The previous resolution itself is refused as an
@@ -718,6 +721,17 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
     def _ids(items):
         return [u.unit_id for _o, u, _c in items]
 
+    def _rest(items, tried):
+        """The units of ``items`` not yet tried, the ones the evidence
+        locates first. Called after a keep: the gate's words are the kept
+        tree's now and the file they place lines in is the kept one,
+        where a keep removes failures and the one left often lies in
+        another unit. On the order derived at entry a unit past the
+        first ``MAX_POSED`` that the words now locate went unasked. The
+        step's budgets bound the calls, as at entry."""
+        rest = [x for x in items if x[1].unit_id not in tried]
+        return located_first(accepted, rest, path, evidence, judged)
+
     if _ids(ordered) != _ids(in_file_order):
         _emit(orch, ORDERED, path=path, candidate=None, stage="entry",
               reason="a failing line lies in a composed unit",
@@ -778,7 +792,15 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
     # The mirrors walk the whole order of the file: a union standing past
     # the units the ask would pose was never mirrored, with the step's
     # mirror gates unspent. The step's mirror budget alone bounds them.
-    for ou, unit, cand in ordered:
+    # The mirrors and the poses take their next unit from the front of a
+    # list a keep derives again (``_rest``): a list reordered under an
+    # index would skip units and try others twice.
+    mirrors = list(ordered)
+    mirrored: set[str] = set()
+    while mirrors:
+        ou, unit, cand = mirrors[0]
+        mirrors = mirrors[1:]
+        mirrored.add(unit.unit_id)
         if left["mirrored"] <= 0:
             break
         mirror = _mirror_of(unit, cand, sides)
@@ -808,9 +830,11 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
         if landed is True:
             return True
         if landed == "kept":
-            # the next mirror is spliced with this one standing in the file
+            # the next mirror is spliced with this one standing in the
+            # file, and is the one the kept tree's words locate
             accepted = _accepted_in(result, path)
             _regrid()
+            mirrors = _rest(ordered, mirrored)
             continue
         _restore()
 
@@ -835,7 +859,12 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
                 evidence=evidence, accepted=accepted, starts=starts,
                 bounded=bounded))
 
-    for ou, unit, cand in posed:
+    poses = list(posed)
+    asked: set[str] = set()
+    while poses:
+        ou, unit, cand = poses[0]
+        poses = poses[1:]
+        asked.add(unit.unit_id)
         if left["posed"] <= 0:
             break
         out_tok = max(256, estimate_tokens(side_text(unit, "current"))
@@ -931,9 +960,11 @@ def _reopen_path(orch, result, path, here, evidence, left, best) -> bool:
         if landed is True:
             return True
         if landed == "kept":
-            # the next pose is spliced with this answer standing in it
+            # the next pose is spliced with this answer standing in it,
+            # and is the one the kept tree's words locate
             accepted = _accepted_in(result, path)
             _regrid()
+            poses = _rest(ordered, asked)[:MAX_POSED]
             continue
         _restore()
     _restore()
