@@ -26,7 +26,8 @@ import json
 import re
 from dataclasses import dataclass
 
-from capybase.cluster_repair import RepairApplication, _rewrite_identifier
+from capybase.cluster_repair import (
+    RepairApplication, _rewrite_identifier, _rewrite_substring)
 from capybase.repair_graph import RepairCluster, language_for
 
 
@@ -619,47 +620,22 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
         # span touches a scoped line; 1-based, _rewrite_scoped's
         # convention) — the blueprint's per-line ln.replace() would
         # silently no-op a MULTI-LINE old_call (RR-N-51's shape) and
-        # still claim success.
-        changed: list[int] = []
+        # still claim success. One walk, shared with the projection
+        # (``_rewrite_substring``): it answers the text and the lines
+        # the rewritten occurrences span — coordinate calculation, not
+        # single-line containment, and every site's span declared
+        # (replace is global).
         if tt.lines:
             wanted = set(tt.lines)
-            parts: list[str] = []
-            last = 0
-            pos = text.find(tt.old_call)
-            while pos != -1:
-                start_line = text.count("\n", 0, pos) + 1
-                end_line = start_line + tt.old_call.count("\n")
-                if any(ln in wanted
-                       for ln in range(start_line, end_line + 1)):
-                    parts.append(text[last:pos])
-                    parts.append(tt.new_call)
-                    last = pos + len(tt.old_call)
-                    changed.extend(range(start_line, end_line + 1))
-                pos = text.find(tt.old_call, pos + len(tt.old_call))
-            parts.append(text[last:])
-            new_text = "".join(parts)
+            new_text, changed = _rewrite_substring(
+                text, tt.old_call, tt.new_call, wanted)
             if not changed:
                 return None, (
                     f"{tt.kind}: the call exists in {tt.file} but no "
                     f"occurrence falls within lines {sorted(wanted)}")
         else:
-            new_text = text.replace(tt.old_call, tt.new_call)
-            # RR-N-51: coordinate calculation, not single-line
-            # containment — a multi-line old_call contains "\n" and
-            # matches NO single line, so the old per-line scan
-            # returned an EMPTY tuple and verify_repair_plan rejected
-            # the whole plan ("declares no changed lines") despite
-            # the substitution having succeeded. REPLACE_REGION's
-            # law, extended to EVERY occurrence (replace is global —
-            # each site's span must be declared).
-            pos = text.find(tt.old_call)
-            while pos != -1:
-                start_line = text.count("\n", 0, pos) + 1
-                changed.extend(range(
-                    start_line,
-                    start_line + tt.old_call.count("\n") + 1))
-                pos = text.find(tt.old_call, pos + len(tt.old_call))
-        changed = sorted(set(changed))
+            new_text, changed = _rewrite_substring(
+                text, tt.old_call, tt.new_call)
         return RepairApplication(
             file=tt.file, new_text=new_text, mechanism=f"typed_{tt.kind}",
             evidence=(f"model-proposed {tt.kind}: '{tt.old_call[:60]}' -> "

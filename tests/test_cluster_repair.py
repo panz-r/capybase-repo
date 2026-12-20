@@ -999,3 +999,31 @@ def test_rr55_11_multiline_import_injects_the_balanced_statement():
     lines = app.new_text.splitlines()
     assert lines.index(injected) < lines.index("    return helper(1)")
     assert lines.index("import os") < lines.index(injected)
+
+
+# ---------------------------------------------------------------------------
+# The substring rewrite answers the text and the lines it touched
+
+def test_the_substring_rewrite_answers_text_and_lines():
+    """One walk serves the applier's call rewrites and the projection:
+    the text it rewrites, and the 1-based lines of the ORIGINAL text
+    the rewritten occurrences span — every occurrence's, sorted."""
+    from capybase.cluster_repair import _rewrite_substring
+
+    text = ("a()\nb(\n    x,\n)\na()\n")
+    old = "b(\n    x,\n)"
+    # unscoped: the one occurrence spans lines 2-4
+    out, changed = _rewrite_substring(text, old, "b(y)")
+    assert out == "a()\nb(y)\na()\n"
+    assert changed == [2, 3, 4]
+    # scoped to a line the occurrence touches
+    out, changed = _rewrite_substring(
+        text, "a()", "c()", {1, 5})
+    assert out == "c()\nb(\n    x,\n)\nc()\n"
+    assert changed == [1, 5]
+    # scoped past every occurrence: nothing rewritten, nothing declared
+    out, changed = _rewrite_substring(text, "a()", "c()", {3})
+    assert out == text and changed == []
+    # a multi-line occurrence rewrites whole when one of its lines is named
+    out, changed = _rewrite_substring(text, old, "b(y)", {3})
+    assert out == "a()\nb(y)\na()\n" and changed == [2, 3, 4]

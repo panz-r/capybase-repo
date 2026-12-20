@@ -216,27 +216,32 @@ def _rewrite_identifier(text: str, old: str, new: str,
 
 
 def _rewrite_substring(text: str, old: str, new: str,
-                       target_lines: "set[int] | None" = None) -> str:
+                       target_lines: "set[int] | None" = None
+                       ) -> tuple[str, list[int]]:
     """Exact-substring rewrite, occurrence-wise: an occurrence rewrites
     when its line span touches a line the scope names — the applier's
     own rule for call texts (a multi-line occurrence is one unit). A
     ``None`` scope rewrites every occurrence, as ``str.replace`` does.
-    Lines are the text's own, 1-based."""
-    if target_lines is None:
-        return text.replace(old, new)
+    Lines are the text's own, 1-based. Answers the rewritten text and
+    the lines of ``text`` the rewritten occurrences span, sorted — the
+    applier's and the projection's one walk (a non-empty ``old`` is the
+    callers' own guard)."""
     parts: list[str] = []
+    changed: set[int] = set()
     last = 0
     pos = text.find(old)
     while pos != -1:
         start_line = text.count("\n", 0, pos) + 1
         end_line = start_line + old.count("\n")
-        if any(ln in target_lines for ln in range(start_line, end_line + 1)):
+        if target_lines is None or any(
+                ln in target_lines for ln in range(start_line, end_line + 1)):
             parts.append(text[last:pos])
             parts.append(new)
             last = pos + len(old)
+            changed.update(range(start_line, end_line + 1))
         pos = text.find(old, pos + len(old))
     parts.append(text[last:])
-    return "".join(parts)
+    return "".join(parts), sorted(changed)
 
 
 def _substitution_candidates(cluster: RepairCluster, graph,
@@ -814,7 +819,7 @@ def project_expected_after_rewrites(
                                            target_lines=target_lines,
                                            language=language)[0]
         elif old in expected:
-            expected = _rewrite_substring(expected, old, new, target_lines)
+            expected = _rewrite_substring(expected, old, new, target_lines)[0]
     return expected
 
 
