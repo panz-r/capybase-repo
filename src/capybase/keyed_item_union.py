@@ -192,7 +192,9 @@ def _item_codec():
                     text, "rust").split("\n")
 
                 def _mline(k):
-                    return _masked[k] if k < len(_masked) else cand[k]
+                    # past the mask's length: blank, never the raw line
+                    # (the fail-closed law of the two sibling scans)
+                    return _masked[k] if k < len(_masked) else ""
 
                 depth = 0
                 container_start = None
@@ -446,7 +448,7 @@ def _find_destination_container(
         other_side_text, "rust").split("\n")
     for j in range(item_line_idx - 1, -1, -1):
         line = other_lines[j]
-        mline = _masked_other[j] if j < len(_masked_other) else line
+        mline = _masked_other[j] if j < len(_masked_other) else ""
         depth -= mline.count("}") - mline.count("{")
         stripped = line.strip()
         if depth > 0 and _CONTAINER_HEAD_RE.match(stripped):

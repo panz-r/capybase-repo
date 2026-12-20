@@ -714,3 +714,39 @@ def test_rr24_15_eof_destinations_scan_the_whole_file():
     item2 = "fn a() {}"
     assert codec.try_edit(text2, item2,
                           text2 + item2 + "\n") is None
+
+
+def test_the_masked_index_fallbacks_fail_closed_at_every_seat(monkeypatch):
+    """The depth scans read braces from masked lines, and each guards its
+    read with a fallback past the mask's length. One seat's comment calls
+    the raw-line fallback the disease and answers a blank; two seats
+    answered the raw line. The masker keeps the line count, so no input
+    reaches the fallback — which is why nothing saw the two spellings
+    drift."""
+    import inspect
+    import re
+
+    import capybase.adapters.string_lexer as lexer
+    from capybase import keyed_item_union as kiu
+
+    # every guarded read of a masked list answers a BLANK past the mask
+    src = inspect.getsource(kiu)
+    assert "else cand[k]" not in src and "else line" not in src
+
+    # the destination scan, driven past a mask shorter than its text:
+    # the raw closing brace is not counted, and the container the one
+    # masked line opens claims the item
+    real = lexer.blank_strings_and_comments
+
+    other = "mod a {\n    fn f() {}\n}\nfn target() {}\n"
+
+    def _short(text, lang, **kw):
+        # only the OTHER side's mask is cut short; the candidate keeps its
+        out = real(text, lang, **kw)
+        return out.split("\n")[0] if text == other else out
+    monkeypatch.setattr(lexer, "blank_strings_and_comments", _short)
+    cand = "mod a {\n    fn g() {}\n}\n"
+    dest = kiu._find_destination_container(cand, "fn target() {}", other)
+    # the container's own closing brace (line 2), not the end-of-file
+    # destination a file-level reading would give (line 3)
+    assert dest is not None and dest[0] == 2, dest
