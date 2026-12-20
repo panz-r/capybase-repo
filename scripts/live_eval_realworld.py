@@ -1050,6 +1050,10 @@ class CaseResult:
     # the row names the degraded posture), "skipped:getrlimit
     # unavailable".
     isolation_ceiling: str = ""
+    # Processes the kernel's OOM killer took from the trial's cgroup while
+    # the case ran (0 where it took none, or the count could not be read):
+    # a case it struck takes the infra-lost row, never a verdict.
+    oom_kills: int = 0
     conflict_region_count: int = 0  # number of <<<<<<< regions (for timeout classification)
     # Side-preservation fractions (the WORKING classification): share of each
     # side's changed-line content the resolved output preserves — added/
@@ -1497,6 +1501,7 @@ def _ship_gate_unproven_census(events) -> bool:
 _INFRA_LOST_REASON_PREFIXES = (
     "tree unbuildable by construction",      # _mark_tree_unbuildable
     "case child died before writing a result",  # _infra_lost_row (belt)
+    "memory ceiling killed a process of the case",  # _oom_lost_row
 )
 
 #: RR47-18 (RF-938's rider): the SETUP_FAILED reason prefixes, minted
@@ -7689,22 +7694,87 @@ def _infra_lost_row(case: Case, wall_s: float, death: str) -> "CaseResult":
     The INFRA_LOST class also queues the case for re-score — php-0059
     itself proved the class winnable once the architecture stopped
     killing it."""
-    _death_txt = (
-        "the parent's own wall expired (RR43-25 — not a memory death)"
-        if death == "timeout" else
-        f"spawn failure ({death[6:]} — RR43-24)"
-        if death.startswith("spawn:") else
-        "memory ceiling or crash")
+    if death.startswith("oom:"):
+        # the child did write a result; a process of the case was taken
+        _head = "memory ceiling killed a process of the case"
+        _death_txt = (f"the kernel's OOM killer took {death[4:]} process(es) "
+                      "of the trial's cgroup while the case ran")
+    else:
+        _head = "case child died before writing a result"
+        _death_txt = (
+            "the parent's own wall expired (RR43-25 — not a memory death)"
+            if death == "timeout" else
+            f"spawn failure ({death[6:]} — RR43-24)"
+            if death.startswith("spawn:") else
+            "memory ceiling or crash") + " — TRIAL-R46 IC19 per-case isolation"
     r = _stamp_row(CaseResult(
         id=case.id, language=case.language, dataset=case.dataset,
         verdict="ESCALATE", escalated=True,
         terminal_reason="INFRA_LOST",
         conflict_region_count=case.marker_original.count("<<<<<<<"),
-        reason=("case child died before writing a result "
-                f"({_death_txt} — TRIAL-R46 IC19 per-case isolation)")))
+        reason=f"{_head} ({_death_txt})"))
     r.matches_oracle = 0.0
     r.elapsed = wall_s
     return r
+
+
+def _cgroup_oom_kills(who: Path = Path("/proc/self/cgroup"),
+                      root: Path = Path("/sys/fs/cgroup")) -> "int | None":
+    """How many processes the kernel's OOM killer has taken from the cgroup
+    this process runs in — the ``oom_kill`` and ``oom_group_kill`` counts
+    of its ``memory.events`` — or None where that is not readable: a v1
+    hierarchy, no such file."""
+    try:
+        where = next((ln[3:].strip() for ln in who.read_text().splitlines()
+                      if ln.startswith("0::")), "")
+        if not where:
+            return None
+        kills = 0
+        for ln in (root / where.lstrip("/") / "memory.events").read_text(
+                ).splitlines():
+            name, _sep, count = ln.partition(" ")
+            if name in ("oom_kill", "oom_group_kill"):
+                kills += int(count)
+        return kills
+    except (OSError, ValueError):
+        return None
+
+
+def _oom_lost_row(case: Case, row: "CaseResult", kills: int,
+                  wall_s: float) -> "CaseResult":
+    """The row of a case during which the kernel's OOM killer took
+    ``kills`` processes from the trial's cgroup. What the session measured
+    after a kill — a suite whose server died, a build whose compiler died
+    — is the kill's doing, not the resolution's. So the row is the
+    infra-lost shape every infra-aware consumer keys on (out of every
+    denominator, into the re-score queue), with the kill count on it, and
+    what the session did establish about the content rides along."""
+    lost = _infra_lost_row(case, wall_s, f"oom:{kills}")
+    lost.oom_kills = kills
+    for name in ("matches_oracle", "marker_free", "session_id"):
+        setattr(lost, name, getattr(row, name, None))
+    return lost
+
+
+def _with_oom_registration(run, case: Case, t0: float, stamp=None) -> "CaseResult":
+    """``run`` one case; ``stamp`` its row. Where the kernel's OOM killer
+    took a process from the trial's cgroup meanwhile, the case's row is
+    the infra-lost one in the session's row's place. Nothing is claimed
+    where the count could not be read on either side of the case.
+
+    This stands only where the harness outlives the kill: the unit the
+    trial runs in has to keep running after a kill of one of its
+    processes (systemd's OOMPolicy=continue). Under the default policy
+    the unit stops with the harness in it, and no row is written at all
+    — the registration around the trial is then the only one."""
+    before = _cgroup_oom_kills()
+    row = run()
+    if stamp is not None:
+        stamp(row)
+    after = _cgroup_oom_kills()
+    if before is None or after is None or after <= before:
+        return row
+    return _oom_lost_row(case, row, after - before, time.time() - t0)
 
 
 #: How often a step that waits for memory reads it again, and how long a
@@ -8538,10 +8608,14 @@ def main():
             # prepare-loop marker read POST-execution, the only time
             # _PREPARE_DIAG can carry it. run_case has exactly one
             # caller (the worker inside _execute_case_once), so this is
-            # the complete choke point.
-            _r = _execute_case_once()
-            _stamp_prepare_loop(_r)
-            return _r
+            # the complete choke point. A process the kernel's OOM killer
+            # takes from the trial's cgroup meanwhile is registered here
+            # too: the session's row is stamped, then replaced by the
+            # infra-lost one. The clock starts here, outside the case:
+            # the infra row's wall is this execution's, repeats included.
+            return _with_oom_registration(
+                _execute_case_once, case, time.time(),
+                stamp=_stamp_prepare_loop)
 
         def _verdict_for(res: CaseResult) -> str:
             """The diagnostic chain first (its label rides the row as
