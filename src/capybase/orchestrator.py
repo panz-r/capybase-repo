@@ -20368,7 +20368,6 @@ attach_brief_advisory(
         unbalanced braces. The ship gate remains the authority — the
         caller re-splices and re-judges whatever this returns.
         """
-        import time as _time_wf
         from capybase.conflict_model import CandidateResolution as _CR
 
         if wall_deadline is not None and self._wall_active_now() > wall_deadline:
@@ -20650,7 +20649,6 @@ attach_brief_advisory(
         model returns garbage, or validation fails — the caller then
         escalates with the build error attached.
         """
-        import time as _time_mp
         from capybase.conflict_model import CandidateResolution as _CR
 
         if wall_deadline is not None and self._wall_active_now() > wall_deadline:
@@ -21224,7 +21222,6 @@ attach_brief_advisory(prompt, _brief, _window)
         The v1 boundary (registered): replayed GLUE edits (non-entity
         text) ride the current frame — the whole-file repair loop
         owns that residual."""
-        futs = getattr(self.config, "future", None)
         cur = (getattr(unit.current, "text", "") or "")
         rep = (getattr(unit.replayed, "text", "") or "")
         if len(cur) + len(rep) < 10_000:
