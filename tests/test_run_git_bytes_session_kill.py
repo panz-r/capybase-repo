@@ -123,3 +123,40 @@ def test_a_healthy_command_is_unchanged(tmp_path):
     r = run_git_bytes(str(repo), "rev-parse", "--git-dir", timeout=20)
     assert r.returncode == 0
     assert r.stdout.strip() == b".git"
+
+
+_WHO = ("-c", "user.name=test", "-c", "user.email=test@example.invalid")
+
+
+def test_a_cut_stream_is_refused_as_the_text_runner_refuses_it(tmp_path,
+                                                               monkeypatch):
+    """The capped reader holds each stream at the capture cap and appends
+    its truncation marker while the command's exit code stays 0. The text
+    runner refuses that shape — a cut patch must not parse as whole. The
+    byte runner handed it back as a success: every equality a truncated
+    side entered failed silently, and at the sibling-resolution seat the
+    bytes went into the index as a resolution. The cap is lowered for the
+    test; the reader, the runner and the blob reader are the real ones."""
+    import capybase.process_hygiene as hygiene
+    from capybase.materialization import read_blob
+
+    monkeypatch.setattr(hygiene, "_CAPTURE_CAP_BYTES", 4096)
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    small = "int a;\n"
+    big = "".join(f"int b{i};\n" for i in range(600))       # past the cap
+    #: a short stream whose text spells the marker is not a cut one
+    spelled = "/* [... capture truncated, 99 bytes dropped] */\n"
+    for name, text in (("small.c", small), ("big.c", big), ("spelled.c", spelled)):
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, *_WHO, "commit", "-q", "-m", "three blobs")
+
+    r = run_git_bytes(str(repo), "cat-file", "blob", "HEAD:big.c", timeout=20)
+    assert r.returncode != 0, (r.returncode, len(r.stdout))
+    assert r.stdout == b""
+    assert b"capture cap" in r.stderr
+    assert read_blob(str(repo), "HEAD", "big.c") is None
+    assert read_blob(str(repo), "HEAD", "small.c") == small.encode()
+    assert read_blob(str(repo), "HEAD", "spelled.c") == spelled.encode()

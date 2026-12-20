@@ -102,7 +102,12 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
     the way ``GitBackend._run`` does. A bare ``subprocess.run`` kills the
     direct child only: a git command that left a grandchild behind (a
     hook's helper, a credential askpass) outlived the wall. As in _run,
-    a substituted ``subprocess.run`` keeps the plain call."""
+    a substituted ``subprocess.run`` keeps the plain call.
+
+    A stream the capped reader cut is refused as ``_run_raw`` refuses it
+    (``returncode`` 1, the refusal in ``stderr``, nothing in ``stdout``):
+    the head of a blob must not read as the blob.
+    """
     full_env = session_git_env()
     if env:
         full_env.update(env)
@@ -111,12 +116,24 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
         GitBackend(cwd, check_git=False).timeout_seconds or 300
     )
     if subprocess.run is _REAL_SUBPROCESS_RUN:
-        from capybase.process_hygiene import _run_bounded
+        from capybase.process_hygiene import (
+            _CAPTURE_CAP_BYTES, _TRUNCATION_MARKER, _run_bounded)
         proc, expired = _run_bounded(
             cmd, timeout=wall, cwd=None, env=full_env, text=False)
         if expired:
             return subprocess.CompletedProcess(
                 cmd, -1, stdout=b"", stderr=b"git command timed out")
+        # _run_raw's gate: the reader appends its marker only when it
+        # discarded overflow, and holds each stream at the cap first, so
+        # a cut stream is always longer than the cap. A short stream whose
+        # text spells the marker is not cut, and reads as present.
+        out = proc.stdout or b""
+        if (len(out) > _CAPTURE_CAP_BYTES
+                and _TRUNCATION_MARKER.encode() in out):
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout=b"",
+                stderr=f"git {args[0] if args else ''} output exceeded "
+                       f"the capture cap".encode())
         return proc
     try:
         return subprocess.run(
