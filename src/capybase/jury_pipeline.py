@@ -688,14 +688,16 @@ class JuryPipelineMixin:
         # harness — which decodes the [SHADOW] reason — stays consistent.)
         shadow_mode = (mode == "shadow")
         chair = DeterministicChair(shadow_mode=shadow_mode)
+        # the frozen executable tokens' fingerprint — on every evidence
+        # packet, and the enforce context's two fingerprints below
+        from capybase.comment_reconciler import frozen_fingerprint
+        frozen_fp = frozen_fingerprint(frozen_code, lang)
         # Enforce-mode router + context (lazily built only when enforcing).
         enforce_router = None
         enforce_ctx = None
         if mode == "enforce":
             try:
                 from capybase.jury_enforce import EnforcementRouter, EnforcementContext
-                from capybase.comment_reconciler import frozen_fingerprint
-                frozen_fp = frozen_fingerprint(frozen_code, lang)
                 enable_reopen = getattr(
                     self.config.future, "enable_jury_code_reopen", False)
                 enforce_router = EnforcementRouter(enable_code_reopen=enable_reopen)
@@ -802,7 +804,8 @@ class JuryPipelineMixin:
                 # SJ2: build the evidence packet.
                 packet = build_evidence_packet(
                     claim, frozen_code, ledger, lang=lang,
-                    code_fingerprint="", unit_id=units[0].unit_id if units else "",
+                    code_fingerprint=frozen_fp,
+                    unit_id=units[0].unit_id if units else "",
                 )
                 # RR30-05: the truncation handshake — the packet STATES
                 # the window cut, so the enforcement context records it

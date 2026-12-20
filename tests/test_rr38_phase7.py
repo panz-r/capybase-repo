@@ -730,3 +730,33 @@ class TestRR38_84PathRowAxis:
         cf = self._plan_for(b"caf\xe9.py")
         assert cf.extraction == "UNKNOWN"
         assert cf.files == []
+
+
+class TestThePacketNamesTheFrozenCode:
+    """The evidence packet's code fingerprint reaches every juror prompt
+    and flight record. Its one production caller passed it empty: the
+    value was computed in the enforce branch alone."""
+
+    def test_the_shadow_packet_carries_the_frozen_fingerprint(
+            self, monkeypatch):
+        import capybase.jury_evidence as je
+        from capybase.comment_reconciler import frozen_fingerprint
+        frozen = _frozen_code()
+        action = SimpleNamespace(
+            operation="rewrite", lineage_id="LC1",
+            text="# always returns non-negative")
+        outcome = SimpleNamespace(
+            succeeded=True, buffer=frozen,
+            final_plan=SimpleNamespace(actions=[action]))
+        orch = _JuryOrch()
+        built = []
+        real = je.build_evidence_packet
+        monkeypatch.setattr(
+            je, "build_evidence_packet",
+            lambda *a, **k: built.append(real(*a, **k)) or built[-1])
+        Orchestrator._run_jury_inner(
+            orch, "f.py", outcome, [SimpleNamespace(unit_id="u1")],
+            "python", frozen, frozen, frozen, mode="shadow")
+        assert built, "no packet was built"
+        assert built[0].code_fingerprint, "the fingerprint field is empty"
+        assert built[0].code_fingerprint == frozen_fingerprint(frozen, "python")
