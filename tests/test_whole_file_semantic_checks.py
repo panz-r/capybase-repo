@@ -803,6 +803,39 @@ def test_where_a_recipe_ran_the_compiler_stays_the_authority(tmp_path):
     assert res.passed, [str(f.message) for f in res.hard_failures]
 
 
+@pytest.mark.skipif(
+    not _cc_available(), reason="abstract parser unavailable for c/cpp"
+)
+def test_a_make_that_ran_a_silenced_recipe_is_not_an_idle_build(tmp_path):
+    """Bare make's own line is the per-recipe echo, and a recipe prefixed
+    ``@`` — or spelled ``$(Q)``, the kbuild style — runs without it. Over
+    such a tree the gate marked a build that ran a recipe as one that ran
+    nothing, and the finder, which defers to the compiler on the legal
+    name-keyed class, filed the two definitions as an error again. A
+    driver's silence is its word for idleness only where the tool cannot
+    run a recipe silently: cmake prints its progress and ninja numbers
+    its work."""
+    import shutil
+    if shutil.which("make") is None:
+        pytest.skip("make not installed")
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src" / "c.c").write_text(_C_TWO_DEFINITIONS)
+    (tmp_path / "Makefile").write_text("all:\n\t@test -f src/c.c\n")
+    res = _verify_with_build(tmp_path, "make")
+    assert "syntax_build_ran_nothing" not in res.features, res.features
+    errors = [f for f in res.hard_failures
+              if f.validator == "duplicate_definition"]
+    assert errors == [], [(f.validator, f.severity) for f in res.hard_failures]
+    advisories = [w for w in res.warnings
+                  if w.validator == "duplicate_definition"]
+    assert len(advisories) == 1, res.warnings
+    assert res.passed, [str(f.message) for f in res.hard_failures]
+    # make's own word for idleness is still marked, whatever the recipe
+    idle = _verify_with_build(
+        tmp_path, "echo \"make: Nothing to be done for 'all'.\"")
+    assert idle.features.get("syntax_build_ran_nothing") is True, idle.features
+
+
 # ---------------------------------------------------------------------------
 # Unreachable code (Python)
 # ---------------------------------------------------------------------------

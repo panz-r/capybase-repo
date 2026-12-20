@@ -9510,11 +9510,14 @@ _NINJA_IDLE_NOTICE_RE = re.compile(r"^ninja: no work to do\.$")
 _BUILD_IDLE_LINE_RES = (
     _MAKE_IDLE_NOTICE_RE, _CMAKE_BUILT_TARGET_RE, _NINJA_IDLE_NOTICE_RE)
 #: The commands whose silence is their own word for "nothing to do": a
-#: build-system driver. A compiler named as the build command prints
-#: nothing when it succeeds, so its silence says the opposite, and a
-#: command the gate does not recognize is never read through its silence.
+#: build-system driver that cannot run a recipe silently — cmake prints
+#: its progress, ninja numbers its work. Bare make is not among them: its
+#: own line is the per-recipe echo, and a recipe prefixed ``@`` runs
+#: without it. A compiler named as the build command prints nothing when
+#: it succeeds, so its silence says the opposite, and a command the gate
+#: does not recognize is never read through its silence.
 _BUILD_DRIVER_RE = re.compile(
-    r"^(?:\S*/)?(?:cmake|make|gmake|ninja)(?:\s|$)")
+    r"^(?:\S*/)?(?:cmake|ninja)(?:\s|$)")
 
 
 def _build_ran_no_recipe(stdout: str, stderr: str, build_cmd: str = "") -> bool:
@@ -9527,22 +9530,25 @@ def _build_ran_no_recipe(stdout: str, stderr: str, build_cmd: str = "") -> bool:
     pass was recorded as the file's syntax pass.
 
     An output with no line at all is the tool's word too, when the command
-    is a build-system driver (cmake, make, ninja): the gate had just
-    written the resolved file, so a rule that read it would have run and
-    said so. nlohmann-json-history-0030's build tree — a header-only
-    library, its tests off — is configured by cmake and prints nothing,
-    and that idle pass was read as the compiler's verdict on a file the
-    suite could not compile. The shapes were measured the same day on a
-    synthetic tree under cmake's Makefile generator and under ninja: idle
-    builds print only the notices matched here, a touched header brings
-    the Building and Linking lines before them. Any other line — a
-    command, a progress line of work, a recipe's own output, a line the
-    gate does not know — says a recipe ran: a build is idle only when the
-    whole of its output is the tool's own word for it. Silence from any
-    other command is not marked: a compiler succeeds silently, and the
-    gate cannot know what such a build did. A driver silenced at the tool
-    level (``make -s``, ``.SILENT``) prints nothing while it compiles and
-    would be marked idle here; no registered build command is silenced.
+    is cmake or ninja: the gate had just written the resolved file, so a
+    rule that read it would have run and said so. nlohmann-json-history-0030's
+    build tree — a header-only library, its tests off — is configured by
+    cmake and prints nothing, and that idle pass was read as the compiler's
+    verdict on a file the suite could not compile. The shapes were measured
+    the same day on a synthetic tree under cmake's Makefile generator and
+    under ninja: idle builds print only the notices matched here, a touched
+    header brings the Building and Linking lines before them. Any other
+    line — a command, a progress line of work, a recipe's own output, a
+    line the gate does not know — says a recipe ran: a build is idle only
+    when the whole of its output is the tool's own word for it. Silence
+    from any other command is not marked: a compiler succeeds silently,
+    and the gate cannot know what such a build did. Bare make is among
+    those. Its own line is the per-recipe echo, and a recipe prefixed
+    ``@`` — or spelled ``$(Q)``, the kbuild style — runs without it, so a
+    make that compiled the file prints nothing. A make silenced at the
+    tool level (``make -s``, ``.SILENT``) that ran nothing is then taken
+    for a pass too; that is the residual, in place of marking every tree
+    whose recipes are silenced.
     """
     lines = [ln.strip()
              for ln in ((stdout or "").splitlines()

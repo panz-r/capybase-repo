@@ -703,7 +703,10 @@ def test_the_idle_word_is_read_from_the_whole_output():
     ran a recipe prints that recipe's line under any of its notices, and
     a line the gate does not know is a recipe's."""
     assert _build_ran_no_recipe("", "", "cmake --build build")
-    assert _build_ran_no_recipe("", "", "/usr/bin/make -j1 CFLAGS='-std=gnu99'")
+    # bare make's silence is no word: a recipe prefixed @ runs without
+    # the echo that is make's own line
+    assert not _build_ran_no_recipe(
+        "", "", "/usr/bin/make -j1 CFLAGS='-std=gnu99'")
     assert _build_ran_no_recipe("", "", "ninja")
     assert not _build_ran_no_recipe("", "", "true")
     assert not _build_ran_no_recipe("", "", "gcc -fsyntax-only t.c")
@@ -719,7 +722,8 @@ def test_the_idle_word_is_read_from_the_whole_output():
     assert _build_ran_no_recipe(
         "make: Entering directory '/x'\n", "make: Nothing to be done for 'all'.\n",
         "make")
-    assert _build_ran_no_recipe(
+    # the directory notices alone are make's silence again: no idle word
+    assert not _build_ran_no_recipe(
         "make: Entering directory '/x'\nmake: Leaving directory '/x'\n", "", "make")
     assert not _build_ran_no_recipe(
         "make: Nothing to be done for 'docs'.\nCC f.lo\n", "", "make")
