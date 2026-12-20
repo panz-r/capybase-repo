@@ -10448,41 +10448,33 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             stopped_sites = 0
             site_rows = []
             fam_rows = []
-            sites_rows = site_identities = 0
-            families = family_sites = family_independent = 0
-            counts = {"binary_paths": 0, "oversized_paths": 0,
-                      "read_failed_paths": 0, "mined_paths": 0}
-            column = {P_BINARY: "binary_paths",
-                      P_OVERSIZED: "oversized_paths",
-                      P_READ_FAILED: "read_failed_paths"}
+            # the series census (mine_series's own fold) counts the
+            # commits, the paths, the sites and the families, and the
+            # event below reads its counters; this walk adds what the
+            # census does not hold — the stopped item's own sites and
+            # the conflict-local correlation
+            unmined = {P_BINARY, P_OVERSIZED, P_READ_FAILED}
             commits_mined = 0
             for mining in trajectory:
                 if mining.status != "mined":
                     continue   # merge-shaped/error'd — counted
-                    #          # below via the series census (the
-                    #          # S30-99b find: the discarded census
-                    #          # silently dropped these)
+                              # below via the series census (the
+                              # S30-99b find: the discarded census
+                              # silently dropped these)
                 commits_mined += 1
                 for pm in mining.paths:
-                    col = column.get(pm.status)
-                    if col is not None:
-                        counts[col] += 1
-                        continue
-                    counts["mined_paths"] += 1
+                    if pm.status in unmined:
+                        continue   # binary, oversized or unreadable —
+                                   # counted by the census, with nothing
+                                   # to correlate
                     report = pm.site_report
                     if report is not None \
                             and not report.ambiguous \
                             and report.sites:
-                        sites_rows += sum(s.repeats
-                                          for s in report.sites)
-                        site_identities += report.independent
                         if mining.commit == commit.sha:
                             stopped_sites += sum(
                                 s.repeats for s in report.sites)
                     for f in pm.families:
-                        families += 1
-                        family_sites += len(f.sites)
-                        family_independent += f.independent
                         fam_rows.append({
                             "commit": mining.commit,
                             "path": pm.path,
@@ -10548,15 +10540,18 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                  "trajectory_merge_shaped": series_census.merge_shaped,
                  "trajectory_errors": series_census.errors,
                  "unmerged_paths": len(unmerged),
-                 **counts,
-                 "sites": sites_rows,
+                 "binary_paths": series_census.binary_paths,
+                 "oversized_paths": series_census.oversized_paths,
+                 "read_failed_paths": series_census.read_failed_paths,
+                 "mined_paths": series_census.mined_paths,
+                 "sites": series_census.sites,
                  "stopped_item_sites": stopped_sites,
-                 "site_identities": site_identities,
+                 "site_identities": series_census.site_identities,
                  "conflict_local_sites": conflict_local,
                  "other_sites": other_sites,
-                 "families": families,
-                 "family_sites": family_sites,
-                 "family_independent": family_independent,
+                 "families": series_census.families,
+                 "family_sites": series_census.family_sites,
+                 "family_independent": series_census.family_independent,
                  "support_tier": tier_summary["support_tier"],
                  "mappable_sites": tier_summary["mappable_sites"],
                  "family_tiers": tier_summary["family_tiers"],
