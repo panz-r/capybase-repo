@@ -256,3 +256,28 @@ def test_rr30_22_bare_evidence_is_a_clean_usage_error(capsys):
     err = capsys.readouterr().err
     assert "the following arguments are required" in err
     assert "calibration profile is required" not in err
+
+
+def test_every_registered_command_is_dispatched():
+    """main ended in an error for an unknown command that could never
+    run: the parser requires a command and rejects an unregistered one
+    before main's body, and every registered command has a branch.
+    What kept that error unreachable is held here, so a command added
+    without a branch fails this test instead of falling off the end of
+    main."""
+    import argparse
+    import inspect
+    import re
+
+    from capybase import cli
+
+    parser = cli.build_parser()
+    sub = next(a for a in parser._actions
+               if isinstance(a, argparse._SubParsersAction))
+    assert sub.required is True
+    compared = set()
+    for expr in re.findall(r"args\.command (?:==|in|not in) [^\n:]+",
+                           inspect.getsource(cli.main)):
+        compared.update(re.findall(r'"([a-z-]+)"', expr))
+    assert set(sub.choices) <= compared, sorted(
+        set(sub.choices) - compared)

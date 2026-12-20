@@ -2196,8 +2196,6 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         finally:
             _lock_ctx.__exit__(None, None, None)
-    parser.error(f"unknown command: {args.command}")
-    return 2
 
 
 if __name__ == "__main__":
