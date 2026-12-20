@@ -140,8 +140,12 @@ def build_parser() -> argparse.ArgumentParser:
         "status",
         help="show the current/latest session state and any backup branches",
     )
+    # The global --session again, for the help text. SUPPRESS: the
+    # subparser's default would overwrite a --session given before the
+    # subcommand, as the promote command's comment below says of --repo.
     status_p.add_argument(
-        "--session", default=None, help="show a specific session id (default: latest)",
+        "--session", default=argparse.SUPPRESS,
+        help="show a specific session id (default: latest)",
     )
 
     promo_p = sub.add_parser(
