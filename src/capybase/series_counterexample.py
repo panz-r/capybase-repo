@@ -28,7 +28,10 @@ vocabulary to do so does not exist (pinned on the public surface).
 BOUNDED VIEWS for the five registered purposes (ranking, replay
 planning, deterministic repair, CEGIS feedback, model context) —
 each purpose its own projection with its own witness bound; model
-context truncates hardest. An unrecognized purpose refuses.
+context truncates hardest. An unrecognized purpose refuses. Model
+context is the one purpose a product seat reads (the backward feed
+puts its view in the model's context); the other four projections
+have test callers only.
 
 The counterexample id is content-addressed (deterministic);
 re-recording the same content is idempotent.
@@ -251,7 +254,10 @@ class CounterexampleFabric:
 
     def view(self, counterexample: SeriesCounterexample,
              purpose: str) -> dict:
-        """A BOUNDED view for one of the five registered purposes."""
+        """A BOUNDED view for one of the five registered purposes.
+
+        Model context is the one a product seat reads (the backward
+        feed); the other four have test callers only."""
         if purpose not in _PURPOSES:
             raise ValueError(
                 f"unrecognized view purpose {purpose!r} "

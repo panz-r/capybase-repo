@@ -141,6 +141,27 @@ def test_the_bounded_views(tmp_path):
         raise AssertionError("unknown purpose accepted")
 
 
+def test_the_view_docstring_names_the_one_product_consumer():
+    """The docstrings named five registered purposes and no consumer:
+    four of the five projections have test callers only, and the model
+    context view is the one a product seat reads."""
+    from pathlib import Path
+
+    import capybase.series_counterexample as sc
+
+    module_doc = " ".join(sc.__doc__.split())
+    assert ("Model context is the one purpose a product seat reads"
+            in module_doc)
+    assert "the other four projections have test callers only" in module_doc
+    view_doc = " ".join(sc.CounterexampleFabric.view.__doc__.split())
+    assert "the other four have test callers only" in view_doc
+    # the census the sentences state: one product module calls view
+    callers = sorted(
+        p.name for p in Path(sc.__file__).parent.glob("*.py")
+        if ".view(" in p.read_text().replace("def view(", ""))
+    assert callers == ["backward_feed.py"]
+
+
 def test_an_untraced_counterexample_refuses(tmp_path):
     plan, shas = _series(tmp_path)
     fabric = CounterexampleFabric()
