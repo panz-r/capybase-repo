@@ -614,6 +614,62 @@ def test_file_wall_deadline_escalation_routes_through_the_stop_path():
     assert stops[0]["eligible"] == ("llm",)
 
 
+def test_unit_wall_record_counts_both_verify_terms(monkeypatch):
+    """The unit wall's trigger leaves two verify times out of the unit's
+    elapsed: the loop's own and the pre-LLM resolvers'. The record — the
+    reason's "excl. Ns verify", the event's verify_seconds and its
+    effective_seconds — counted the loop's alone, so on a unit whose
+    pre-LLM resolvers verified it overstated the elapsed that fired by
+    exactly the other term. The loop reads a controlled clock here: each
+    model ask is 30 s, the pre-LLM resolvers' verified time (written by
+    seats this harness does not run) stands at 30 s from the first ask."""
+    import time
+
+    from capybase.conflict_model import CandidateResolution
+    cand = CandidateResolution(
+        candidate_id="broken", unit_id="u", model_name="fake",
+        prompt_version="v", resolved_text="fn compute() {\n    let v = 1\n")
+    real_monotonic = time.monotonic
+    clock = {"ahead": 0.0}
+    monkeypatch.setattr(
+        time, "monotonic", lambda: real_monotonic() + clock["ahead"])
+
+    def _propose(u, ctx, **k):
+        clock["ahead"] += 30.0
+        if getattr(orch, "_unit_verify_time", None) == 0.0:
+            orch._unit_verify_time = 30.0
+        return [cand]
+
+    calls = {"verify": 0}
+
+    def _verify(u, c, *a, **k):
+        calls["verify"] += 1
+        fail = NS(validator="rustc", severity="error",
+                  message="src/lib.rs:%d: error[E0308]: mismatched kinds"
+                          % (11 * calls["verify"]))
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    orch = _loop_orch(journal, verify=_verify, propose=_propose,
+                      threshold=50, max_retries=20)
+    orch.config.policy.max_wall_time_per_unit_seconds = 25.0
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, _rust_marker_unit(),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=None, max_retries=20)
+    assert outcome.escalated and "wall-time budget" in outcome.reason
+    assert "excl. 30s verify" in outcome.reason
+    fired = [p for e, p in journal.events
+             if e == "candidate_rejected" and p.get("via") == "wall_time"]
+    assert len(fired) == 1, journal.events
+    assert fired[0]["verify_seconds"] == 30.0
+    assert fired[0]["effective_seconds"] == 30.0
+    assert fired[0]["wall_seconds"] == 60.0
+
+
 # ------------------------------------- the routing shadow's evidence inputs
 
 _EVIDENCE = {"semantic_counterexamples": ["the take dropped the retry guard"]}

@@ -23909,9 +23909,13 @@ attach_brief_advisory(prompt, _brief, _window)
                     step_index=self.step, path=unit.path, unit_id=unit.unit_id,
                 )
                 return outcome
+            # The verify time the wall leaves out of the unit's elapsed:
+            # the loop's own and the pre-LLM resolvers'. One spelling —
+            # the trigger, the reason and the payload read the same sum.
+            _verify_excluded = _verify_time_accumulated + self._unit_verify_time
             if (
                 wall_budget > 0.0
-                and (_time.monotonic() - unit_start - _verify_time_accumulated - self._unit_verify_time) >= wall_budget
+                and (_time.monotonic() - unit_start - _verify_excluded) >= wall_budget
                 and (retry_count > 0 or critic_retry_count > 0)
             ):
                 # M10-16 (the review's find): routed — the
@@ -23924,10 +23928,10 @@ attach_brief_advisory(prompt, _brief, _window)
                     cegis_cap_reached=False)
                 outcome.escalated = True
                 outcome.retry_count = retry_count
-                effective_elapsed = _time.monotonic() - unit_start - _verify_time_accumulated
+                effective_elapsed = _time.monotonic() - unit_start - _verify_excluded
                 outcome.reason = (
                     f"unit exceeded wall-time budget "
-                    f"({wall_budget:.0f}s, excl. {_verify_time_accumulated:.0f}s verify) "
+                    f"({wall_budget:.0f}s, excl. {_verify_excluded:.0f}s verify) "
                     f"after {retry_count} attempt(s)"
                 )
                 self.journal.emit(
@@ -23935,7 +23939,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     {"candidate_id": cand.candidate_id,
                      "action": "escalate", "via": "wall_time",
                      "wall_seconds": round(_time.monotonic() - unit_start, 1),
-                     "verify_seconds": round(_verify_time_accumulated, 1),
+                     "verify_seconds": round(_verify_excluded, 1),
                      "effective_seconds": round(effective_elapsed, 1),
                      "retry_count": retry_count},
                     step_index=self.step, path=unit.path, unit_id=unit.unit_id,
