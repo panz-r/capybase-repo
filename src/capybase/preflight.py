@@ -7,12 +7,15 @@ unknown target, a dirty tree. The principle is to fail fast with a clear,
 actionable message rather than let git produce an opaque error or — worse —
 leave the repo in a confusing intermediate state.
 
-Two entry points:
+One entry point:
 
-- :func:`run_rebase_preflight` (``llm_ping=False``) — the git-only checks that
-  gate :meth:`Orchestrator.rebase`. Fast; never touches the network.
-- :func:`run_rebase_preflight` (``llm_ping=True``) — additionally pings the LLM
-  endpoint (used by ``capybase check``). The rebase path itself stays git-only.
+- :func:`run_rebase_preflight` — the git-only checks that gate
+  :meth:`Orchestrator.rebase`. Fast; never touches the network. Its
+  ``llm_ping=True`` variant additionally pings the LLM endpoint through
+  :func:`_check_llm_ping`; no caller in the package passes it (the
+  ``capybase check`` command passes False and pings on its own, through
+  a client a test can supply), so that check is the unused variant of
+  the package's two ping seats.
 
 "No compile command, no run": the whole-file gate refuses a C/C++ file
 that has no compile command, so the two entries refuse such a run before
@@ -422,7 +425,10 @@ def _check_compile_command(
 
 
 def _check_llm_ping(config: "Config") -> PreflightCheck:
-    """Ping the LLM endpoint. Only run when explicitly requested (capybase check)."""
+    """Ping the LLM endpoint — the unused ping seat: reached only through
+    ``llm_ping=True``, which no caller in the package passes (the
+    ``capybase check`` command pings on its own, with its own client
+    construction and failure wording)."""
     # Imported lazily so the rebase path (which never pings) has no network dep.
     from capybase.adapters.llm_openai import OpenAICompatibleClient
     from capybase.probes import probe_reachability
@@ -470,8 +476,9 @@ def run_rebase_preflight(
     """Run all rebase pre-flight checks and return a :class:`PreflightReport`.
 
     With ``llm_ping=False`` (the rebase path) only git-local checks run — no
-    network, fast. With ``llm_ping=True`` (``capybase check``) the LLM endpoint
-    is pinged as the final check.
+    network, fast. With ``llm_ping=True`` the LLM endpoint is pinged as the
+    final check; no caller in the package passes it today (``capybase check``
+    passes False and pings on its own).
 
     Does not raise: the caller inspects ``report.first_blocking_failure`` (or
     ``report.passed``) and decides. The rebase path turns a blocking failure

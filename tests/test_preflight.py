@@ -626,3 +626,31 @@ def test_the_preflight_certifies_the_command_the_gate_runs():
     neither = NS(validation=NS(cc_build_command=""),
                  tests=NS(pre_continue="true"))
     assert configured_build_command(neither) == ""
+
+
+def test_the_preflight_s_ping_seat_is_named_the_unused_variant():
+    """The module docstring said its ping variant is used by the check
+    command. No caller in the package passes the flag: the command
+    passes False and pings on its own, with its own client construction
+    and failure wording."""
+    import ast
+    from pathlib import Path
+
+    import capybase.preflight as pf
+
+    askers = []
+    for source in sorted(Path(pf.__file__).parent.rglob("*.py")):
+        for node in ast.walk(ast.parse(source.read_text())):
+            if not (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "run_rebase_preflight"):
+                continue
+            if any(kw.arg == "llm_ping"
+                   and isinstance(kw.value, ast.Constant)
+                   and kw.value.value is True for kw in node.keywords):
+                askers.append(source.name)
+    assert askers == []
+    doc = " ".join(pf.__doc__.split())
+    assert "the unused variant of the package's two ping seats" in doc
+    assert "the unused ping seat" in " ".join(
+        pf._check_llm_ping.__doc__.split())
