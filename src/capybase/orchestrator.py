@@ -24137,6 +24137,10 @@ attach_brief_advisory(prompt, _brief, _window)
                                 step_index=self.step, path=unit.path, unit_id=unit.unit_id,
                             )
                             self._journal_class_member_candidate(unit)
+                            # the ledger row the pre-construction twin writes
+                            self._record_resolution_attempt(
+                                outcome, mechanism="llm", decision="skip",
+                                reason=f"oversized: {_prompt_t}t > {_window}t window")
                             self._stop_decision(
                                 unit, eligible=(),
                                 attempted=set(),

@@ -89,6 +89,54 @@ def test_post_construction_oversized_guard_runs_with_journal_disabled(tmp_path):
     assert store_prompt_calls == []
 
 
+def test_the_post_construction_oversized_decline_is_in_the_ledger(tmp_path):
+    """The pre-construction oversized decline — the essential tokens alone
+    over the window — writes the attempt ledger's skip row for the model
+    mechanism. The post-construction one, the built prompt over the
+    window, wrote none: the ledger saw the mechanism considered and
+    never its outcome."""
+    repo = _init_repo(tmp_path)
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.model.context_window = 8192
+    cfg.future.enable_source_portfolio = False
+
+    class _FakeEngine:
+        config = cfg.model
+
+        def build_attempt_prompt(self, unit, context, **kw):
+            return ("word " * 12000, "v1", [])
+
+        def propose(self, *a, **kw):
+            raise AssertionError("propose() must not be called for an oversized prompt")
+
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=_FakeEngine())
+    orch.step = 1
+    rows = []
+    orch._record_resolution_attempt = lambda outcome, **kw: rows.append(kw)
+    orch._accept_decomposed_resolve = lambda unit: None
+    orch._try_structural_resolve = lambda unit: None
+    orch._try_combination_search = lambda unit: None
+    orch._try_test_gated_side = lambda unit: None
+    orch._try_block_capture = lambda unit: None
+
+    unit = ConflictUnit(
+        session_id=orch.session_id, step_index=1, path="a.c",
+        language="c", conflict_type="UU", unit_id="a.c:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int x = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int x = 2;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int x = 3;\n"),
+        original_worktree_text="int x = 2;\n", marker_span=(0, 1),
+    )
+    outcome = orch._resolve_unit(unit)
+    assert outcome.escalated is True and "oversized prompt" in outcome.reason
+    llm_skips = [r for r in rows
+                 if r.get("mechanism") == "llm" and r.get("decision") == "skip"]
+    assert len(llm_skips) == 1, rows
+    assert llm_skips[0]["reason"].startswith("oversized:"), llm_skips[0]
+
+
 def test_declined_side_probe_diagnostics_do_not_skip_pre_llm_cascade(tmp_path):
     """When _try_test_gated_side declines and records _last_side_probe_failures,
     the remaining pre-LLM cascade (source_portfolio, oversized guard) must still
