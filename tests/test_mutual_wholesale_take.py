@@ -93,3 +93,46 @@ def test_no_event_for_non_source_provenance():
         resolved_text="", prompt_version="v", provenance="plain_llm")
     orch._maybe_journal_mutual_wholesale(u, cand)
     assert orch.journal.events == []
+
+
+def _marker_unit(block, cur, rep):
+    """A marker unit: the base side is the whole stage-1 file, the other
+    two the block's."""
+    unit = _unit(_BASE + "\n", cur, rep)
+    unit.unit_kind = "text_marker_block"
+    unit.marker_span = (0, 0)
+    unit.marker_base_text = block
+    return unit
+
+
+_BLOCK = "\n".join(f"int b{i}(void) {{ return {i}; }}" for i in range(12))
+
+
+def test_no_event_for_block_sides_against_a_file_sized_base():
+    """Against the whole file every block side reads as a rewrite, so the
+    census counted each one-sided block take as a coin flip. The block's
+    own base — the diff3 section, or the refinement's — is the grain."""
+    orch = _orch()
+    cur = _BLOCK.replace("return 3;", "return 30;")
+    rep = _BLOCK.replace("return 5;", "return 50;")
+    marked = _marker_unit(_BLOCK, cur, rep)
+    orch._maybe_journal_mutual_wholesale(marked, _cand(marked, "replayed"))
+    refined = _marker_unit(_BLOCK, cur, rep)
+    refined.marker_base_text = ""        # a merge-style marker: no diff3 section
+    refined.structural_metadata["diff3_refined"] = {
+        "base": _BLOCK, "current": cur, "replayed": rep}
+    orch._maybe_journal_mutual_wholesale(refined, _cand(refined, "replayed"))
+    assert orch.journal.events == []
+
+
+def test_a_block_both_sides_rewrote_is_still_counted():
+    """The census is not silent for marker units: both sides rewriting
+    the BLOCK is the coin flip it exists to count."""
+    orch = _orch()
+    cur = "\n".join(f"int c{i}(void) {{ return {i}; }}" for i in range(12))
+    rep = "\n".join(f"int p{i}(void) {{ return {i}; }}" for i in range(12))
+    unit = _marker_unit(_BLOCK, cur, rep)
+    orch._maybe_journal_mutual_wholesale(unit, _cand(unit, "replayed"))
+    ev = [p for e, p in orch.journal.events if e == "mutual_wholesale_take"]
+    assert ev and ev[0]["base_lines"] == 12
+    assert ev[0]["churn_current"] == 24 and ev[0]["churn_replayed"] == 24

@@ -656,21 +656,21 @@ def _obligation_suffix(unit, cand) -> str:
     """
     try:
         from capybase.change_accounting import derive_missing_obligations
+        from capybase.counterfactual import union_hunk_base
         base = (unit.base.text or "") if unit else ""
         cur = (unit.current.text or "") if unit else ""
         rep = (unit.replayed.text or "") if unit else ""
         res = (cand.resolved_text or "") if cand else ""
-        # Use the base HUNK (diff3-refined or re-derived), not the full base
-        # file — the unit's base is the whole file but cur/rep are hunk-sized.
+        # The base the union rules read (RR-N-36's tiers, one extractor):
+        # the unit's base is the whole stage-1 file but cur/rep are the
+        # block's. diff3 against the whole file answers the file's
+        # OUT-of-hunk lines — the opposite region, and a line the block
+        # adds reads as unchanged wherever that region holds one like it.
         # See PreservationHeuristicValidator.verify for the same fix.
         refined = unit.structural_metadata.get("diff3_refined") if unit else None
-        if isinstance(refined, dict) and refined.get("base") is not None:
-            base = refined["base"]
-        else:
-            from capybase.conflict_extractor import _base_hunk_via_diff3
-            base_hunk = _base_hunk_via_diff3(base, cur, rep)
-            if base_hunk is not None:
-                base = base_hunk
+        base = union_hunk_base(
+            base, cur, rep,
+            refined.get("base") if isinstance(refined, dict) else None)
         missing = derive_missing_obligations(base, cur, rep, res)
         if not missing:
             return ""
@@ -3647,11 +3647,19 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             side = "replayed"
         if side is None:
             return
-        base_t = unit.base.text or ""
+        from capybase.conflict_extractor import _own_base_text
+        from capybase.merge_intent import side_churn as _mw_churn
+
+        # A marker unit's base side is the whole stage-1 file while its
+        # other two are the block's: against the file every block side
+        # reads as a rewrite and both churns clear the bar by
+        # construction. The block's own base keeps the three texts one
+        # grain; a whole-file unit, or a marker recording none, reads the
+        # file's as before.
+        base_t = _own_base_text(unit)
         base_n = sum(1 for ln in base_t.splitlines() if ln.strip())
         if base_n < 10:
             return
-        from capybase.merge_intent import side_churn as _mw_churn
 
         cur_churn = _mw_churn(base_t, unit.current.text or "")
         rep_churn = _mw_churn(base_t, unit.replayed.text or "")
@@ -15613,6 +15621,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         """
         if not accepted:
             return None
+        from capybase.conflict_extractor import _own_base_text
         from capybase.merge_intent import side_churn, side_preservation
         checked: list[str] = []
         dropped: list[str] = []
@@ -15624,12 +15633,18 @@ attach_brief_advisory(prompt, _brief, _budget)
             if "side_take" in prov or "side_take" in cid or (
                     "wholesale" in prov or "wholesale" in cid):
                 continue  # a side take IS one side — low loser pres by design
-            c = side_churn(unit.base.text or "", unit.current.text or "")
-            r = side_churn(unit.base.text or "", unit.replayed.text or "")
+            # The block's own base: a marker unit's base side is the whole
+            # stage-1 file while its other two are the block's, and against
+            # the file the outside-block mass lands in the kept column —
+            # preservation drifts toward 1.0 and a real drop never reaches
+            # the bar.
+            base_text = _own_base_text(unit)
+            c = side_churn(base_text, unit.current.text or "")
+            r = side_churn(base_text, unit.replayed.text or "")
             loser_text = (
                 (unit.replayed.text or "") if c >= r else (unit.current.text or ""))
             pres = side_preservation(
-                unit.base.text or "", loser_text, cand.resolved_text)
+                base_text, loser_text, cand.resolved_text)
             if pres is None:
                 continue  # the loser made no changes — vacuous
             checked.append(unit.unit_id)

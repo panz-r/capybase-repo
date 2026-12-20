@@ -102,6 +102,48 @@ def test_empty_accepted_and_unresolved_candidates_are_skipped():
     assert orch._splice_loser_dropped([(unit, cand)]) is None
 
 
+FILE_BASE = "".join(f"line {i}\n" for i in range(40)) + BASE
+
+
+def _marker_unit():
+    """The same block as above, on a marker unit: the base side is the
+    whole stage-1 file, the other two the block's."""
+    unit = _unit(FILE_BASE, CURRENT, REPLAYED)
+    unit.marker_base_text = BASE
+    return unit
+
+
+_DROPPED = SimpleNamespace(  # NEWREP gone — the loser's work is dropped
+    resolved_text=CURRENT, provenance="structural",
+    candidate_id="f.txt:1:0:structural")
+
+
+def test_the_loser_is_read_against_the_block_s_own_base():
+    """Churn and preservation diffed the block's sides against the file:
+    the outside-block mass landed in the kept column and a resolution
+    that dropped every one of the loser's lines read as preserving it."""
+    orch = _orch()
+    out = orch._splice_loser_dropped([(_marker_unit(), _DROPPED)])
+    assert out is not None and out["units"] == ["u1"]
+
+
+def test_the_refined_base_serves_the_same_reading():
+    """A merge-style marker parks the block's base in the refinement."""
+    orch = _orch()
+    unit = _unit(FILE_BASE, CURRENT, REPLAYED)
+    unit.structural_metadata["diff3_refined"] = {"base": BASE}
+    out = orch._splice_loser_dropped([(unit, _DROPPED)])
+    assert out is not None and out["units"] == ["u1"]
+
+
+def test_a_marker_unit_that_keeps_the_loser_stays_clean():
+    orch = _orch()
+    kept = SimpleNamespace(resolved_text=CURRENT + "NEWREP\n",
+                           provenance="structural",
+                           candidate_id="f.txt:1:0:structural")
+    assert orch._splice_loser_dropped([(_marker_unit(), kept)]) is None
+
+
 # ---------------------------------------------------------------------------
 # S28-174: the transport-weather breaker
 # ---------------------------------------------------------------------------
