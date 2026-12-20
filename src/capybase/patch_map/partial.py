@@ -28,7 +28,7 @@ from capybase.patch_map.eligibility import EligibilityKind
 from capybase.patch_map.residual import RESIDUAL_REASONS
 from capybase.union_text import file_lines
 from capybase.patch_map.transport import TransportPlan
-from capybase.patch_map.types import span_bounds, span_lines
+from capybase.patch_map.types import span_bounds, span_lines, spans_collide
 
 @dataclass(frozen=True)
 class PartialAccounting:
@@ -125,7 +125,8 @@ def construct_partial(
         # itself. Non-empty: 1 <= a <= b <= len(t). Empty (an
         # insertion slot): b == a - 1 with 1 <= a <= len(t) + 1.
         n_t = len(t_lines)
-        # collision checks: interval overlap OR duplicate empty spans
+        # collision checks: an exact duplicate, then the one collision
+        # law for regions and insertion points (spans_collide)
         seen_spans: set[tuple[int, int]] = set()
         for a1, b1, _r1, _c1 in edits:
             if a1 < 1:
@@ -139,30 +140,9 @@ def construct_partial(
                 return None
             seen_spans.add((a1, b1))
             for a2, b2, _r2, _c2 in edits:
-                if (a1, b1) == (a2, b2):
-                    continue
-                empty1, empty2 = b1 < a1, b2 < a2
-                if not empty1 and not empty2:
-                    if not (b1 < a2 or b2 < a1):
-                        return None  # overlapping regions
-                elif empty1 and empty2:
-                    if a1 == a2:
-                        return None  # two insertions, one boundary
-                else:
-                    # RR-F-23: an empty span (k, k-1) strictly inside a
-                    # non-empty region (a, b) — a < k <= b — drives the
-                    # walk's cursor BACKWARD (pos passes b+1, then the
-                    # insertion sets it back to k), re-emitting replaced
-                    # lines. The boundary insertions are unambiguous and
-                    # stay allowed: k == a sorts the empty FIRST (a clean
-                    # pre-block insertion), k == b+1 splices exactly at
-                    # the cursor (a clean post-block insertion).
-                    if empty1:
-                        k, na, nb = a1, a2, b2
-                    else:
-                        k, na, nb = a2, a1, b1
-                    if na < k <= nb:
-                        return None
+                if (a1, b1) != (a2, b2) \
+                        and spans_collide(a1, b1, a2, b2):
+                    return None  # colliding spans
         # the one forward pass
         edits.sort(key=lambda e: (e[0], e[1]))
         out: list[str] = []
@@ -495,39 +475,20 @@ def verify_accounting(
                 return False
     edits = [(o.target_span[0], o.target_span[1], o.replacement)
              for o in obligations]
+    # collisions through the one law (spans_collide): an exact
+    # duplicate by the record of the spans seen, every other colliding
+    # pair — overlapping regions, two insertions at one boundary
+    # (RR15-48), an insertion strictly inside a region (RR-F-23) — by
+    # the predicate
     seen: set[tuple[int, int]] = set()
     for a1, b1, _r1 in edits:
         if (a1, b1) in seen:
             return False
         seen.add((a1, b1))
         for a2, b2, _r2 in edits:
-            if (a1, b1) != (a2, b2) and not (b1 < a2 or b2 < a1):
-                if b1 >= a1 and b2 >= a2:
-                    return False  # overlapping non-empty regions
-            # RR-F-23: an empty span strictly inside a non-empty region
-            # (a < k <= b) drives the rebuild's cursor backward and
-            # re-emits replaced lines — the shared walk arithmetic would
-            # reproduce the same corruption on both sides of the
-            # equality, so the collision must be rejected here.
-            empty1, empty2 = b1 < a1, b2 < a2
-            # RR15-48: two EMPTY spans anchored at the same boundary
-            # (a1 == a2, different b coords) slipped every check — the
-            # non-empty overlap needs b >= a, the asymmetric leg needs
-            # exactly one empty, and `seen` only catches exact tuple
-            # equality — so two concurrent insertions at one boundary
-            # verified as unambiguous (probe pre-fix: True).
-            if empty1 and empty2 and a1 == a2 \
-                    and (a1, b1) != (a2, b2):
-                # (a1 == a2 alone also matches the SELF-pair — every
-                # single empty insertion would fail; distinct pairs only)
-                return False  # concurrent insertions at one boundary
-            if empty1 != empty2:
-                if empty1:
-                    k, na, nb = a1, a2, b2
-                else:
-                    k, na, nb = a2, a1, b1
-                if na < k <= nb:
-                    return False
+            if (a1, b1) != (a2, b2) \
+                    and spans_collide(a1, b1, a2, b2):
+                return False  # the rebuild would be ambiguous
     expected: list[str] = []
     pos = 1
     for a, b, rep in sorted(edits, key=lambda e: (e[0], e[1])):

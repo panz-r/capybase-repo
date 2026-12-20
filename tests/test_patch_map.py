@@ -122,6 +122,46 @@ def test_a_span_is_sliced_through_one_clamped_helper():
     assert span_lines(("a", "b"), 1, 1) == ("a",)   # a tuple in, a tuple out
 
 
+def test_the_span_collision_law_is_one_predicate():
+    """The collision predicate was spelled three times in two coordinate
+    conventions — the transport's half-open checker and the partial
+    constructor's and the accounting verifier's raw inclusive copies —
+    and each kept its members by hand. One predicate states the law;
+    the three seats read it."""
+    import inspect
+
+    from capybase.patch_map import partial, transport
+    from capybase.patch_map.types import Span, spans_collide
+
+    # regions: overlap collides; adjacency and disjointness do not
+    assert spans_collide(3, 6, 5, 9)
+    assert spans_collide(3, 6, 1, 4)
+    assert spans_collide(3, 6, 3, 6)          # a span with itself
+    assert not spans_collide(3, 6, 7, 9)      # immediately after
+    assert not spans_collide(3, 6, 1, 2)      # immediately before
+    assert not spans_collide(3, 6, 20, 25)
+    # insertion points: one boundary collides, two do not
+    assert spans_collide(4, 3, 4, 3)
+    assert not spans_collide(4, 3, 5, 4)
+    # a point strictly inside a region collides, either order; at the
+    # region's edges it does not
+    assert spans_collide(5, 4, 3, 6)
+    assert spans_collide(3, 6, 5, 4)
+    assert not spans_collide(3, 2, 3, 6)      # immediately before
+    assert not spans_collide(7, 6, 3, 6)      # immediately after
+    # the unmapped-span sentinel collides with nothing at the planner
+    assert transport._check_collisions(
+        [("f.py", Span(0, 0)), ("f.py", Span(0, 0))]) is None
+    # the three seats read the one law, and the arithmetic is spelled once
+    for mod in (transport, partial):
+        src = inspect.getsource(mod)
+        assert "b1 < a2 or b2 < a1" not in src
+        assert "na < k <= nb" not in src
+    for seat in (transport._check_collisions, partial.construct_partial,
+                 partial.verify_accounting):
+        assert inspect.getsource(seat).count("spans_collide(") == 1
+
+
 def test_rr_n25_midfile_zero_count_header_anchors_after_line():
     """The type docstring's own example, pinned: `@@ -3,0 +4,2 @@`
     means INSERT AFTER SOURCE LINE 3 — the empty source span is

@@ -41,6 +41,7 @@ from capybase.patch_map.types import (
     MappedChange,
     Span,
     span_bounds,
+    spans_collide,
 )
 
 
@@ -210,45 +211,27 @@ def _check_collisions(
     applies: list[tuple[str, Span]],
 ) -> Eligibility | None:
     """Two APPLY operations at the same insertion boundary or on
-    overlapping regions -> BLOCKED (ordering semantics deferred).
-    Empty spans are insertion POINTS: a duplicated point, or a point
-    strictly inside another change's region, collides. RR-N-33: the
-    BOUNDARY insertions are unambiguous and stay allowed — an empty
-    span (k, k-1) immediately BEFORE a region (a, b) (k == a) or
-    immediately AFTER it (k == b+1) touches the block without
-    entering it; only a < k <= b collides (partial.py's own law —
-    the point form is plo < point < phi, with point = k - 1). The
-    bounds are the clamped helper's: a span hand-built at 0 reads at the
-    file's first boundary here as everywhere else."""
-    regions: list[tuple[str, int, int]] = []
-    points: list[tuple[str, int]] = []
+    overlapping regions -> BLOCKED (ordering semantics deferred). The
+    law is ``spans_collide``'s, read here in each span's own
+    coordinates; the bounds are the clamped helper's, so a span
+    hand-built at 0 reads at the file's first boundary here as
+    everywhere else.
+
+    The one span that collides with nothing is the one the clamp
+    empties while the Span's own law calls it non-empty: the (0, 0)
+    unmapped-span sentinel is no insertion and has no region once
+    clamped."""
+    seen: list[tuple[str, int, int]] = []
     for path, span in applies:
         lo, hi = span_bounds(span.start, span.end)
-        if span.is_empty:
-            point = lo
-            for ppath, plo, phi in regions:
-                if ppath == path and plo < point < phi:
-                    return Eligibility(
-                        EligibilityKind.BLOCKED,
-                        EligibilityReason.TARGET_SPANS_OVERLAP)
-            for ppath, ppoint in points:
-                if ppath == path and ppoint == point:
-                    return Eligibility(
-                        EligibilityKind.BLOCKED,
-                        EligibilityReason.TARGET_SPANS_OVERLAP)
-            points.append((path, point))
-        else:
-            for ppath, plo, phi in regions:
-                if ppath == path and lo < phi and plo < hi:
-                    return Eligibility(
-                        EligibilityKind.BLOCKED,
-                        EligibilityReason.TARGET_SPANS_OVERLAP)
-            for ppath, ppoint in points:
-                if ppath == path and lo < ppoint < hi:
-                    return Eligibility(
-                        EligibilityKind.BLOCKED,
-                        EligibilityReason.TARGET_SPANS_OVERLAP)
-            regions.append((path, lo, hi))
+        if lo == hi and not span.is_empty:
+            continue   # the (0, 0) sentinel: no span to collide
+        for spath, sa, sb in seen:
+            if spath == path and spans_collide(lo + 1, hi, sa, sb):
+                return Eligibility(
+                    EligibilityKind.BLOCKED,
+                    EligibilityReason.TARGET_SPANS_OVERLAP)
+        seen.append((path, lo + 1, hi))
     return None
 
 

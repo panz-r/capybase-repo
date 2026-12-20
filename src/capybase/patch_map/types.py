@@ -57,6 +57,32 @@ def span_bounds(start: int, end: int) -> "tuple[int, int]":
     return lo, max(lo, end)
 
 
+def spans_collide(a1: int, b1: int, a2: int, b2: int) -> bool:
+    """Do two 1-based inclusive spans collide — the one collision law
+    the transport's planner, the partial constructor and the accounting
+    verifier read, each in the span's own coordinates.
+
+    Two non-empty spans collide when their regions overlap. Two empty
+    spans are insertion points and collide at one boundary (RR15-48).
+    An empty span collides with a non-empty one only when it sits
+    strictly inside it: a point ``k`` in a region ``a..b`` collides when
+    ``a < k <= b`` (RR-F-23 — inside, it drives the materializing walk's
+    cursor backward). An insertion immediately before a region (``k ==
+    a``) or immediately after it (``k == b + 1``) touches the region
+    without entering it and does not collide (RR-N-33).
+
+    A span collides with itself. A seat that walks a list against itself
+    skips the self-pair; an exact duplicate it answers by its own
+    record of the spans seen."""
+    empty1, empty2 = b1 < a1, b2 < a2
+    if empty1 and empty2:
+        return a1 == a2
+    if empty1 or empty2:
+        k, na, nb = (a1, a2, b2) if empty1 else (a2, a1, b1)
+        return na < k <= nb
+    return not (b1 < a2 or b2 < a1)
+
+
 def span_lines(lines, start: int, end: int):
     """The lines a 1-based inclusive ``start..end`` span covers: the slice
     of ``lines`` between :func:`span_bounds`' bounds (a list in, a list
