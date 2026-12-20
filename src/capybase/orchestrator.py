@@ -30038,7 +30038,7 @@ attach_brief_advisory(prompt, _brief, _window)
         if cached is not None:
             return cached
         parts = []
-        for probe in (["cargo", "rustc", "--version"],
+        for probe in (["rustc", "--version"],
                       ["gcc", "-dumpfullversion"],
                       ["python3", "--version"]):
             try:
