@@ -521,3 +521,40 @@ def test_rr19_31_padded_call_styles_join_the_plain_families():
     # the no-guess laws: empty hole and rewritten hole abstain
     assert t("", "cfg") is None
     assert t("token, a", "tok, a") is None
+
+
+def test_both_miners_build_their_families_through_one_construction():
+    """Each miner spelled the family construction — the key's split,
+    the template ternary, the append — byte for byte, so a recount
+    landed at one of the two and not the other. One helper builds
+    them now."""
+    from pathlib import Path
+
+    import capybase.sibling_evidence as se
+    from capybase.sibling_evidence import FamilySite, _families_from_groups
+
+    def _site(a):
+        return FamilySite(arguments=a, s0=f"f({a})\n", s1=f"g({a})\n")
+
+    groups = {
+        ("old", "new", "append:1"): [_site("a"), _site("b"), _site("c")],
+        ("keep", "keep", "prepend:0"): [_site("a"), _site("b")],
+        ("swap", "repl", "identical"): [_site("a"), _site("b"), _site("c")],
+        ("tiny", "tiny2", "append:9"): [_site("a")],    # under the floor
+    }
+    fams = _families_from_groups(groups, 2)
+    # the most sites first, then by key; the group under the floor is out
+    assert [f.callee_before for f in fams] == ["old", "swap", "keep"]
+    by = {f.callee_before: f for f in fams}
+    assert by["old"].template_s0 == "old(«args»)"
+    assert by["old"].template_s1 == "new(«args», 1)"
+    assert by["keep"].template_s1 == "keep(0, «args»)"
+    assert by["swap"].template_s1 == "repl(«args»)"     # the rename shape
+    assert by["old"].independent == 3
+    assert by["old"].args_transform == "append:1"
+
+    # both miners end in the helper; the construction is spelled once
+    src = Path(se.__file__).read_text()
+    assert src.count('hole = "«args»"') == 1
+    assert src.count(
+        "return _families_from_groups(groups, min_repeats)") == 2

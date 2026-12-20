@@ -305,6 +305,32 @@ def _args_transform(a0: str, a1: str) -> "tuple[str, str] | None":
     return None
 
 
+def _families_from_groups(groups: dict, min_repeats: int) -> list:
+    """The families a miner's grouped sites admit: a group holding at
+    least ``min_repeats`` sites becomes one family, its templates
+    built from the group's key — the callee evolution and the argument
+    transform. One construction for both miners, the single-line and
+    the multi-line; the most-populous family reads first."""
+    families = []
+    for (callee0, callee1, tr_key), sites in groups.items():
+        if len(sites) < min_repeats:
+            continue
+        kind = tr_key.split(":", 1)[0]
+        extra = tr_key.split(":", 1)[1] if ":" in tr_key else ""
+        hole = "«args»"
+        t0 = f"{callee0}({hole})"
+        t1 = (f"{callee1}({hole}, {extra})" if kind == "append"
+              else f"{callee1}({extra}, {hole})"
+              if kind == "prepend" else f"{callee1}({hole})")
+        families.append(FamilyEvidence(
+            callee_before=callee0, callee_after=callee1,
+            args_transform=tr_key, template_s0=t0, template_s1=t1,
+            sites=sites,
+            independent=len({s.arguments for s in sites})))
+    families.sort(key=lambda f: (-len(f.sites), f.key()))
+    return families
+
+
 def mine_call_families(path: str, before_text: str,
                        after_text: str,
                        min_repeats: int = LADDER_GENERALIZED
@@ -366,24 +392,7 @@ def mine_call_families(path: str, before_text: str,
         groups.setdefault(key, []).append(FamilySite(
             arguments=_norm,
             s0=before_lines[i1], s1=after_lines[j1]))
-    families = []
-    for (callee0, callee1, tr_key), sites in groups.items():
-        if len(sites) < min_repeats:
-            continue
-        kind = tr_key.split(":", 1)[0]
-        extra = tr_key.split(":", 1)[1] if ":" in tr_key else ""
-        hole = "«args»"
-        t0 = f"{callee0}({hole})"
-        t1 = (f"{callee1}({hole}, {extra})" if kind == "append"
-              else f"{callee1}({extra}, {hole})"
-              if kind == "prepend" else f"{callee1}({hole})")
-        families.append(FamilyEvidence(
-            callee_before=callee0, callee_after=callee1,
-            args_transform=tr_key, template_s0=t0, template_s1=t1,
-            sites=sites,
-            independent=len({s.arguments for s in sites})))
-    families.sort(key=lambda f: (-len(f.sites), f.key()))
-    return families
+    return _families_from_groups(groups, min_repeats)
 
 
 # --- M14-3 (S30-101): the typed SiblingRepairPlan ---
@@ -757,21 +766,4 @@ def mine_multiline_call_families(path: str, before_text: str,
             arguments=", ".join(norm0),
             s0="".join(before_lines[s0b:e0b + 1]),
             s1="".join(after_lines[s1b:e1b + 1])))
-    families = []
-    for (callee0, callee1, tr_key), sites in groups.items():
-        if len(sites) < min_repeats:
-            continue
-        kind = tr_key.split(":", 1)[0]
-        extra = tr_key.split(":", 1)[1] if ":" in tr_key else ""
-        hole = "«args»"
-        t0 = f"{callee0}({hole})"
-        t1 = (f"{callee1}({hole}, {extra})" if kind == "append"
-              else f"{callee1}({extra}, {hole})"
-              if kind == "prepend" else f"{callee1}({hole})")
-        families.append(FamilyEvidence(
-            callee_before=callee0, callee_after=callee1,
-            args_transform=tr_key, template_s0=t0, template_s1=t1,
-            sites=sites,
-            independent=len({s.arguments for s in sites})))
-    families.sort(key=lambda f: (-len(f.sites), f.key()))
-    return families
+    return _families_from_groups(groups, min_repeats)
