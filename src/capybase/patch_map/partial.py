@@ -156,7 +156,12 @@ def construct_partial(
             pos = hi + 1
         out.extend(t_lines[pos - 1:])
         # the independent re-verification (never trust the walk)
-        new_text = "\n".join(out) + ("\n" if text.endswith("\n") else "")
+        # An EMPTY target carries no newline convention to preserve:
+        # the inserted lines are the whole file and the last is
+        # terminated, as the transport's materializer terminates it.
+        # A target that deliberately lacks its newline keeps lacking it.
+        new_text = "\n".join(out) + (
+            "\n" if text.endswith("\n") or not text else "")
         n_lines = file_lines(new_text)
         if not _verify(t_lines, n_lines, edits):
             return None
@@ -501,7 +506,11 @@ def verify_accounting(
     expected.extend(t_lines[pos - 1:])
     if expected != file_lines(final_text):
         return False
-    if t_text.endswith("\n") != final_text.endswith("\n"):
+    # the newline convention is preserved: the target's own; an empty
+    # target carries none, and its lines are all inserted — terminated,
+    # as both materializers terminate them, when there are any
+    convention = t_text.endswith("\n") if t_text else bool(expected)
+    if convention != final_text.endswith("\n"):
         return False
     # belt: each obligation's replacement is present in the final text
     final_lines = file_lines(final_text)

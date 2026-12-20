@@ -1489,3 +1489,62 @@ def test_rr25_30_path_keyed_provenance_and_guarded_slice():
     assert res2[0].source_span == (0, 0)
     assert res2[0].anchors == ()
     assert res2[0].current == ()   # the (k, k-1) slot slices empty
+
+
+def test_an_empty_target_is_terminated_by_both_materializers():
+    """An empty target carries no newline convention to preserve, and
+    the transport's materializer terminates the inserted lines. The
+    partial constructor read the empty target's absent newline as a
+    convention and shipped the same plan's lines unterminated; the
+    accounting verifier then held its convention check against the
+    terminated text, certifying the unterminated one and refusing the
+    transport's."""
+    from capybase.patch_map.eligibility import (
+        Eligibility, EligibilityKind, EligibilityReason)
+    from capybase.patch_map.partial import (
+        ObligationState, PatchObligation, construct_partial,
+        verify_accounting)
+    from capybase.patch_map.transport import (
+        ChangeOp, FilePlan, PlannedChange, Span, TransportPlan,
+        TransportVerdict, materialize)
+
+    ch = PlannedChange(
+        change_id="f.py:insert:0", source_path="f.py",
+        target_span=Span(1, 0), operation=ChangeOp.INSERT,
+        eligibility=Eligibility(
+            kind=EligibilityKind.APPLY,
+            reason=EligibilityReason.TARGET_MATCHES_PREIMAGE),
+        preimage=(), postimage=("hdr", "l1"),
+        preimage_hash="p", postimage_hash="q")
+    plan = TransportPlan(commit="c0", target="t0",
+                         files=(FilePlan("f.py", (ch,), 1, 0),),
+                         verdict=TransportVerdict.TRANSPORTABLE)
+    via_transport = materialize(plan, {"f.py": ""}, {"f.py": b""})
+    assert via_transport == {"f.py": "hdr\nl1\n"}
+    assert construct_partial(plan, {"f.py": ""}, {}) == via_transport
+
+    # the verifier certifies the terminated text for an empty target,
+    # and refuses the unterminated one
+    obligation = PatchObligation(
+        obligation_id="f.py:insert:0", path="f.py", operation="insert",
+        source_span=(1, 0), target_span=(1, 0),
+        preimage=(), postimage=("hdr", "l1"),
+        state=ObligationState.TRANSPORTED, replacement=("hdr", "l1"))
+    assert verify_accounting("hdr\nl1\n", "", [obligation])
+    assert not verify_accounting("hdr\nl1", "", [obligation])
+
+    # a target that deliberately lacks its newline keeps lacking it
+    ch_nl = PlannedChange(
+        change_id="f.py:insert:0", source_path="f.py",
+        target_span=Span(2, 1), operation=ChangeOp.INSERT,
+        eligibility=Eligibility(
+            kind=EligibilityKind.APPLY,
+            reason=EligibilityReason.TARGET_MATCHES_PREIMAGE),
+        preimage=(), postimage=("hdr",),
+        preimage_hash="p", postimage_hash="q")
+    plan_nl = TransportPlan(commit="c0", target="t0",
+                            files=(FilePlan("f.py", (ch_nl,), 1, 0),),
+                            verdict=TransportVerdict.TRANSPORTABLE)
+    assert construct_partial(plan_nl, {"f.py": "l1"}, {}) == {"f.py": "l1\nhdr"}
+    assert materialize(plan_nl, {"f.py": "l1"}, {"f.py": b"l1"}) == {
+        "f.py": "l1\nhdr"}
