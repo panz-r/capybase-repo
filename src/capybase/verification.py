@@ -2190,7 +2190,9 @@ class _SmellDetector(ast.NodeVisitor):
       classic LLM bug. The correct idiom is ``np.isnan``.
     - ``chain_indexing``: ``df[a][b]`` — a Subscript whose value is itself a
       Subscript over a likely DataFrame (Name/Attribute). Ambiguous, the
-      SettingWithCopyWarning source. ``.loc``/``.iloc`` are not flagged.
+      SettingWithCopyWarning source. A tuple subscript
+      (``df.loc[0, 'b']``) is not flagged; a chained one
+      (``df.loc[0]['b']``) is.
     - ``unseeded_randomness``: calls to ``random.*`` / ``numpy.random.*`` with
       no ``random.seed``/``numpy.random.seed`` anywhere in the fragment.
       Affects reproducibility.

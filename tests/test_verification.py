@@ -903,6 +903,24 @@ def test_smell_detect_chain_indexing():
     assert any(f.name == "chain_indexing" for f in findings)
 
 
+def test_the_chain_indexing_docstring_states_the_tuple_law():
+    """The detector's docstring said ``.loc``/``.iloc`` are not flagged
+    while the body flagged ``df.loc[0]['b']``: only the tuple subscript
+    is exempt."""
+    from capybase.verification import _SmellDetector, _detect_code_smells
+
+    doc = " ".join((_SmellDetector.__doc__ or "").split())
+    assert ("A tuple subscript (``df.loc[0, 'b']``) is not flagged; "
+            "a chained one (``df.loc[0]['b']``) is.") in doc
+    assert ".loc``/``.iloc`` are not flagged" not in doc
+
+    def _names(src):
+        return [f.name for f in _detect_code_smells(src, "python")]
+
+    assert "chain_indexing" in _names("x = df.loc[0]['b']\n")
+    assert "chain_indexing" not in _names("x = df.loc[0, 'b']\n")
+
+
 def test_smell_detect_unseeded_randomness():
     from capybase.verification import _detect_code_smells
 
