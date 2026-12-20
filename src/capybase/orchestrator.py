@@ -9037,12 +9037,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 return None
         # The gate is the authority: the ladder's output rescues only if
         # the whole file verifies (the rungs' returns are whole-file
-        # representations; re-validate exactly as Phase 2 does).
+        # representations; re-validate exactly as Phase 2 does — the
+        # pristine sides ride along, as they do at its gate).
         try:
             _spans = [(u.marker_span, c.resolved_text) for u, c in _det]
             _val = self.verification.verify_file(
                 path, _language, _original, _spans,
                 repo_root=str(self.git.repo),
+                pristine_side_texts=self._pristine_side_texts(path),
             )
         except Exception:  # noqa: BLE001 — gate errors decline the rescue
             _val = None
@@ -9104,6 +9106,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # DIAGNOSTIC LINEAGE (round 2 iff the residual signature is
         # NEW); round 2 repairs the repaired substrate.
         _original = substrate[0][0].original_worktree_text
+        # both gates below judge a product of this file against the
+        # marker-blanked original: the pristine sides ride along, as they
+        # do at the main gate, or the side's own rows fail the recheck
+        _pristine = self._pristine_side_texts(path)
         # M12-2 (S30-25/27): THE SUBSTRATE SNAPSHOT (the shared writer)
         self._persist_terminal_substrate(
             path, substrate, failures, _original, "beam_")
@@ -9116,7 +9122,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             _ap_before = _resolved_buffer(_original, substrate)
             _ap_val = self.verification.verify_file(
                 path, substrate[0][0].language, _original, [],
-                repo_root=str(self.git.repo), whole_text=_ap_before)
+                repo_root=str(self.git.repo), whole_text=_ap_before,
+                pristine_side_texts=_pristine)
         except Exception:  # noqa: BLE001 — best-effort
             _ap_val = None
         # STRICTLY the syntax validator: cargo build failures arrive as
@@ -9227,7 +9234,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             try:
                 _val = self.verification.verify_file(
                     path, substrate[0][0].language, _original, [],
-                    repo_root=str(self.git.repo), whole_text=_after)
+                    repo_root=str(self.git.repo), whole_text=_after,
+                    pristine_side_texts=_pristine)
             except Exception:  # noqa: BLE001 — the gate is best-effort
                 return None
             # R30-F1: own-bytes pass only — a coherence-repaired pass
@@ -9647,6 +9655,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             step_index=self.step, path=path,
         )
         _original = substrate[0][0].original_worktree_text
+        # the gate judges each rung's whole against the marker-blanked
+        # original: the pristine sides ride along, as they do at the main
+        # gate, or a product that kept a side's own rows fails its recheck
+        _pristine = self._pristine_side_texts(path)
         # M12-2 (S30-27): the arms share the substrate-snapshot writer —
         # their replays need the same material (the arms' own rungs are
         # deterministic; the snapshot unlocks them for the corpus).
@@ -9664,6 +9676,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     path, substrate[0][0].language, _original, [],
                     repo_root=str(self.git.repo),
                     whole_text=text,
+                    pristine_side_texts=_pristine,
                 )
             except Exception:  # noqa: BLE001 — the gate is best-effort
                 return None
@@ -12984,12 +12997,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # ride along (F2): a preprocessor-blind brace count that
                     # already fails a pristine side cannot attribute the
                     # imbalance to the merge — the build gate decides.
-                    _pristine = None
-                    try:
-                        _ps_sides, _ = self._micro_stage_sides(path)
-                        _pristine = [t for t in _ps_sides.values() if t.strip()]
-                    except Exception:  # noqa: BLE001 — sides are advisory
-                        _pristine = None
+                    _pristine = self._pristine_side_texts(path)
                     file_validation = self.verification.verify_file(
                         path, language, original, spans_and_texts,
                         repo_root=str(self.git.repo),
@@ -14257,6 +14265,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # cache pointing at the invalid repair (the
                             # end-of-step reconciliation mints
                             # accepted-outcomes straight from that cache).
+                            # It is the main gate's own read: the pristine
+                            # sides ride along.
                             _det_spans = [
                                 (u.marker_span, c.resolved_text)
                                 for u, c in det
@@ -14265,6 +14275,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 _det_val = self.verification.verify_file(
                                     path, language, original, _det_spans,
                                     repo_root=str(self.git.repo),
+                                    pristine_side_texts=_pristine,
                                 )
                             except Exception:  # noqa: BLE001 — a broken gate declines
                                 _det_val = None
@@ -15051,7 +15062,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # flow updated only locals, then cited the STALE
                         # pre-rescue file_validation in the escalation
                         # (and only the C/C++ ship gate could flip it, so
-                        # Rust/Python rescues were always discarded).
+                        # Rust/Python rescues were always discarded). The
+                        # main gate's own read: the pristine sides ride
+                        # along.
                         _zm_clean = False
                         if _zm is not None:
                             accepted = _zm
@@ -15066,7 +15079,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         path, language, original,
                                         spans_and_texts,
                                         repo_root=str(self.git.repo),
-                                        whole_text=buffer))
+                                        whole_text=buffer,
+                                        pristine_side_texts=_pristine))
                             except Exception:  # noqa: BLE001 — fail-open
                                 file_validation = None
                             _zm_clean = bool(
@@ -16014,6 +16028,16 @@ attach_brief_advisory(prompt, _brief, _budget)
         if not ts:
             return {}, ""
         return ts[0], ts[1]
+
+    def _pristine_side_texts(self, path):
+        """The path's pristine side texts — the baseline the whole-file gate
+        holds a merge to: rows of a name, and dead code, that a side already
+        carries are not merge-introduced. Read without them, a gate measures
+        the merge against the marker-blanked text alone, and a product that
+        kept a side's own rows fails where the main gate passed it. None
+        where no side reads."""
+        sides, _ = self._micro_stage_sides(path)
+        return [t for t in (sides or {}).values() if t.strip()] or None
 
     _STALL_FRAME_CURRENT = "govern_current_frame"
     _STALL_FRAME_REPLAYED = "govern_replayed_frame"
