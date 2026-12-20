@@ -1898,7 +1898,9 @@ class VerifierModelValidator:
         Evidence verification is PROGRAMMATIC (substring match against the actual
         sides + resolved text), not another model judgment — so it doesn't inherit
         the critic's bias. A snippet that isn't a verbatim substring of any side
-        is fabricated → revoke.
+        is fabricated → revoke. The sides are the two the reflection's prompt
+        shows: text only the base carries was dropped by both, and no drop claim
+        stands on it.
         """
         from capybase.adapters.parsers import parse_resolution_json
 
@@ -1925,21 +1927,23 @@ class VerifierModelValidator:
         # text. A fabricated citation (not found anywhere) → squash. A genuine
         # snippet from a side that's absent from the resolved text → stand.
         ev = str(evidence)
-        cur_lines, base_lines, rep_lines = _verifier_sides(ctx.unit)
+        cur_lines, _base_lines, rep_lines = _verifier_sides(ctx.unit)
         resolved = ctx.candidate.resolved_text or ""
         in_resolved = ev in resolved
         in_current = ev in cur_lines
         in_replayed = ev in rep_lines
-        in_base = ev in base_lines
         # Grounded evidence: the snippet is real text (appears in a side) AND is
         # genuinely absent from the resolution (the drop claim is real). If it
         # appears in the resolution, the critic is wrong (it's present) → squash.
         if in_resolved:
             return True  # the "missing" text is actually present → revoke
         # Absent from resolved — is it real text from a side that should be there?
-        if in_current or in_replayed or in_base:
+        if in_current or in_replayed:
             return False  # grounded, verifiable, genuinely absent → stand
-        # Not found anywhere → fabricated citation → revoke.
+        # No side's text → revoke. That is a citation made up whole, and also one
+        # copied from the base alone: the first call shows the base, the
+        # reflection's prompt does not, and text only the base carries was
+        # dropped by both sides — a resolution that leaves it out drops neither.
         return True
 
 

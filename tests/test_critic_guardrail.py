@@ -268,6 +268,28 @@ def test_phase2_hold_on_grounded_evidence():
     assert res.features["verifier_reassessment_outcome"] == "hold"
 
 
+def test_phase2_revoke_on_evidence_only_the_base_carries():
+    """The reflection's prompt shows the two sides and asks for text copied
+    from one of them. A line only the base carries was dropped by both
+    sides, so a resolution that leaves it out is faithful to both: a drop
+    claim that cites it is not grounded, and the flag is revoked."""
+    unit = _unit(
+        base="def f():\n    x = 1\n    old = 0\n",
+        current="def f():\n    x = 1\n    y = 2\n",
+        replayed="def f():\n    x = 1\n    z = 3\n",
+        resolved="def f():\n    x = 1\n    y = 2\n",
+    )
+    cand = _candidate(resolved="def f():\n    x = 1\n    y = 2\n")
+    client = _FakeClient([
+        _VERDICT_DROPS_REPLAYED,
+        '{"original_verdict_accurate": true, "reasoning": "old missing", '
+        '"evidence_snippet": "old = 0"}',  # only the base carries it
+    ])
+    res = _verify(client, unit, cand)
+    assert res.passed is True  # revoked — no side's text grounds the claim
+    assert res.features["verifier_reassessment_outcome"] == "revoke"
+
+
 def test_phase2_revoke_when_evidence_actually_present():
     """Evidence is present in the resolved text → critic is wrong → squash."""
     unit = _unit(
