@@ -3498,6 +3498,7 @@ def build_recovery_prompt(
     near_miss: bool = True,
     reduced_context: bool = False,
     prev_candidate: "CandidateResolution | None" = None,
+    trims: "list[dict] | None" = None,
 ) -> str:
     """The recovery prompt for a model that self-reported needs_human (CEGIS loop).
 
@@ -3524,6 +3525,9 @@ def build_recovery_prompt(
     contract. A model that refused the full-context format may solve the
     reduced one; with no window configured (total 0) the halving is a
     no-op and the strategy degrades to the reframe.
+
+    ``trims``, when given, collects the sections the budget dropped —
+    the record the candidate carries, as the retry's does.
     """
     if reduced_context and budget is not None and budget.total > 0:
         budget = TokenBudget(
@@ -3552,6 +3556,8 @@ def build_recovery_prompt(
                                   budget=budget or TokenBudget(),
                                   near_miss=near_miss, failures=failures,
                                   expand=True)
+    if trims is not None:
+        trims.extend(parts["trims"] or [])
     # Recovery framing: the same DATA (the sides + structural anchor) as a fresh
     # resolve, but a CUSTOM contract+rules block. The standard contract/rules
     # mention needs_human (the escape hatch the recovery retry must strip so the
@@ -5590,10 +5596,11 @@ class ResolutionEngine:
                 pv = PROMPT_RECOVERY
                 if recovery_reduced_context:
                     pv = "cegis_recovery_rc.v1"
+                _recovery_trims: list[dict] = []
                 prompt = build_recovery_prompt(
                     unit, context, failures, budget=_budget, near_miss=_seed_ok,
                     reduced_context=recovery_reduced_context,
-                    prev_candidate=prev_candidate)
+                    prev_candidate=prev_candidate, trims=_recovery_trims)
                 if _NM_MARKER in prompt:
                     pv += "#nm"
                 # RR33-11: the recovery draws journal under baseline
@@ -5603,7 +5610,7 @@ class ResolutionEngine:
                 prof_tag = active_profile().tag()
                 if prof_tag:
                     pv += prof_tag
-                return prompt, pv, prompt_trims
+                return prompt, pv, prompt_trims + _recovery_trims
             if shatter and prev_candidate and prev_candidate.resolved_text:
                 # The context-shattering repair (s25 item 4): replace the full
                 # repair prompt with the diff-only window — the loop's
@@ -6280,7 +6287,13 @@ class ResolutionEngine:
         # a reframe draw and a reduced-context draw indistinguishable
         # offline
         resp = self._one(unit, context, prompt, _pv)
-        return [resp] if resp is not None else []
+        if resp is None:
+            return []
+        if _trims:
+            # the sections the budget dropped ride the candidate, as the
+            # retry's do — the record of what the recovery draw never saw
+            resp.prompt_trims = list(_trims)
+        return [resp]
 
     def propose_with_consensus(
         self,

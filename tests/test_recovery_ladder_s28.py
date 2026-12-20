@@ -132,6 +132,28 @@ def test_propose_recovery_stamps_the_tagged_prompt_version():
     assert seen["prompt_version"] == "cegis_recovery_rc.v1"
 
 
+def test_the_recovery_candidate_carries_the_trims_its_prompt_took():
+    """The reduced-context recovery is the one strategy whose point is
+    shrinking the prompt: the trimmer drops the augmentation sections to
+    fit the halved budget. The recovery prompt builder never read the
+    parts' trims, and the proposer discarded the dispatcher's third
+    return, so the candidate journaled none — where the retry's
+    candidate carries every section the budget dropped."""
+    import capybase.resolution_engine as re_mod
+    from capybase.conflict_model import CandidateResolution
+    eng = re_mod.ResolutionEngine.__new__(re_mod.ResolutionEngine)
+    eng.token_budget = TokenBudget(total=1600, reserved_for_completion=200)
+    eng._one = lambda unit, context, prompt, pv: CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m", prompt_version=pv,
+        resolved_text="x", provenance="plain_llm")
+    out = eng.propose_recovery(
+        _unit(), ContextBundle(primary_text="x"), failures=None,
+        strategy="reduced_context")
+    (cand,) = out
+    assert cand.prompt_trims, "the reduced-context recovery journaled no trims"
+    assert [t["section"] for t in cand.prompt_trims] == ["all_augmentations"]
+
+
 def test_recovery_budget_two_keeps_the_ladder_reachable():
     """The S28-157 ladder needs the second draw: budget 2 grants twice."""
     engine = RiskEngine(max_recovery_retries_per_unit=2, enable_recovery_retry=True)
