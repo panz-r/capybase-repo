@@ -119,6 +119,38 @@ def test_rr58_05_the_embedded_example_rides_whole():
     assert "Title from current" in env and "Tail from replayed." in env
 
 
+def test_a_four_tick_opener_is_not_closed_by_the_examples_three_ticks():
+    """The envelope paired fence lines with no closability test. A reply
+    whose outer fence is a four-tick run around a three-tick example bound
+    the opener to the example's own lines — both sit among the fence lines
+    — and returned a fragment that ended inside the example: the closing
+    fence and the replayed lines after it were lost, and a raw fence line
+    shipped in the region. The shared iterator had read the reply
+    correctly, closed and whole; the tear guard, counting the example's
+    inner fence lines, handed it to the envelope."""
+    reply = (
+        "````markdown\n"
+        "# Title from current\n"
+        "Example:\n"
+        "```bash\n"
+        "pip install capybase==2.0\n"
+        "```\n"
+        "Tail from replayed.\n"
+        "````")
+    env = _envelope_merge_fence(
+        reply, NS(language="markdown", path="d.md",
+                  current=NS(text="# Title from current\n"),
+                  replayed=NS(text="pip install capybase==2.0\n"
+                                  "Tail from replayed.\n")))
+    assert env == (
+        "# Title from current\n"
+        "Example:\n"
+        "```bash\n"
+        "pip install capybase==2.0\n"
+        "```\n"
+        "Tail from replayed.")
+
+
 def test_rr58_05_unbound_reply_returns_none():
     """No fence pair intersects both arms (a pure-aside reply): None —
     the caller declines with envelope_tried telemetry, never staging

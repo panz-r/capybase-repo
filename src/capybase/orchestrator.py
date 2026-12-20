@@ -1182,7 +1182,7 @@ def _envelope_merge_fence(raw: str, unit) -> "str | None":
     # The opener test is fence_opens (the fence grammar's one home) —
     # spelled here as a bare backtick prefix, a tilde-fenced reply
     # bound no envelope pair.
-    from capybase.adapters.parsers import fence_opens
+    from capybase.adapters.parsers import fence_closes, fence_opens, fence_run
     fl = [i for i, ln in enumerate(lines)
           if fence_opens(ln)]
 
@@ -1202,6 +1202,12 @@ def _envelope_merge_fence(raw: str, unit) -> "str | None":
     rep_key = (rep - cur) or rep
     for ia in range(len(fl)):
         for ib in range(ia + 1, len(fl)):
+            # The candidate close must CLOSE the opener — the fence
+            # grammar's own test: the same character, a run at least the
+            # opener's, no info string. A four-tick opener is not closed
+            # by the three-tick lines of an example inside it.
+            if not fence_closes(fence_run(lines[fl[ia]]), lines[fl[ib]]):
+                continue
             body = {ln.strip() for ln in lines[fl[ia] + 1:fl[ib]]
                     if ln.strip()}
             if (body & cur_key) and (body & rep_key):
