@@ -666,6 +666,47 @@ def test_a_driver_s_silence_and_a_compiler_s_silence_are_read_apart(tmp_path):
     assert "syntax_build_ran_nothing" not in unknown.features
 
 
+def test_an_idle_pass_leaves_no_verdict_in_the_flap_ledger(tmp_path):
+    """A build that ran nothing is still taken as a pass, on the record.
+    The flap ledger took that idle pass for the content's verdict: a
+    later real failure of the same command over the same content then
+    contradicted it, read as an environment flap, and the failure was
+    stamped environmental — on the word of a build that ran nothing. The
+    idle pass stays out of the ledger."""
+    from capybase.verification import BuildStateTracker
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    flag = tmp_path / "fail"
+    exe = bindir / "cmake"
+    exe.write_text(
+        f"#!/bin/sh\nif [ -f '{flag}' ]; then\n"
+        "  echo 'src/f.c:3:1: error: expected ; before return' >&2; exit 1\n"
+        "fi\nexit 0\n")
+    exe.chmod(0o755)
+    eng = VerificationEngine.default(ValidationConfig(
+        cc_build_command=f"{exe} --build build"))
+    events: list[tuple[str, dict]] = []
+    eng.build_state = BuildStateTracker(
+        event_sink=lambda e, p: events.append((e, dict(p))))
+
+    def _verify():
+        return eng.verify_file(
+            "src/f.c", "c", _C_PP_ORIG,
+            [(_span(_C_PP_ORIG), _C_PP_BALANCED)], repo_root=str(tmp_path))
+
+    idle = _verify()
+    assert idle.passed, [f.message for f in idle.hard_failures]
+    assert idle.features.get("syntax_build_ran_nothing") is True
+    flag.write_text("the same build, failing for real\n")
+    real = _verify()
+    assert not real.passed
+    probes = [p for e, p in events if e == "build_probe"]
+    assert probes[-1].get("outcome") == "fail", probes
+    assert not any(p.get("flap") for p in probes), probes
+    assert all("gate flap" not in f.message for f in real.hard_failures), [
+        f.message for f in real.hard_failures]
+
+
 def test_the_build_tools_idle_word_is_marked(tmp_path):
     """Each build tool says in its own words that there was nothing to do,
     and says so in its own words when a recipe ran. cmake's Makefile

@@ -12026,8 +12026,15 @@ class VerificationEngine:
                         # three); a flap on a PASS needs no defense.
                         _flap_key = (_bs.flap_key(build_cmd, whole)
                                      if not _build_infra_abstain else None)
-                        _flapped = _bs.note_build_outcome(
-                            _flap_key, bool(syntax_ok))
+                        # A pass of a build that ran nothing is no verdict
+                        # on the content, and stays out of the ledger:
+                        # taken for one, a later real failure of the same
+                        # content contradicted it and was stamped
+                        # environmental.
+                        _flapped = (
+                            False if features.get("syntax_build_ran_nothing")
+                            else _bs.note_build_outcome(
+                                _flap_key, bool(syntax_ok)))
                         if _flapped and not syntax_ok:
                             _probe_extra["flap"] = True
                             msg = (f"{msg}"
