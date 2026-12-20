@@ -636,7 +636,9 @@ def test_a_build_that_ran_no_recipe_is_marked(tmp_path):
     as the file's syntax pass, with nothing in the record to tell it from
     a compile. It is still taken as one (record only); the record now
     says the build ran no recipe. A build that prints nothing at all is
-    not marked: the gate cannot know what it did."""
+    marked when its command is a build-system driver — its silence is its
+    word that nothing ran (the test below) — and not otherwise: the gate
+    cannot know what any other silent command did."""
     idle = _verify_c_build(
         tmp_path, "echo \"make: Nothing to be done for 'all'.\"")
     assert idle.passed, [f.message for f in idle.hard_failures]

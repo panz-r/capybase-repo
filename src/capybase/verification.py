@@ -8888,7 +8888,7 @@ def _cc_abs_path(p: str, base: Path) -> str:
 
 
 _UNITY_MAP_CACHE: dict[str, dict[str, tuple[str, str, str, str]]] = {}
-_CC_REAL_CACHE: dict[tuple[str, str, str], tuple[bool, str]] = {}
+_CC_REAL_CACHE: dict[tuple[str, str, str], tuple[bool, str, int | None]] = {}
 
 
 def _load_unity_map(repo_root: str) -> dict[str, tuple[str, str, str, str]]:
