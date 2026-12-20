@@ -9851,6 +9851,15 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                      "substrate_units": len(substrate)},
                     step_index=self.step, path=path,
                 )
+        else:
+            # the substrate spliced to nothing — an accepted deletion, or
+            # a splice that failed on its spans: no whole text to derive
+            # from, and the arm used to say nothing
+            self.journal.emit(
+                "terminal_arms_declined",
+                {"path": path, "arm": "boundary_glue", "reason": "no_splice"},
+                step_index=self.step, path=path,
+            )
         return None
 
     def _journal_inject_outcome(self, path: str, hard_failures,
@@ -21713,6 +21722,16 @@ attach_brief_advisory(prompt, _brief, _window)
         merged body out (a fenced code block; the LONGEST fence,
         content-bound to both sides — RR57-01/40/58-04's laws)."""
         lang = unit.language or ""
+        # The caller journals the exception and the success alone: every
+        # decline names the component and the reason it dropped, or a
+        # partial merge records neither.
+        def _declined(reason: str) -> None:
+            self.journal.emit(
+                "decomposed_component_declined",
+                {"component": key, "reason": reason},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id,
+            )
+
         # The arms are the merge's source — the merged body is copied
         # from them — so their fence is a run longer than any the bodies
         # carry: a body quoting a markdown fence rides byte-identical
@@ -21748,6 +21767,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # biased file. A truncated reply is not a merge.
         _finish = str(getattr(resp, "finish_reason", "") or "").lower()
         if _finish in TRUNCATED_FINISH:
+            _declined("truncated")
             return None
         raw = resp.text if hasattr(resp, "text") else str(resp)
         # RR58-20 (RF-968's letter, adopted at this touched seat): the
@@ -21760,6 +21780,7 @@ attach_brief_advisory(prompt, _brief, _window)
         fences = [body for _l, body, _closed in _iter_fenced_blocks(raw)
                   if _closed]
         if not fences:
+            _declined("unfenced")
             return None
         # RR57-01: the LONGEST fence — `fences[-1]` took the reply's
         # tail snippet as the whole merged component (a two-fence
@@ -21772,6 +21793,7 @@ attach_brief_advisory(prompt, _brief, _window)
         def _sq(t) -> str:
             return "".join(str(t or "").split())
         if _sq(merged) in (_sq(cur_bodies), _sq(rep_bodies)):
+            _declined("echoing")
             return None
         # RR58-04 (RR57-40's faces 1 and 3, closed): CONTENT-BIND the
         # selected fence — the merge must carry at least one
@@ -21790,6 +21812,7 @@ attach_brief_advisory(prompt, _brief, _window)
         _c, _r = _lines_of(cur_bodies), _lines_of(rep_bodies)
         _m = _lines_of(merged)
         if not (_m & (_c - _r) and _m & (_r - _c)):
+            _declined("unbound")
             return None
         return merged
 

@@ -141,6 +141,8 @@ def test_rr57_40_truncated_reply_is_not_a_merge():
         replayed=s("REPLAYED_COMMIT_SIDE", "r"),
         original_worktree_text="", marker_span=None)
     o = Orchestrator.__new__(Orchestrator)
+    o.journal = _RecJournal()
+    o.step = 1
     F = chr(96) * 3
     cur_b, rep_b = "def a():\n    return 1\n", "def a():\n    return 2\n"
     o.resolution_engine = SimpleNamespace(
@@ -164,6 +166,8 @@ def test_rr57_40_echo_reply_is_not_a_merge():
         replayed=s("REPLAYED_COMMIT_SIDE", "r"),
         original_worktree_text="", marker_span=None)
     o = Orchestrator.__new__(Orchestrator)
+    o.journal = _RecJournal()
+    o.step = 1
     F = chr(96) * 3
     cur_b, rep_b = "def a():\n    return 1\n", "def a():\n    return 2\n"
     o.resolution_engine = SimpleNamespace(
@@ -171,3 +175,54 @@ def test_rr57_40_echo_reply_is_not_a_merge():
         raw_complete=lambda p, **k: SimpleNamespace(
             text=F + "python\n" + cur_b + F + "\n", finish_reason="stop"))
     assert o._component_merge_ask(u, "a", cur_b, rep_b) is None
+
+
+# ------------------------------------------------------------------
+# A declined component merge is journaled
+# ------------------------------------------------------------------
+
+class _RecJournal:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, name, payload=None, **kw):
+        self.events.append((name, dict(payload or {})))
+
+
+def test_every_declined_component_merge_names_component_and_reason():
+    """The caller of the component merge ask journals the exception and
+    the success alone. A reply the ask declined — cut mid-merge, no
+    closed fence, one side echoed back, a fence bound to neither side's
+    own lines — left the component out of a partial merge with no row
+    naming the component or the reason it dropped."""
+    s = lambda label, t: ConflictSide(label=label, text=t)
+    u = ConflictUnit(
+        session_id="s", step_index=1, path="a.py", unit_id="a.py:1:0",
+        language="python", base=s("BASE", "b"),
+        current=s("CURRENT_UPSTREAM_SIDE", "c"),
+        replayed=s("REPLAYED_COMMIT_SIDE", "r"),
+        original_worktree_text="", marker_span=None)
+    F = chr(96) * 3
+    cur_b, rep_b = "def a():\n    return 1\n", "def a():\n    return 2\n"
+    faces = {
+        "truncated": F + "python\n" + cur_b + F + "\n...",
+        "unfenced": "no fence in sight",
+        "echoing": F + "python\n" + cur_b + F,
+        # a body carrying neither side's own line
+        "unbound": F + "python\ndef a():\n    return 3\n" + F,
+    }
+    for reason, text in faces.items():
+        o = Orchestrator.__new__(Orchestrator)
+        o.journal = _RecJournal()
+        o.step = 1
+        cut = reason == "truncated"
+        o.resolution_engine = SimpleNamespace(
+            config=SimpleNamespace(max_tokens=2048),
+            raw_complete=lambda p, _t=text, _cut=cut, **k: SimpleNamespace(
+                text=_t, finish_reason="length" if _cut else "stop"))
+        assert o._component_merge_ask(u, "comp-a", cur_b, rep_b) is None, reason
+        rows = [(n, p.get("component"), p.get("reason"))
+                for n, p in o.journal.events
+                if n == "decomposed_component_declined"]
+        assert rows == [("decomposed_component_declined", "comp-a", reason)], (
+            reason, o.journal.events)

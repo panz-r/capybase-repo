@@ -76,3 +76,33 @@ def test_gate_refusal_is_the_only_glue_decline(tmp_path):
         f"the gate refusal must be the only glue decline, got: "
         f"{[p.get('reason') for p in declines]}")
     assert declines[0]["reason"] == "gate_rejected"
+
+
+def test_a_substrate_with_no_whole_text_declines_the_glue_arm_by_name(tmp_path):
+    """An accepted deletion splices to nothing: the glue arm has no whole
+    text to derive from. It used to skip in silence, where the two
+    declines above it each name themselves."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _Journal()
+    orch.step = 1
+    orch.paths = NS(final=tmp_path / "final")
+    orch._micro_stage_sides = lambda p: ({}, "")
+    orch.git = NS(repo=str(tmp_path))
+    gate_saw = []
+    orch.verification = NS(
+        verify_file=lambda *a, **kw: gate_saw.append(kw.get("whole_text")))
+    unit = _unit()
+    cand = CandidateResolution(
+        candidate_id="c1", unit_id=unit.unit_id, model_name="m",
+        prompt_version="v", resolved_text="")          # the deletion side kept
+    out = orch._terminal_path_arms(
+        PATH, [(unit, cand)],
+        [VerificationFailure(validator="syntax", severity="error",
+                             message="SyntaxError: invalid syntax (at line 2)",
+                             detail={})])
+    assert out is None
+    assert gate_saw == []
+    declines = [p for n, p in orch.journal.events
+                if n == "terminal_arms_declined"
+                and p.get("arm") == "boundary_glue"]
+    assert [p.get("reason") for p in declines] == ["no_splice"], declines

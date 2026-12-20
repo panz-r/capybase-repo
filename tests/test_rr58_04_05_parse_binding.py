@@ -30,8 +30,11 @@ ORIGINAL_MARKED = ("pre();\n<<<<<<< H\ncur_body();\n=======\nrep_body();\n>>>>>>
 
 
 def _ask_orch(reply: str):
-    """A minimal orchestrator whose engine returns the fixed reply."""
+    """A minimal orchestrator whose engine returns the fixed reply. The
+    ask journals each decline it makes."""
     o = Orchestrator.__new__(Orchestrator)
+    o.journal = NS(emit=lambda *a, **k: None)
+    o.step = 1
     o.resolution_engine = NS(
         raw_complete=lambda *a, **k: NS(
             text=reply, finish_reason="stop"),
