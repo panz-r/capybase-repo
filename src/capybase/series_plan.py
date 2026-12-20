@@ -159,8 +159,10 @@ _RESERVED_STEMS = frozenset({
 
 def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
     """Derive the immutable SeriesPlan over the topic range
-    base..head (first-parent order — the replay order; an
-    unsupported/merge-shaped range marks the order UNKNOWN)."""
+    base..head (first-parent order — the replay order; a failed log or
+    an empty range marks the order UNKNOWN. A merge-shaped range is
+    not detected: the first-parent walk lists it in order and the
+    status reads OK)."""
     plan = SeriesPlan()
     log = _git(repo, "log", "--first-parent", "--reverse",
                "--format=%H%x00%s", f"{base}..{head}")
