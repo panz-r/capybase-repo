@@ -8789,6 +8789,24 @@ def _compile_command_for(repo_root: str, path: str) -> tuple[str, str] | None:
             or _unity_compile_command(repo_root, path))
 
 
+def _stray_from_message(message: str) -> "tuple[int, str] | None":
+    """The compiler line a ``stray '…' in program`` diagnostic names and
+    the token it calls stray, or None when the message is not that
+    diagnostic or names no line. The one parse for the deterministic
+    repair rung and the header-cap ladder's helper: the quote
+    normalization, the token and the line were spelled in both, and the
+    line half drifted once."""
+    norm = (message or "").replace("\u2018", "'").replace("\u2019", "'")
+    _m = re.search(r"stray '(.+?)' in program", norm)
+    if not _m:
+        return None
+    line_no = _parse_cc_error_line(norm)
+    if not line_no:
+        return None
+    return line_no, _m.group(1)
+
+
+
 def _remove_stray_cell(line: str, raw: str) -> "str | None":
     """``line`` without the first thing a compiler's ``stray '…'`` token
     names, or None when the token names nothing the line carries.

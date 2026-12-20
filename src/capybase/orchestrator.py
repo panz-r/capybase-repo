@@ -850,19 +850,18 @@ def _strip_stray_character(text: str, message: str, *,
     those too; the re-verify passed, and the accept recorded a repair.
     The deterministic repair rung removes the one occurrence; this is
     the same rule for the header-cap ladder."""
-    from capybase.verification import _parse_cc_error_line, _remove_stray_cell
-    norm = message.replace("\u2018", "'").replace("\u2019", "'")
-    _m = re.search(r"stray '(.+?)' in program", norm)
-    if not _m:
+    from capybase.verification import (
+        _remove_stray_cell, _stray_from_message,
+    )
+    _found = _stray_from_message(message)
+    if _found is None:
         return None
-    line_no = _parse_cc_error_line(norm)
-    if not line_no:
-        return None
+    line_no, _raw = _found
     lines = text.split("\n")
     idx = line_no - first_line
     if not 0 <= idx < len(lines):
         return None
-    fixed = _remove_stray_cell(lines[idx], _m.group(1))
+    fixed = _remove_stray_cell(lines[idx], _raw)
     if fixed is None:
         return None
     lines[idx] = fixed

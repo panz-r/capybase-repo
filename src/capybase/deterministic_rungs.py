@@ -1127,25 +1127,25 @@ def _try_deterministic_cc_repair(
         # gcc reports: "stray '@' in program" or "stray '\200' in program"
         # (octal for bytes it cannot print). Extract the SPECIFIC character
         # and remove ONLY its first occurrence on the target line — the
-        # cell-finding rule (_remove_stray_cell) the header-cap ladder's
-        # helper reads too: a byte above 177 is found by the character it
-        # stands in, a lone one by its surrogate cell.
+        # one parse (_stray_from_message) and the cell-finding rule
+        # (_remove_stray_cell) the header-cap ladder's helper reads too: a
+        # byte above 177 is found by the character it stands in, a lone one
+        # by its surrogate cell.
         #
         # The prior implementation stripped ALL non-ASCII bytes, corrupting
         # legitimate UTF-8 (e.g. "café" in comments). This targeted version
         # removes only the character gcc identified as stray, preserving all
         # other content. Safe because the stray char is in CODE context (gcc
         # doesn't flag chars inside properly-terminated string literals).
-        # Normalize Unicode curly quotes (gcc uses U+2018/U+2019) to ASCII
-        # so the regex matches regardless of locale/terminal settings.
-        from capybase.verification import _remove_stray_cell
-        _msg_norm = msg.replace("\u2018", "'").replace("\u2019", "'")
-        _stray_match = re.search(r"stray '(.+?)' in program", _msg_norm)
-        if _stray_match and target_idx < len(lines):
+        from capybase.verification import (
+            _remove_stray_cell, _stray_from_message,
+        )
+        _found = _stray_from_message(msg)
+        if _found is not None and target_idx < len(lines):
             # Remove the FIRST occurrence only. If the char appears in a
             # string/comment context, the whole-file re-validation will
             # catch any corruption.
-            _fixed = _remove_stray_cell(lines[target_idx], _stray_match.group(1))
+            _fixed = _remove_stray_cell(lines[target_idx], _found[1])
             if _fixed is not None:
                 lines[target_idx] = _fixed
                 repaired = "\n".join(lines)
