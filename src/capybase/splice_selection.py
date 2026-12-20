@@ -193,8 +193,6 @@ def parse_splice_answer(
             continue
     if obj is None:
         return None
-    if not isinstance(obj, dict):
-        return None
     order = obj.get(_ORDER_KEY)
     if not isinstance(order, list) or not order:
         return None
