@@ -190,10 +190,11 @@ def land(orch, result, path: str, buffer: str, val,
     returns. The outcome's own record of the accept takes that reason in
     place of the gauntlet's; the journal keeps both lines.
 
-    The write, a landing step or the gate itself can raise; nothing then
-    judged the candidate, so the file, the outcomes, the rung's own step
-    and the patched list all go back before the error surfaces, and the
-    rung's belt journals it as a decline. On a failed gate the outcomes,
+    The write, a landing step, the gate itself or the ``progress``
+    callable can raise; nothing then judged the candidate, so the file,
+    the outcomes, the rung's own step and the patched list all go back
+    before the error surfaces, and the rung's belt journals it as a
+    decline. On a failed gate the outcomes,
     the rung's own step and the patched list go back, each landing is
     recorded as skipped, and False returns: the caller restores (the
     previous resolution stands again on the tree the seam judged) and
@@ -234,7 +235,16 @@ def land(orch, result, path: str, buffer: str, val,
             restore()
         raise
     if progress is not None and not passed:
-        kept = progress() or ""
+        try:
+            kept = progress() or ""
+        except Exception:
+            # the callable raised with the candidate's bytes on the file
+            # and the outcomes re-pointed: everything goes back before the
+            # error surfaces, as for a raising landing step
+            _unland()
+            if restore is not None:
+                restore()
+            raise
         if kept:
             # the record above was written before the gate judged; the gate
             # did not pass and the candidate stayed as progress, so the

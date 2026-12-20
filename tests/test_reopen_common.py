@@ -162,6 +162,37 @@ def test_a_raise_puts_everything_back_and_surfaces(tmp_path):
     assert orch.records == [("first", "accept")]    # no skip: nothing judged
 
 
+def test_a_raising_progress_callable_puts_everything_back_and_surfaces(
+        tmp_path):
+    """The ``progress`` callable runs after the gate failed, with the
+    candidate's bytes on the file and the outcomes re-pointed. A raise
+    there was outside the landing's belt: nothing went back — the failed
+    candidate's bytes stood on the file, the outcomes stayed re-pointed,
+    the path stayed on the patched list — and the error surfaced over all
+    of it."""
+    import pytest
+
+    from capybase.reopen_common import land
+
+    def _explodes():
+        raise RuntimeError("progress exploded")
+
+    first, second, target = _landing(tmp_path)
+    orch = _Orch(tmp_path, gate=lambda: False)
+    old = object()
+    first.accepted = old
+    restored: list = []
+    with pytest.raises(RuntimeError, match="progress exploded"):
+        land(orch, object(), "lib.py", "the splice", NS(resolved_text=None),
+             [(first, "new first")], mechanism="a_rung", candidate="a seat",
+             gauntlet="the seat's gauntlet", restore=lambda: restored.append(1),
+             progress=_explodes)
+    assert first.accepted is old and first.superseded is True
+    assert restored == [1]
+    assert orch._micro_patched_paths == []
+    assert orch.records == [("first", "accept")]    # no skip: nothing judged
+
+
 class _Journal:
     def __init__(self) -> None:
         self.events: list = []
