@@ -20,6 +20,14 @@ from capybase.shadow_jury import juror_verdict_to_dict
 import re
 
 
+class PromptOverWindow(RuntimeError):
+    """The seat's prompt cannot stand beside its reply floor inside the
+    window the config states. The pre-flight journaled the estimates
+    (``<seat>_prompt_over_window``) and the seat makes no call: the
+    seat's own belt reads this where it read the call that server would
+    have refused."""
+
+
 def _ledger_entity_texts(base_text, current_text, replayed_text,
                          resolved_text, lang):
     """The four entity lists ``build_comment_ledger`` anchors with.
@@ -428,11 +436,15 @@ class JuryPipelineMixin:
             # floor or finish_reason=length truncates mid-plan). The plan
             # asks share one seat stem in the round store. The budget is
             # the 2048 floor or the configured maximum, whichever is
-            # larger, capped by what the window leaves (``window_ask``).
+            # larger, capped by what the window leaves (``window_ask``),
+            # which declines a prompt the window cannot hold first.
+            _ask = window_ask(self, prompt, seat="comment_cegis", path=path)
+            if _ask is None:
+                raise PromptOverWindow(
+                    "the comment reconcile prompt is over the window")
             resp = round_complete(
                 self, prompt, key="comment_cegis", json_mode=True,
-                max_tokens=window_ask(self, prompt, seat="comment_cegis",
-                                      path=path, preflight=False))
+                max_tokens=_ask)
             # raw_complete returns an LLMResponse object; the comment pass
             # expects a str (the raw model output text).
             return resp.text if hasattr(resp, "text") else str(resp)
@@ -666,11 +678,13 @@ class JuryPipelineMixin:
             # silent-skip path). The jury's asks share one seat stem
             # in the round store. The budget is the floor or the
             # configured maximum, whichever is larger, capped by what
-            # the window leaves (``window_ask``).
+            # the window leaves (``window_ask``), which declines a
+            # prompt the window cannot hold first.
+            _ask = window_ask(self, prompt, seat="jury", path=path)
+            if _ask is None:
+                raise PromptOverWindow("the jury prompt is over the window")
             resp = round_complete(
-                self, prompt, key="jury",
-                max_tokens=window_ask(self, prompt, seat="jury", path=path,
-                                      preflight=False))
+                self, prompt, key="jury", max_tokens=_ask)
             return resp.text if hasattr(resp, "text") else str(resp)
         # Re-build the ledger to get the source variants for provenance.
         # RR38-78: WITH the entity lists — the comment pass's own call

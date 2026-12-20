@@ -284,3 +284,78 @@ def test_no_configured_window_declines_no_prompt():
                    "reason": "the newer pass"}
     assert o.calls == [2048]
     assert not _over(o.events, "adjudication_prompt_over_window")
+
+
+# --- the comment pass and the jury: the two asks that took the cap alone --
+
+BIG_COMMENT = "# " + "y" * 24_000 + "\n"    # ~6K tokens: over a 4096 window
+
+
+def _real(tmp_path, name, reply, window=4096):
+    """A real orchestrator — the two seats read the repo, the comment
+    ledger and the round store — with a stated window and a recording
+    engine."""
+    from tests.test_scaffold_floor_m12 import _orch
+
+    orch = _orch(tmp_path, name)
+    orch.calls = []
+
+    def _raw(prompt, **kw):
+        orch.calls.append(kw.get("max_tokens"))
+        return NS(text=reply)
+    orch.resolution_engine = NS(
+        raw_complete=_raw, config=NS(context_window=window, max_tokens=2048))
+    return orch
+
+
+def _journal(orch):
+    return [(e.event_type, e.payload) for e in orch.journal.read_events()]
+
+
+def test_comment_pass_declines_an_over_window_prompt(tmp_path):
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    o = _real(tmp_path, "pre-comment", '{"actions": []}')
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="f.py", language="python",
+        unit_id="f.py:0", marker_span=(0, 1),
+        base=ConflictSide(label="BASE", text="# old\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=BIG_COMMENT),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="# r\n"),
+        original_worktree_text="<<<<<<< HEAD\n" + BIG_COMMENT
+                               + "=======\n# r\n>>>>>>> branch\n")
+    out = o._run_comment_pass(
+        "f.py", BIG_COMMENT, [], unit.original_worktree_text, [unit], "python")
+    assert o.calls == []                      # the doomed call never ran
+    rows = _over(_journal(o), "comment_cegis_prompt_over_window")
+    assert len(rows) == 1 and rows[0]["window"] == 4096
+    assert rows[0]["prompt_tokens~"] > 4096 and rows[0]["output_tokens~"] == 2048
+    # the loop's own record: the ask was not made, and it says why
+    fails = _over([e for e in out.events], "comment_model_call_failed")
+    assert len(fails) == 1 and "over the window" in fails[0]["error"]
+    assert out.succeeded is False
+
+
+def test_jury_declines_an_over_window_prompt(tmp_path):
+    for mode in ("shadow", "enforce"):
+        o = _real(tmp_path, f"pre-jury-{mode}", '{"claims": []}')
+        out = o._run_jury(
+            "m.py", NS(succeeded=True, buffer="int main(){return 0;}\n",
+                       final_plan=NS(actions=[NS(
+                           operation="rewrite", text=BIG_COMMENT,
+                           lineage_id="L1")])),
+            [], "c", "int main(){return 0;}\n", "int main(){return 1;}\n",
+            "int main(){return 2;}\n", mode=mode)
+        assert o.calls == [], mode              # the doomed call never ran
+        rows = _over(_journal(o), "jury_prompt_over_window")
+        assert len(rows) == 1 and rows[0]["window"] == 4096, mode
+        assert rows[0]["prompt_tokens~"] > 4096, mode
+        if mode == "shadow":
+            assert out == []
+            assert [p["reason"] for p in
+                    _over(_journal(o), "jury_shadow_skipped")] == [
+                "atomize failed: PromptOverWindow"]
+        else:
+            # fail closed, as for a call that came back refused
+            assert len(out) == 1 and out[0].route == "human_review"
+            assert "atomize failed" in out[0].reason
