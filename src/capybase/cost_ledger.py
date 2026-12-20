@@ -257,9 +257,14 @@ class BudgetedClient:
             try:
                 if resp is not None:
                     latency = getattr(resp, "latency_ms", None)
-                    wall = latency if isinstance(latency, int) \
-                        and latency >= 0 else int(
-                            (time.monotonic() - started) * 1000)
+                    # the client measures in milliseconds as a float
+                    # (the transport's timing stamp); a bool is no
+                    # measurement, and neither is a negative one
+                    measured = (isinstance(latency, (int, float))
+                                and not isinstance(latency, bool)
+                                and latency >= 0)
+                    wall = (int(latency) if measured
+                            else int((time.monotonic() - started) * 1000))
                     self._charge([resp], wall, 1)
                 else:
                     self._ledger.charge(CostRecord(

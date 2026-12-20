@@ -142,6 +142,28 @@ def test_the_budgeted_client():
     assert rec2.wall_ms >= 0 and rec2.tokens == 0  # honest zero
 
 
+def test_the_budgeted_client_books_the_client_s_float_latency():
+    """The production client measures latency in milliseconds as a
+    float. The latency-first wall admitted only an int, so on every
+    production call the wrapper's own clock replaced the client's
+    measurement (retry sleeps included), where the ledger says it books
+    the client's."""
+    j = _Journal()
+    led = CostLedger(j)
+    BudgetedClient(_FakeClient(latency_ms=42.5, usage=(1, 1)), led).complete(
+        [], model="m", temperature=0.0, max_tokens=10, json_mode=True)
+    assert led.records[-1].wall_ms == 42        # the response's own, in ms
+
+    # a bool is no measurement, and neither is a negative one: the
+    # wrapper's clock stands in (an int, and not the bool's 1)
+    for not_a_measure in (True, -1.0):
+        led2 = CostLedger(j)
+        BudgetedClient(_FakeClient(latency_ms=not_a_measure), led2).complete(
+            [], model="m", temperature=0.0, max_tokens=10, json_mode=True)
+        booked = led2.records[-1].wall_ms
+        assert isinstance(booked, int) and booked != 1
+
+
 def _write_journal(path: Path, rows: list[dict],
                    extra_lines=()):
     path.parent.mkdir(parents=True, exist_ok=True)
