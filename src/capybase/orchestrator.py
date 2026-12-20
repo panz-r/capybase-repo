@@ -9133,7 +9133,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         _ap_own_bytes = not (
             getattr(_ap_val, "features", None) or {}
         ).get("coherence_repair_applied") if _ap_val is not None else True
-        if (_ap_val is not None and _ap_val.passed and _ap_syntax_only
+        # The scope needs a failure to be evidence: a unit escalates with
+        # none (the strictness policy escalates a candidate whose
+        # validation passes; a budget-stalled loop leaves none), and
+        # ``all()`` over nothing is true — the assembled best attempts
+        # compiled and the candidates the policy refused shipped.
+        if (_ap_val is not None and _ap_val.passed and failures
+                and _ap_syntax_only
                 and _ap_own_bytes):
             self.journal.emit(
                 "beam_assembly_pass",

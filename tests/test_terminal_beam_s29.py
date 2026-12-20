@@ -99,9 +99,11 @@ def test_routing_rescues_a_gate_passed_unchanged_assembly(monkeypatch):
     content, and an assembly the whole-file gate VERIFIES needs no
     change: it IS the resolution (the sklearn-0005 shape: every per-unit
     splice is poisoned by skeleton noise while the assembly parses).
-    Scoped to syntax-family escalations — see the M12 beam tests for the
-    content-failure decline. The echo-guard survives as the two tests
-    below (unchanged+rejected, changed+rejected)."""
+    Scoped to syntax-family escalations, and it takes one: the per-unit
+    failures are the evidence the scope reads — see the M12 beam tests
+    for the no-failure and the content-failure declines. The echo-guard
+    survives as the two tests below (unchanged+rejected,
+    changed+rejected)."""
     orch = _orch()
     substrate = [(_unit(), _cand("x\n", "c0"))]
     monkeypatch.setattr(
@@ -111,7 +113,9 @@ def test_routing_rescues_a_gate_passed_unchanged_assembly(monkeypatch):
                            "check precedes it")))
     orch.verification = SimpleNamespace(
         verify_file=_gate_accepting("x\n"))
-    out = orch._terminal_beam_rescue("src/m.py", substrate, [])
+    skeleton_noise = SimpleNamespace(validator="syntax", severity="error",
+                                     message="SyntaxError: skeleton noise")
+    out = orch._terminal_beam_rescue("src/m.py", substrate, [skeleton_noise])
     assert out is not None and out[0][1].candidate_id == "c0"
     kinds = [e[0] for e in orch.journal.events]
     assert kinds == ["terminal_beam_engaged", "beam_assembly_pass"]

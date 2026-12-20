@@ -350,3 +350,33 @@ def test_beam_seam_delimiter_declines_non_seam_defect(tmp_path):
                 if e.event_type == "seam_delimiter_declined"]
     assert any(d.get("reason") == "no_parse_clean_insertion"
                for d in declines)
+
+
+def test_the_assembly_pass_rescue_needs_failure_evidence(tmp_path, monkeypatch):
+    """The rescue is scoped to syntax-family failures: its comment says
+    so, and a NameError that compiles must not ride it. The scope was an
+    ``all()`` over the failures, and a unit escalates without one — the
+    strictness policy escalates a candidate whose validation passes, and
+    a budget-stalled loop leaves none. With no failure at all ``all()``
+    is true, and a file whose every escalated unit carried none passed
+    the scope with no syntax evidence: the assembled best attempts
+    compiled, the arm returned them, and the candidates the policy had
+    refused shipped. A failure has to be there for the scope to be
+    evidence of anything."""
+    text = "def f(x):\n    return x\n"
+    substrate = _substrate("a.py", "python", text, text, (text, text, text))
+    # no failure: the assembly's pass is not a rescue
+    orch = _orch(tmp_path, "m12-1-scope")
+    monkeypatch.setattr(orch, "_whole_file_repair", lambda *a, **k: None)
+    orch.verification = _StubVerification([True])
+    assert orch._terminal_beam_rescue("a.py", substrate, []) is None
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "beam_assembly_pass" not in kinds
+    # control: a syntax failure behind a passing assembly is the rescue
+    orch = _orch(tmp_path, "m12-1-scope-control")
+    monkeypatch.setattr(orch, "_whole_file_repair", lambda *a, **k: None)
+    orch.verification = _StubVerification([True])
+    syntax = VerificationFailure(validator="syntax", severity="error",
+                                 message="SyntaxError: invalid syntax",
+                                 detail={})
+    assert orch._terminal_beam_rescue("a.py", substrate, [syntax]) is substrate
