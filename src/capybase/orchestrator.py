@@ -3769,7 +3769,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
              "signature": signature},
             step_index=self.step, path=path,
         )
-        return [(wf_unit, cand)], "generated_file_take"
+        return [(wf_unit, cand)]
 
     def _try_generated_file_side(self, unit: ConflictUnit) -> UnitOutcome | None:
         """Deterministic side-take for BUILD-GENERATED conflict files (S28-103).
@@ -12391,7 +12391,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                     self._note_swallowed("phase1_generated_file_take", exc,
                                          path)
                 if _gf is not None:
-                    accepted = _gf[0]
+                    accepted = _gf
                     original = accepted[0][0].original_worktree_text
                     buffer = _resolved_buffer(original, accepted)
                     resolved_files[path] = buffer
