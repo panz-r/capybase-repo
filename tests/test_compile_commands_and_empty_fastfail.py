@@ -202,6 +202,33 @@ def test_unity_map_declines_sources_claimed_by_two_tus(tmp_path, monkeypatch):
     assert "src/a.cpp" not in unity  # ambiguous — declined, never guessed
 
 
+def test_unity_map_reads_a_multi_config_database(tmp_path, monkeypatch):
+    """One rule for where a tree keeps its compile database, read by both
+    loaders. cmake's multi-config layout puts it at
+    build/<config>/compile_commands.json; the direct route read it and the
+    unity route looked at the two fixed paths alone, so a unity tree's
+    sources went unmapped on the one layout the glob exists for."""
+    _reset_cc_caches(monkeypatch)
+    (tmp_path / "build" / "Release").mkdir(parents=True)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.cpp").write_text("x\n")
+    (tmp_path / "build" / "Release" / "ub_one.cpp").write_text(
+        '#include "../../src/a.cpp"\n', encoding="utf-8")
+    _write_cc(tmp_path, [
+        {"file": "build/Release/ub_one.cpp",
+         "command": "g++ -DREL -c build/Release/ub_one.cpp",
+         "directory": str(tmp_path)},
+        {"file": "src/main.cpp", "command": "g++ -c src/main.cpp",
+         "directory": str(tmp_path)},
+    ], name="build/Release/compile_commands.json")
+    from capybase import verification as V
+    unity = V._load_unity_map(str(tmp_path))
+    hit = unity.get("src/a.cpp")
+    assert hit is not None and hit[0].startswith("g++ -DREL")
+    direct = V._load_compile_commands(str(tmp_path))
+    assert direct["src/main.cpp"][0] == "g++ -c src/main.cpp"
+
+
 def test_unity_tu_substitute_replaces_the_include_line():
     from capybase.verification import _unity_tu_substitute
     tu = "// clang-format off\n#include \"../src/a.cpp\"\n// clang-format on\n"

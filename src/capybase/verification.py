@@ -8479,6 +8479,22 @@ def _is_compile_table_header(path: str) -> bool:
 _COMPILE_COMMANDS_CACHE: dict[str, dict[str, tuple[str, str]]] = {}
 
 
+def _compile_db_candidates(root: Path) -> list[Path]:
+    """Where a tree keeps its compile database, in the order it is read:
+    the repo root and the common build-dir layouts (cmake single-config
+    at ``build/``, multi-config at ``build/<config>/``). One spelling for
+    both loaders — the direct route and the unity map — so a database the
+    one answers from is a database the other sees."""
+    candidates = [
+        root / "compile_commands.json",
+        root / "build" / "compile_commands.json",
+    ]
+    if (root / "build").is_dir():
+        candidates.extend(
+            sorted((root / "build").glob("*/compile_commands.json")))
+    return candidates
+
+
 def _load_compile_commands(repo_root: str) -> dict[str, tuple[str, str]] | None:
     """Load and cache compile_commands.json from the repo root or build dirs.
 
@@ -8491,16 +8507,8 @@ def _load_compile_commands(repo_root: str) -> dict[str, tuple[str, str]] | None:
     if repo_root in _COMPILE_COMMANDS_CACHE:
         return _COMPILE_COMMANDS_CACHE[repo_root] or None
     import json as _json_cc
-    # Repo root and the common build-dir layouts (cmake single-config at
-    # build/, multi-config at build/<cfg>/).
     root = Path(repo_root)
-    candidates = [
-        root / "compile_commands.json",
-        root / "build" / "compile_commands.json",
-    ]
-    if (root / "build").is_dir():
-        candidates.extend(
-            sorted((root / "build").glob("*/compile_commands.json")))
+    candidates = _compile_db_candidates(root)
     for cc_path in candidates:
         if not cc_path.exists():
             continue
@@ -8906,12 +8914,8 @@ def _load_unity_map(repo_root: str) -> dict[str, tuple[str, str, str, str]]:
     try:
         import json as _json_unity
         root = Path(repo_root).resolve()
-        cc_path = None
-        for cand in (root / "compile_commands.json",
-                     root / "build" / "compile_commands.json"):
-            if cand.exists():
-                cc_path = cand
-                break
+        cc_path = next((cand for cand in _compile_db_candidates(root)
+                        if cand.exists()), None)
         if cc_path is None:
             _UNITY_MAP_CACHE[repo_root] = {}
             return {}
