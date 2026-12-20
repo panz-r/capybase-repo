@@ -192,23 +192,25 @@ def render_replay(report: dict) -> str:
     # RR26-32: the render tolerates a partial report (a caller's
     # hand-built dict) — .get chains, never a KeyError at the surface
     _fab = report.get("fabric") or {}
+    _diverged = report.get("diverged") or []
+    _unresolved = report.get("unresolved") or []
     lines = ["evidence replay",
              f"  fabric: {_fab.get('claims', 0)} claims / "
              f"{_fab.get('records', 0)} records",
-             f"  decisions: {report['decisions']}",
-             f"  agreed: {report['agreed']}",
-             f"  diverged: {len(report['diverged'])}",
-             f"  unresolved: {len(report['unresolved'])}"]
+             f"  decisions: {report.get('decisions', 0)}",
+             f"  agreed: {report.get('agreed', 0)}",
+             f"  diverged: {len(_diverged)}",
+             f"  unresolved: {len(_unresolved)}"]
     if report.get("unreadable_lines"):
         lines.append(f"  ! {report['unreadable_lines']} journal "
                      "line(s) unreadable (torn / non-JSON / wrong "
                      "shape) — the canonical reader skipped them")
-    for d in report["diverged"][:10]:
+    for d in _diverged[:10]:
         lines.append(
             f"    ~ {d['policy']}: recorded "
             f"{d['recorded']['result']}/{d['recorded']['rule_path']}"
             f" -> replayed "
             f"{d['replayed']['result']}/{d['replayed']['rule_path']}")
-    for u in report["unresolved"][:5]:
+    for u in _unresolved[:5]:
         lines.append(f"    ? {u['policy']}: {u['reason']}")
     return "\n".join(lines)

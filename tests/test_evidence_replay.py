@@ -277,3 +277,16 @@ def test_rr26_32_native_results_agree_and_normalized_names_resolve(tmp_path):
     out = render_replay({"decisions": 0, "agreed": 0, "diverged": [],
                          "unresolved": []})
     assert "fabric: 0 claims / 0 records" in out
+
+
+def test_the_render_tolerates_a_report_that_lacks_its_counts():
+    """The render's comment promised no KeyError at the surface for a
+    partial report, and read four of its keys by direct subscript: a
+    report carrying only its fabric count raised."""
+    from capybase.evidence_replay import render_replay
+
+    out = render_replay({"fabric": {"claims": 1, "records": 2}})
+    assert "fabric: 1 claims / 2 records" in out
+    for zero in ("decisions: 0", "agreed: 0", "diverged: 0",
+                 "unresolved: 0"):
+        assert f"  {zero}" in out
