@@ -92,6 +92,27 @@ def gate_restore(orch, stash) -> None:
         setattr(orch, k, v)
 
 
+def gate_reset(orch) -> None:
+    """Start a gate's verdict empty: every key of ``GATE_STASH_KEYS`` as a
+    gate that judged nothing leaves it.
+
+    The fields are written by the arms that fire. A gate whose command
+    stage ran nothing — none was configured, or the required one is
+    missing — fires none, and without this the gate before's words stood
+    as its own: the seam capture stored another gate's attributed list as
+    the composition that stalled, and the stall path, the context-fault
+    round, micro-CEGIS and the blame screen read another step's
+    diagnostics as this gate's."""
+    orch._last_gate_error_lines = None
+    orch._last_gate_reason = None
+    orch._last_attributed_merge_errors = []
+    orch._last_causal_delta = None
+    orch._last_test_verdict = None
+    orch._last_tests_compiler_indictment = False
+    orch._last_gate_cmd = None
+    orch._last_continuity_regressions = []
+
+
 def _suite_text(stream) -> str:
     return (stream or b"").decode("utf-8", "replace") if isinstance(
         stream, bytes) else (stream or "")
@@ -199,13 +220,11 @@ class TestExecutionMixin:
         pristine target fails the same way — and the suite failed too, the
         gate's reason names the build failure first and the suite's second
         (``_build_failure_first``)."""
-        self._last_gate_reason = None
-        self._last_tests_compiler_indictment = False
-        # The stage's words go with them: a stage that runs writes its own,
-        # and one that returns with no verdict — a required gate with no
-        # command — would leave an earlier gate's standing as this gate's
-        # build words.
-        self._last_test_verdict = None
+        # Every gate starts with the whole verdict empty: a stage that runs
+        # writes its own, and one that returns with no verdict — a required
+        # gate with no command — would leave the gate before's standing as
+        # this gate's.
+        gate_reset(self)
         ok = self._run_command_stage(label, result,
                                      causal_decides=causal_decides)
         # The build stage as it stands, read before the suite stage writes
@@ -544,28 +563,9 @@ class TestExecutionMixin:
         # parser misses compile errors in raw make output (protobuf-0065:
         # rc=2, verdict unknown, diagnostics [] — the merge's real defect
         # invisible at the gate). Extract the error-carrying lines so they
-        # surface in the journal and feed the attribution below.
-        self._last_tests_compiler_indictment = False
-        # The attributed-error list and the gate command are written only
-        # inside the indictment and causal arms. When a gate fails without
-        # either firing (a sibling-only failure), neither writer runs, and
-        # the PREVIOUS gate's list stood: the seam capture stored it as the
-        # composition that stalled, and the stall path, the context-fault
-        # round and micro-CEGIS picked their paths and windows from another
-        # step's diagnostics. Each gate starts with nothing attributed.
-        self._last_attributed_merge_errors = []
-        self._last_gate_cmd = None
-        # TRIAL-R95-a: the gate's RAW error lines, stashed for the
-        # blame screen (M+D's input). The seam capture reads the
-        # attributed list alone, which is EMPTY for sibling-only
-        # failures — duckdb-0204: the V1_4_5 era pocket starved the
-        # screen at no_parseable_error_files. This stash is CONSUMED BY
-        # M+D ALONE; the seam's own consumers (the stall fork, the
-        # context-fault round, micro-CEGIS) keep the attributed list —
-        # feeding THEM raw baseline-inclusive lines would change paths
-        # that work.
-        self._last_gate_error_lines = None
-        self._last_causal_delta = None
+        # surface in the journal and feed the attribution below. The gate
+        # opened with every field of its verdict empty (``gate_reset``);
+        # the indictment and causal arms below are what write them.
         _is_build_gate = bool(_phase2_fallback_build_cmd(cmd))
         # For ``cargo test`` in a workspace (no root Cargo.toml), cargo must run
         # from a member crate's directory — it can't discover the project from
@@ -759,9 +759,14 @@ class TestExecutionMixin:
                 # escalate) can repair from the SAME attributed errors.
                 self._last_gate_cmd = cmd
                 self._last_attributed_merge_errors = list(_attributed)
-                # TRIAL-R95-a: the raw lines ride beside the
-                # attributed list — see the reset-block note above
-                # for the consumer split.
+                # TRIAL-R95-a: the gate's RAW error lines ride beside the
+                # attributed list for the blame screen alone — the seam
+                # capture reads the attributed list, which is empty for a
+                # sibling-only failure (duckdb-0204 starved the screen at
+                # no_parseable_error_files). The seam's own consumers (the
+                # stall fork, the context-fault round, micro-CEGIS) keep
+                # the attributed list: raw baseline-inclusive lines would
+                # change paths that work.
                 self._last_gate_error_lines = list(_error_lines)
                 self.journal.emit(
                     "compiler_authority_override",

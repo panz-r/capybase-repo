@@ -544,6 +544,35 @@ def test_a_required_gate_with_no_command_names_no_build_that_ran(tmp_path):
     assert second.tests_passed is False       # the suite's verdict, this gate's
 
 
+def test_a_gate_whose_stage_ran_nothing_leaves_no_state_from_the_gate_before(
+        tmp_path):
+    """The reset a gate opens with cleared the suite verdict and the
+    build-first label. The gate before's raw error lines, its command, its
+    attributed list, its causal delta and its continuity regressions stood:
+    a required gate with no command fires none of the arms that write them,
+    and the seam capture and the blame screen read the earlier gate's words
+    as this gate's. Every gate starts with the whole verdict empty."""
+    repo = _counting_repo(tmp_path)
+    orch = _orch(repo, pre_continue="false")          # no suite at this gate
+    first = StepResult(step_index=1)
+    assert orch._run_tests("pre_continue", first) is False
+    # what the gate before left, as its own arms write it
+    orch._last_gate_error_lines = ["src/a.c:9:1: error: the gate before"]
+    orch._last_gate_cmd = "the gate before's command"
+    orch._last_attributed_merge_errors = ["the gate before's error"]
+    orch._last_continuity_regressions = ["test failed: before"]
+    # the later gate: required, no build command, no suite — nothing runs
+    orch.config.tests.required = True
+    orch.config.tests.pre_continue = None
+    second = StepResult(step_index=2)
+    first.tests_passed = False
+    assert orch._run_tests("pre_continue", second) is False
+    assert orch._last_gate_error_lines is None
+    assert orch._last_gate_cmd is None
+    assert orch._last_attributed_merge_errors == []
+    assert orch._last_causal_delta is None
+    assert orch._last_continuity_regressions == []
+
 def _merging_repo(tmp_path: Path) -> Path:
     """A repo whose build compiles one file; the file in the worktree
     does not compile, and it is the file the step resolved."""
