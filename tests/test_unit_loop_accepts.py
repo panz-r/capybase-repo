@@ -373,6 +373,45 @@ def test_convergence_hatch_accept_emits_candidate_accepted():
     assert outcome.retry_count == 1, outcome.retry_count
 
 
+def test_the_hatch_s_decline_names_an_unreadable_side_share():
+    """The hatch declines before its share bar when the file's sides will
+    not read. Its reason named the proof class alone: the note written
+    for the unreadable sides was reassigned before any read. The census
+    could not tell a proof-class refusal from a git-side abstention."""
+    from capybase.conflict_model import CandidateResolution
+    cand = CandidateResolution(
+        candidate_id="cycler", unit_id="u", model_name="fake",
+        prompt_version="v", provenance="plain_llm",
+        resolved_text="fn keep() {\n    done();\n}\ncur_only();\n")
+
+    def _propose(u, ctx, **k):
+        return [cand]
+
+    advisory = NS(validator="both_sides_represented", detail={},
+                  message="both sides represented")
+
+    def _verify(u, c, **k):
+        if getattr(c, "prompt_version", "") != "v":
+            return NS(passed=True, hard_failures=[], warnings=[])
+        return NS(passed=False, hard_failures=[], warnings=[advisory])
+
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    orch = _loop_orch(journal, verify=_verify, propose=_propose)
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, _rust_marker_unit(),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=None, max_retries=2)
+    assert outcome.accepted is None
+    reasons = [k.get("reason") for _a, k in recorded
+               if k.get("mechanism") == "convergence_escape_hatch"
+               and k.get("decision") == "skip"]
+    assert reasons, "the hatch recorded no decline"
+    assert reasons[0].endswith("(side share unreadable)"), reasons[0]
+
+
 def _stray_at_the_cap(resolved_text, messages):
     """Drive a header unit's loop to its retry cap on a candidate gcc
     refuses with ``messages[0]`` until its code line carries no stray

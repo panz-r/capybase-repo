@@ -24844,8 +24844,8 @@ attach_brief_advisory(prompt, _brief, _window)
                             unit.marker_span is None
                             and self._synthetic_unit_mechanism(unit)
                             is None)
-                    _cov_note = (f", coverage {_hatch_cov:.2f}"
-                                 if _hatch_cov is not None else "")
+                        _cov_note = (f", coverage {_hatch_cov:.2f}"
+                                     if _hatch_cov is not None else "")
                     if _unsafe_exclusive:
                         # RR30-09: decline BEFORE the share bar.
                         self._record_resolution_attempt(
@@ -24855,7 +24855,8 @@ attach_brief_advisory(prompt, _brief, _window)
                             reason="convergence escape hatch declined: "
                                    "unsafe exclusive proof class "
                                    "(DELETE_MODIFY/STRUCTURAL_CODE) — "
-                                   "escalation survives the hatch",
+                                   "escalation survives the hatch"
+                                   + _cov_note,
                         )
                     elif _hatch_share < 0.5 or (
                             _hatch_cov is not None and _hatch_cov < 0.5):
