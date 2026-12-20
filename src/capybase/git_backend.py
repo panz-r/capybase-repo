@@ -278,39 +278,21 @@ def _rebase_continue_empty(cont) -> bool:
 
 
 def replace_worktree_file(full: Path, data: bytes) -> None:
-    """Put ``data`` at ``full`` by the artifact-write law (atomic_io's
-    spelling): a pid-tagged tmp beside the file, ``os.replace``, and a
-    failed write's tmp cleaned in ``finally``.
+    """Put ``data`` at ``full`` by the artifact-write law — the backend's
+    name for ``atomic_io.atomic_write_bytes``, which carries the law: a
+    pid-tagged tmp beside the file, ``os.replace``, the on-disk mode
+    carried across the replace, and a failed write's tmp cleaned in
+    ``finally``.
 
     The backend's write for a resolved file and the verification
     probes' swap and restore both land here. An in-place write_bytes
     left a TRUNCATED file under the name when a crash or ENOSPC landed
     mid-write: for a resolved file, in the worktree of a stopped
     rebase; for a probe, the file whose restore then had to be written
-    on the same full disk. The mode-preserving leg carries across the
-    replace: a fresh inode would silently drop the on-disk mode that
-    write_bytes preserved by truncating in place.
+    on the same full disk.
     """
-    existed = full.exists() or full.is_symlink()
-    full.parent.mkdir(parents=True, exist_ok=True)
-    tmp = full.with_name(f"{full.name}.tmp.{os.getpid()}")
-    try:
-        with open(tmp, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        if existed and full.exists() and not full.is_symlink():
-            try:
-                os.chmod(tmp, os.stat(full).st_mode & 0o777)
-            except OSError:
-                pass
-        os.replace(tmp, full)
-    finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass   # a rival's replace already took it
+    from capybase.atomic_io import atomic_write_bytes
+    atomic_write_bytes(full, data)
 
 
 class GitBackend:

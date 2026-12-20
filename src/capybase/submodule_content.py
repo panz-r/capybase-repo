@@ -741,7 +741,12 @@ def _unhide(gitdir: Path, rel: str) -> None:
     lines = exclude.read_bytes().splitlines(keepends=True)
     kept = [ln for ln in lines if ln.rstrip(b"\r\n") != line]
     if len(kept) != len(lines):
-        exclude.write_bytes(b"".join(kept))
+        # The file is the user's own: the take-back goes down by the
+        # artifact-write law, so a write that fails leaves every rule
+        # that stood there standing (an in-place write truncated them
+        # away before the first byte landed).
+        from capybase.atomic_io import atomic_write_bytes
+        atomic_write_bytes(exclude, b"".join(kept))
 
 
 def _record(gitdir: Path, rel: str, sha: str) -> None:

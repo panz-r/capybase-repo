@@ -86,3 +86,38 @@ def atomic_write_text(path: "Path | str", text: str) -> None:
                 tmp.unlink()
             except OSError:
                 pass   # a rival's replace already took it; nothing ours
+
+
+def atomic_write_bytes(path: "Path | str", data: bytes) -> None:
+    """atomic_write_text's bytes twin — the artifact law at a seat that
+    holds bytes a path or a legacy encoding rides in as its own. It
+    also carries the file's on-disk mode across the replace, which the
+    text twins do not: its seats rewrite files their owner had before
+    the run (a worktree file, the repository's info/exclude), and a
+    fresh inode would silently drop a mode the in-place write kept.
+
+    An in-place write truncates before it writes: a crash or ENOSPC
+    mid-write leaves the TRUNCATED file under the name — a resolved
+    file in the worktree of a stopped rebase, the user's remaining
+    exclude rules gone."""
+    p = Path(path)
+    existed = p.exists() or p.is_symlink()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if existed and p.exists() and not p.is_symlink():
+            try:
+                os.chmod(tmp, os.stat(p).st_mode & 0o777)
+            except OSError:
+                pass
+        os.replace(tmp, p)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass   # a rival's replace already took it; nothing ours

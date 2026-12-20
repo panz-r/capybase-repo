@@ -621,7 +621,12 @@ def clean_capybase_state(
                 ln for ln in orig_lines if ln.strip() != ".rebase-agent/"
             ]
             if len(kept_lines) != len(orig_lines):
-                exclude_path.write_text("".join(kept_lines), encoding="utf-8")
+                # the file is the user's own: the take-back is the
+                # artifact-write law's, so a write that fails leaves
+                # the rules that stood there standing
+                from capybase.atomic_io import atomic_write_bytes
+                atomic_write_bytes(
+                    exclude_path, "".join(kept_lines).encode("utf-8"))
     except OSError:
         pass
 
