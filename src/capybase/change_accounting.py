@@ -910,19 +910,18 @@ def derive_missing_obligations(
                         # dropped line silently abandoned as exclusive.
                         # The changed line must share the enclosing
                         # container with the matching candidate line.
-                        try:
-                            _sidx = other_lines.index(changed)
-                        except ValueError:  # not a side line: no law
-                            _sidx = None
+                        # The copy is the walk's own (``side_idx``): the
+                        # same text can stand under two containers, and a
+                        # lookup by first occurrence reads the other
+                        # copy's.
                         for _ri, res_line in enumerate(res_lines):
                             if (_structural_suffix(res_line) == suffix
                                     and _norm(res_line) != norm
                                     and _anchor_of(res_line) != anchor
-                                    and (_sidx is None
-                                         or _enclosing_container(
-                                             res_lines, _ri)
-                                         == _enclosing_container(
-                                             other_lines, _sidx))):
+                                    and _enclosing_container(
+                                        res_lines, _ri)
+                                    == _enclosing_container(
+                                        other_lines, side_idx)):
                                 exclusive = True
                                 break
                 obligations.append(BranchObligation(

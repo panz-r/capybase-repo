@@ -971,6 +971,40 @@ def test_rr27_04_rename_exclusivity_honors_containers_and_tokens_anchor():
         "X = ['dev']", "X = ['core', 'dev']", ["X = ['core']"]) is True
 
 
+def test_the_rename_leg_reads_the_container_of_the_walk_s_own_copy():
+    """The rename leg looked the changed line's container up by the
+    first occurrence of its text, not by the walk's own index. The same
+    key under two TOML tables is two additions; for the second, the
+    lookup read the first table, where a same-shape alternative stood.
+    The rename law armed against an addition whose own table holds no
+    alternative: the obligation read exclusive, and an exclusive
+    obligation is the one the gate filters, so the dropped addition
+    shipped (probe before the fix: exclusive=True)."""
+    from capybase.change_accounting import derive_missing_obligations
+
+    base = ("[deps.a]\n"
+            "alpha = { size = 1 }\n"
+            "gamma = { size = 1 }\n"
+            "\n"
+            "[deps.b]\n"
+            "other = \"x\"\n")
+    # the dropped side adds under [deps.b] a key [deps.a] already holds
+    rep = base.replace("other = \"x\"\n",
+                       "other = \"x\"\nalpha = { size = 1 }\n")
+    obls = derive_missing_obligations(base, base, rep, base)
+    assert [(o.line.strip(), o.status, o.side, o.exclusive)
+            for o in obls] == [
+        ("alpha = { size = 1 }", "MISSING", "replayed", False)]
+
+    # a same-shape alternative under the walk's OWN table still arms the
+    # rename law: the addition is a choice there
+    cur = base.replace("other = \"x\"\n",
+                       "other = \"x\"\ngamma = { size = 1 }\n")
+    obls = derive_missing_obligations(base, cur, rep, cur)
+    assert [(o.line.strip(), o.status, o.exclusive) for o in obls] == [
+        ("alpha = { size = 1 }", "MISSING", True)]
+
+
 def test_rr35_01_macro_rules_head_never_anchors_addition_not_exclusive():
     """RR35-01's table missing one row (fails pre-fix): a Rust macro's
     head is ``macro_rules! name {`` — the leading identifier is the
