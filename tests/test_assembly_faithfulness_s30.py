@@ -818,19 +818,52 @@ def test_repair_seed_subset_filters_by_exact_bounds():
     """The seed-routing helper's exact-bounds convention (tolerance=0
     is the pure form): only failures whose line falls INSIDE the
     composed range ride (the 0002 shape had the drift at line 94 with
-    the range starting at 95; the old ±2 slop owned it). An
-    unparseable failure is not context-owned and rides — that law is
-    pinned on the subset in
+    the range starting at 95; the old ±2 slop owned it). The range is
+    the producer's pair, inclusive and 0-based, and a compiler's line is
+    1-based, as every other reader of that pair knows: the range (95,
+    96) is lines 96 and 97. The unit's last line rides and the context
+    line above it does not. An unparseable failure is not
+    context-owned and rides — that law is pinned on the subset in
     test_seed_subset_rides_drops_and_keeps_unparseable."""
     from capybase.orchestrator import _repair_seed_subset
-    f94 = SimpleNamespace(message="f.c:94:52: error: drift")
-    f95 = SimpleNamespace(message="f.c:95:52: error: inside")
-    seed, stats = _repair_seed_subset([f95, f94], (95, 96), tolerance=0)
-    assert seed == [f95]
+    f95 = SimpleNamespace(message="f.c:95:52: error: the context line above")
+    f96 = SimpleNamespace(message="f.c:96:52: error: inside")
+    f97 = SimpleNamespace(message="f.c:97:52: error: the unit's last line")
+    seed, stats = _repair_seed_subset([f95, f96, f97], (95, 96), tolerance=0)
+    assert seed == [f96, f97]
     assert stats == {"split": 0, "dropped": 1, "proximal": 0}
     seed2, stats2 = _repair_seed_subset([], (95, 96), tolerance=0)
     assert seed2 == []
     assert stats2 == {"split": 0, "dropped": 0, "proximal": 0}
+
+
+def test_repair_seed_subset_reads_the_neighbours_in_the_same_frame():
+    """The neighbouring units' ranges are the producer's pairs too. A
+    unit at lines 11 to 21 beside one at 22 to 31: a failure on the
+    first's last line is its own — it used to fall out of the first's
+    seed and ride the neighbour's, one line past the neighbour's text —
+    and the line above the first is nobody's here. A mixed object keeps
+    its in-region error and leaves the far rider with the context."""
+    from capybase.orchestrator import _repair_seed_subset
+    unit, neighbour = (10, 20), (21, 30)
+    last = SimpleNamespace(message="f.c:21:5: error: the unit's last line")
+    above = SimpleNamespace(message="f.c:10:5: error: the context line above")
+    seed, stats = _repair_seed_subset(
+        [last, above], unit, other_ranges=[neighbour], tolerance=0)
+    assert seed == [last]
+    assert stats == {"split": 0, "dropped": 1, "proximal": 0}
+    mixed = SimpleNamespace(
+        message="2 new error(s): ...", detail={"new_errors": [
+            "f.c:21:5: error: the unit's last line",
+            "f.c:60:5: error: far away"]})
+    (sub,), stats = _repair_seed_subset(
+        [mixed], unit, other_ranges=[neighbour], tolerance=0)
+    assert stats == {"split": 1, "dropped": 0, "proximal": 0}
+    assert sub.detail["new_errors"] == ["f.c:21:5: error: the unit's last line"]
+    # the neighbour's seed does not inherit the first unit's last line
+    seed, stats = _repair_seed_subset(
+        [last], neighbour, other_ranges=[unit], tolerance=0)
+    assert seed == [] and stats == {"split": 0, "dropped": 1, "proximal": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -899,8 +932,7 @@ def test_seed_subset_empty_when_all_out_and_exact_bounds_hold():
     """The decline path's precondition: everything out-of-range → an
     EMPTY seed (the caller's context-owned decline fires as today).
     And the exact-bounds convention (a boundary line is not this
-    unit's): a site AT hi+1 — one past the 0-based-inclusive end —
-    classifies OUT."""
+    unit's): a site one past the range's last line classifies OUT."""
     from capybase.orchestrator import _repair_seed_subset
 
     class _F:
@@ -913,12 +945,13 @@ def test_seed_subset_empty_when_all_out_and_exact_bounds_hold():
     out = _F("a (line 100)", detail={"new_errors": ["a (line 100)"]})
     seed, stats = _repair_seed_subset([out], (489, 499))
     assert seed == [] and stats["dropped"] == 1
-    # the mixed split at the boundary: hi+1 rides OUT, hi rides IN
+    # the mixed split at the boundary: the range (489, 499) is lines 490
+    # to 500; the line past it rides OUT, the last one rides IN
     boundary = _F("mixed",
-                  detail={"new_errors": ["in (line 499)", "edge (line 500)"]})
+                  detail={"new_errors": ["in (line 500)", "edge (line 501)"]})
     seed2, stats2 = _repair_seed_subset([boundary], (489, 499))
     assert stats2["split"] == 1
-    assert seed2[0].detail["new_errors"] == ["in (line 499)"]
+    assert seed2[0].detail["new_errors"] == ["in (line 500)"]
 
 
 def test_whole_side_prompt_carries_the_composed_failure_basis():

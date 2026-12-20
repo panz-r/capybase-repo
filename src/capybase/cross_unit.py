@@ -453,14 +453,20 @@ def _repair_seed_subset(failures, composed_range, other_ranges=None,
     sub-failure when MIXED — the model sees the fixable error, the
     out-of-region riders stay with the latch. Site classification uses
     EXACT bounds — a boundary line is not this unit's to own.
+
+    ``composed_range`` and ``other_ranges`` are the producer's pairs,
+    inclusive and 0-based; a diagnostic's line is 1-based. Both are read
+    in the diagnostic's frame here: unshifted, a unit's last line fell
+    out of its own seed and rode the neighbouring unit's, and the
+    context line above it rode as the unit's.
     Returns (seed_list, {"split": n, "dropped": n, "proximal": n})."""
-    lo, hi = composed_range
+    lo, hi = composed_range[0] + 1, composed_range[1] + 1
     others = [r for r in (other_ranges or []) if r]
     seed: list = []
     n_split = n_dropped = n_prox = 0
 
     def _claimed_by_other(l):
-        return any(olo <= l <= ohi for olo, ohi in others)
+        return any(olo + 1 <= l <= ohi + 1 for olo, ohi in others)
 
     for f in failures or []:
         sites = _failure_site_lines(f)

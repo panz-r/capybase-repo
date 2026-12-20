@@ -389,9 +389,13 @@ def test_ic21b_proximal_seed_rides_the_reporting_offset():
             self.message = msg or f"x.cpp:{line}:17: error: 'result' was not declared"
             self.detail = {"line": line}
 
-    # exact in-range rides as before
-    seed, st = _repair_seed_subset([_F(19)], (19, 19))
+    # exact in-range rides as before: the range (19, 19) is the file's
+    # line 20 (inclusive, 0-based; a compiler's line is 1-based), and the
+    # line above it is proximal, not exact
+    seed, st = _repair_seed_subset([_F(20)], (19, 19))
     assert len(seed) == 1 and st["proximal"] == 0
+    seed, st = _repair_seed_subset([_F(19)], (19, 19))
+    assert len(seed) == 1 and st["proximal"] == 1
     # 3 lines past the range (0099's shape): rides, counted proximal
     seed, st = _repair_seed_subset([_F(22)], (19, 19))
     assert len(seed) == 1 and st["proximal"] == 1 and st["dropped"] == 0
