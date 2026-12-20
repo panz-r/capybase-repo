@@ -712,6 +712,19 @@ def _mask_sides_deferred(unit, cur: str, base: str, rep: str) -> tuple[str, str,
         return cur, base, rep
 
 
+def _goals_preamble(unit: ConflictUnit) -> str:
+    """What each side did, for the prompt's goals preamble (the sandwiched
+    instruction position opens with it): the merge direction's own summary
+    — the side-intent summary, ahead of the data that shows it. Empty when
+    the unit carries no direction; nothing is invented to stand in."""
+    md = (getattr(unit, "structural_metadata", None) or {}).get(
+        "merge_direction") or {}
+    summary = md.get("summary")
+    if not summary:
+        return ""
+    return f"GOALS (what each side did vs BASE):\n{summary}"
+
+
 def _side_intent_block(unit: ConflictUnit) -> str:
     """A short 'what each side DID' annotation + obligations contract for the prompt.
 
@@ -1662,8 +1675,9 @@ def _compose_resolve_prompt(
       to the pre-profile ``build_resolve_prompt``.
     - ``TOP_HEAVY``: contract + rules BEFORE the data, so the model reads the
       output contract before the sides.
-    - ``SANDWICHED``: a high-level goals preamble (``goals_block``) at the top,
-      then the data, then the hard rules at the bottom.
+    - ``SANDWICHED``: a high-level goals preamble (``goals_block`` — what each
+      side did, ``_goals_preamble``) at the top, then the data, then the hard
+      rules at the bottom.
     """
     pos = profile.instruction_position
     if pos is InstructionPosition.TOP_HEAVY:
@@ -2443,7 +2457,8 @@ def _resolve_prompt_parts(
         f"Surrounding file context:\n{primary_t}\n\n"
         f"{previous or ''}"
     )
-    return {"intro": intro, "data": data_block, "contract": contract, "rules": rules, "trims": trims}
+    return {"intro": intro, "data": data_block, "contract": contract, "rules": rules, "trims": trims,
+            "goals": _goals_preamble(unit)}
 
 
 _CONFLICT_SHOWN_ABOVE = (
@@ -2587,6 +2602,7 @@ def build_resolve_prompt(
     return _compose_resolve_prompt(
         active_profile(),
         intro=p["intro"], data=p["data"], contract=p["contract"], rules=p["rules"],
+        goals_block=p["goals"],
     )
 
 
@@ -3123,11 +3139,12 @@ def build_resolve_prompt_variants(
     variants: list[tuple[str, str]] = [
         (_compose_resolve_prompt(
             active_profile(), intro=intro, data=data, contract=contract,
-            rules=rules), ""),                                      # v0 baseline
+            rules=rules, goals_block=p["goals"]), ""),            # v0 baseline
         (intro + contract + rules + data, "#v1"),                   # constraint-first
         (_compose_resolve_prompt(
             active_profile(), intro=_MINIMAL_DIFF_STEER + intro,
-            data=data, contract=contract, rules=rules), "#v2"),     # minimal-diff
+            data=data, contract=contract, rules=rules,
+            goals_block=p["goals"]), "#v2"),                       # minimal-diff
     ]
     if k < len(variants):
         variants = variants[: max(1, k)]
@@ -3218,6 +3235,7 @@ def build_outline_resolve_prompt(
     if profile.outline is OutlineMode.NONE:
         prompt = _compose_resolve_prompt(
             profile, intro=intro, data=data, contract=contract, rules=rules,
+            goals_block=p["goals"],
         )
         return prompt, ""
 
@@ -3299,7 +3317,7 @@ def build_outline_resolve_prompt(
     detail_header = "=== FULL DETAIL (use this for the exact merged text) ===\n\n"
     prompt = _compose_resolve_prompt(
         profile, intro=outline_intro + outline + detail_header,
-        data=data, contract=contract, rules=rules,
+        data=data, contract=contract, rules=rules, goals_block=p["goals"],
     )
     return prompt, tag
 
@@ -3337,6 +3355,7 @@ def retry_prompt_with_trims(
         active_profile(),
         intro=parts["intro"], data=parts["data"],
         contract=parts["contract"], rules=parts["rules"],
+        goals_block=parts["goals"],
     )
     # The output contract inside ``inner`` already carries the layout's own
     # closing instruction ("Output the ```json block last" / "code block

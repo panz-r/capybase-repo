@@ -1474,7 +1474,7 @@ def test_fix12_a_truncated_draw_halves_the_next_prompt_budget():
         def fake_parts(unit, context, *, budget=None, **_kw):
             seen["budget"] = budget
             return {"intro": "i", "data": "d", "contract": "c",
-                    "rules": "r", "trims": []}
+                    "rules": "r", "trims": [], "goals": ""}
 
         import capybase.resolution_engine as re_mod
         orig = re_mod._resolve_prompt_parts

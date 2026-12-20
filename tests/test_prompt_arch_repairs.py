@@ -27,6 +27,7 @@ from capybase.resolution_engine import (
     _RULE_SEAM_D1,
     build_code_prompt,
     build_recovery_prompt,
+    build_resolve_prompt,
     build_shattered_repair_prompt,
     retry_prompt_with_trims,
 )
@@ -214,6 +215,66 @@ def test_shattered_prompt_layout_branch(md_profile):
 def test_shattered_prompt_default_layout(default_profile):
     p = build_shattered_repair_prompt(_unit(), _candidate(), [_fail("a.py:3:1 error")])
     assert '"resolved_text"' in p
+
+
+# ---------------------------------------------------------------------------
+# The sandwiched instruction position opens with the goals — what each side
+# did — ahead of the data and the hard rules.
+# ---------------------------------------------------------------------------
+
+_SUMMARY = "both sides modified shared base content"
+_GOALS_HEAD = "GOALS (what each side did vs BASE):"
+
+
+def _directed_unit():
+    """The unit with its merge direction, as the extractor stamps it."""
+    return _unit().model_copy(update={
+        "structural_metadata": {"merge_direction": {"summary": _SUMMARY}}})
+
+
+def test_a_sandwiched_prompt_opens_with_what_each_side_did():
+    """The composer had an arm for a goals preamble and no caller ever
+    handed it one: a sandwiched run got the order swap alone. The preamble
+    is the side-intent summary — the merge direction's own words — derived
+    with the prompt's parts."""
+    base = pp.active_profile()
+    try:
+        pp.set_active_profile(pp.PromptProfile(
+            instruction_position=pp.InstructionPosition.SANDWICHED))
+        p = build_resolve_prompt(_directed_unit(), ResolveContextBuilder().build(
+            _directed_unit()))
+    finally:
+        pp.set_active_profile(base)
+    assert p.startswith(_GOALS_HEAD + "\n" + _SUMMARY + "\n"), p[:200]
+
+
+def test_no_direction_and_the_other_positions_carry_no_preamble():
+    """A unit without a merge direction has no goals to state: nothing is
+    invented to stand in. The bottom and top-heavy positions carry none —
+    their prompts are as they were."""
+    def _under(pos, unit):
+        pp.set_active_profile(pp.PromptProfile(instruction_position=pos))
+        return build_resolve_prompt(unit, ResolveContextBuilder().build(unit))
+
+    for pos in (pp.InstructionPosition.BOTTOM, pp.InstructionPosition.TOP_HEAVY):
+        assert _GOALS_HEAD not in _under(pos, _directed_unit()), pos
+    assert not _under(pp.InstructionPosition.SANDWICHED, _unit()).startswith(
+        _GOALS_HEAD)
+    # the preamble is all the goals add: what follows it is the sandwiched
+    # composition of the same parts without one
+    from capybase.resolution_engine import (
+        _compose_resolve_prompt, _resolve_prompt_parts)
+    profile = pp.PromptProfile(
+        instruction_position=pp.InstructionPosition.SANDWICHED)
+    unit = _directed_unit()
+    p = _resolve_prompt_parts(unit, ResolveContextBuilder().build(unit),
+                              profile=profile)
+    assert p["goals"] == _GOALS_HEAD + "\n" + _SUMMARY
+    without = _compose_resolve_prompt(
+        profile, intro=p["intro"], data=p["data"], contract=p["contract"],
+        rules=p["rules"])
+    assert _under(pp.InstructionPosition.SANDWICHED, unit) == (
+        p["goals"] + "\n" + without)
 
 
 # ---------------------------------------------------------------------------
