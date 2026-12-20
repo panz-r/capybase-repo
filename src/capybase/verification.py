@@ -693,10 +693,11 @@ class PreservationHeuristicValidator:
                 _fallen_exclusive_class = proof_class
                 if proof_class in ("DELETE_MODIFY", "STRUCTURAL_CODE"):
                     # Unsafe exclusive: the choice may violate branch intent.
-                    # Fall through to the additive-missing path (which will
-                    # flag the exclusive obligations and retry), rather than
-                    # auto-passing. This converts dangerous exclusive choices
-                    # back to escalation.
+                    # Not auto-passed. Nothing is additive here by
+                    # construction, so control goes past the additive-missing
+                    # path to the generic flag at the end of the check: a
+                    # failed warning carrying the class, which the hatch
+                    # declines on.
                     pass  # fall through to the warning below
                 else:
                     # Safe exclusive (SAFE_SCALAR or GENERIC_EXCLUSIVE):
