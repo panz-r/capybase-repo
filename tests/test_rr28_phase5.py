@@ -119,7 +119,10 @@ def test_rr28_19_target_probe_loop_rides_the_phase_wall(live_mod):
     # the source carries the check inside the target-probe loop
     src = Path(mod.__file__).read_text()
     i = src.find("target_probe = None")
-    j = src.find("for suffix in (\".lo\", \".o\")")
+    # the target loop: the family's registered per-file build where it has
+    # one, else the bare object target under both suffixes
+    j = src.find("for cmd in ((_object_gate,) if _object_gate")
+    assert 0 < i < j, "the target loop follows the probe"
     k = src.find("_TOOLCHAIN_PROBE_PHASE_WALL", j)
     assert 0 < j < k, "phase-wall check must sit in the target loop"
 

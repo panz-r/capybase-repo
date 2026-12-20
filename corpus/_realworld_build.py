@@ -56,6 +56,14 @@ from corpus._realworld_cargo import cleanup_orphan_worktrees
 # (no auto-discovery — too much build-system variety). Add entries as new C
 # repos enter the corpus. Empty/absent = the test skips that dataset's build
 # verdict (the gcc syntax floor still runs).
+#: The variables redis's build sets on its command line. The per-file build
+#: below sets the same ones: a narrowing of the registered command may drop
+#: its goal, never a variable it set.
+_REDIS_BUILD_VARIABLES = (
+    "CC='cc -std=gnu99 -fcommon -fwrapv -Wno-error=incompatible-pointer-types "
+    "-Wno-error=implicit-function-declaration -Wl,--no-as-needed' "
+    "CFLAGS='-std=gnu99 -fcommon -fwrapv -Wno-error=implicit-function-declaration' "
+    "MALLOC=libc FORCE_LIBC_MALLOC=yes")
 C_BUILD_COMMANDS: dict[str, str] = {
     # Sprint-26 C18 (era recovery): the CC wrapper fixes BOTH the -lm
     # link order (Ubuntu --as-needed drops libm placed before objects —
@@ -76,7 +84,7 @@ C_BUILD_COMMANDS: dict[str, str] = {
     # A tree of 2019 calls strcasecmp without naming it, as C89 let a tree
     # do; today's gcc takes that for an error in gnu99, and the flag gives
     # the era's warning back (redis-history-0022).
-    "redis-history": "make -j1 CC='cc -std=gnu99 -fcommon -fwrapv -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wl,--no-as-needed' CFLAGS='-std=gnu99 -fcommon -fwrapv -Wno-error=implicit-function-declaration' MALLOC=libc FORCE_LIBC_MALLOC=yes",
+    "redis-history": "make -j1 " + _REDIS_BUILD_VARIABLES,
     # jsonc: the era repos build with -Werror; modern gcc emits warnings the era
     # compilers did not (unused-value etc), promoting clean-era code to build
     # failures — a false era-positive. Verified: -Wno-error builds the era clean.
@@ -101,6 +109,31 @@ C_BUILD_COMMANDS: dict[str, str] = {
     # peak of 319 MB, no package installed and no network.
     "libgit2-history": "cmake --build build",
 }
+
+# The per-file form of a family's build: the registered command narrowed to
+# the conflict file's object, for the families whose Makefile has a rule for
+# it. sqlite names its objects (delete.lo, update.lo, ...) and needs no
+# variable; redis's objects take the registered command's, and the narrowing
+# sets every one of them. A bare `make aof.o` on a tree of 2011 builds the
+# vendored allocator the registered command opts out of (its Makefile makes
+# each server object depend on the allocator's library unless
+# FORCE_LIBC_MALLOC is yes), and that allocator of 2011 does not compile on
+# today's libc; the session's file gate, the harness's scoring build and the
+# era probe all read a tree whose registered build passes as one that does
+# not build (redis-history-0033, 2026-12-20). VERIFIED on that tree: with the
+# variables the object compiles, and without them the allocator stops at
+# sys/sysctl.h.
+C_BUILD_TARGET_COMMANDS: dict[str, str] = {
+    "sqlite-history": "make {stem}.lo",
+    "redis-history": "make -j1 " + _REDIS_BUILD_VARIABLES + " {stem}.o",
+}
+
+
+def c_build_target_command(dataset: str) -> str:
+    """The family's per-file build — its registered build narrowed to the
+    conflict file's object, with ``{stem}`` for the object's name. Empty for
+    a family that registers none: its build runs whole."""
+    return (C_BUILD_TARGET_COMMANDS.get(dataset) or "").strip()
 
 # Build timeout. C builds at a specific commit can be slow (a full sqlite
 # configure+make, a redis rebuild). Cap it so a hung build can't stall the suite

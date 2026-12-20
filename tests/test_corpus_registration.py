@@ -845,3 +845,26 @@ def test_redis_build_wraps_signed_overflow_and_keeps_an_era_warning():
     assert build.count("-fwrapv") == 2
     assert build.count("-Wno-error=implicit-function-declaration") == 2
     assert _B.clamp_build_jobs(build) == build
+
+
+def _shell_assignments(command: str) -> set[str]:
+    """The ``NAME=value`` words of a shell command, each whole."""
+    return {w for w in shlex.split(command) if "=" in w and not w.startswith("-")}
+
+
+def test_the_per_file_build_is_the_registered_build_narrowed():
+    """A family's per-file build is its registered build narrowed to the
+    conflict file's object. The narrowing drops the goal, never a variable
+    the registered command sets: a bare ``make aof.o`` on a tree of 2011
+    builds the vendored allocator the registered command opts out of, which
+    today's libc no longer compiles, and the harness read a tree whose
+    registered build passed — the oracle's included — as one that does not
+    build (redis-history-0033). Every family with a per-file build has a
+    registered build, the per-file command names the object's stem, and a
+    family without one has none."""
+    assert set(_B.C_BUILD_TARGET_COMMANDS) <= set(_B.C_BUILD_COMMANDS)
+    for family, target in _B.C_BUILD_TARGET_COMMANDS.items():
+        assert "{stem}" in target, family
+        assert _shell_assignments(_B.C_BUILD_COMMANDS[family]) \
+            <= _shell_assignments(target), family
+    assert _B.c_build_target_command("duckdb-history") == ""

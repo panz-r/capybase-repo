@@ -314,6 +314,51 @@ class TestRustGate:
         assert _M._era_cause_detail(r2) == "pristine_tree_does_not_build"
 
 
+class TestCTargetGate:
+    """The per-file build of a C family is its registered one at every
+    seat: the session's own gate, the harness's scoring build and the era
+    probe's object leg. A bare `make aof.o` on a tree of 2011 builds the
+    vendored allocator the registered command opts out of, which today's
+    libc no longer compiles — and the harness read a tree whose registered
+    build passed, the oracle's included, as one that does not build
+    (redis-history-0033)."""
+
+    @staticmethod
+    def _redis():
+        return _case(id="redis-history-0033", path="src/aof.c", language="c",
+                     dataset="redis-history")
+
+    def test_the_table_is_the_corpus_s(self):
+        from corpus import _realworld_build as _B
+        assert _M._C_BUILD_TARGETS == _B.C_BUILD_TARGET_COMMANDS
+
+    def test_the_scoring_gate_and_the_session_gate_run_it(self, monkeypatch):
+        from types import SimpleNamespace as NS
+        c = self._redis()
+        monkeypatch.setitem(_M._DETECTED_BUILD_CMD, c.id, "make -j1")
+        want = _M._C_BUILD_TARGETS["redis-history"].format(stem="aof")
+        assert _M._scoring_gate_command(c) == want
+        assert "FORCE_LIBC_MALLOC=yes" in want  # the registered command's opt-out
+        monkeypatch.setattr(_M, "_require_provider", lambda: NS())
+        monkeypatch.setattr(_M, "apply_to_config", lambda cfg, p: (cfg, None, {}))
+        cfg = _M._config_for(c, has_crate=False)
+        assert cfg.validation.cc_build_target_template \
+            == _M._C_BUILD_TARGETS["redis-history"]
+
+    def test_the_probe_s_object_leg_runs_it(self, tmp_path, monkeypatch):
+        repo = tmp_path / "r"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "aof.c").write_text("int aof_load(FILE *fp);\n")
+        monkeypatch.setitem(_M._DETECTED_BUILD_CMD, "redis-history-0033", "make -j1")
+        fake = _fake_gate([(0, "")])
+        monkeypatch.setattr(_M, "_run_shell_tree", fake)
+        probe = _M._toolchain_era_probe(repo, self._redis(), has_crate=False)
+        want = _M._C_BUILD_TARGETS["redis-history"].format(stem="aof")
+        assert probe["conflict_target_probe"]["cmd"] == want
+        # the three texts under the full gate, then the three under the object's
+        assert [x["cmd"] for x in fake.calls] == ["make -j1"] * 3 + [want] * 3
+
+
 class TestCensus:
     def test_census_classifies_toolchain(self, tmp_path, capsys):
         # Drive the REAL census classifier (nested in _print_census) with a

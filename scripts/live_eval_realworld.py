@@ -105,6 +105,7 @@ from capybase.provider_config import (  # noqa: E402
 from capybase.resolution_engine import ResolutionEngine  # noqa: E402
 from corpus._realworld_build import (  # noqa: E402
     C_BUILD_COMMANDS,
+    C_BUILD_TARGET_COMMANDS,
     C_PREPARE_COMMANDS,
     C_TEST_COMMANDS,
     C_TEST_OK,
@@ -2908,13 +2909,15 @@ def _require_provider() -> ResolvedProvider:
 #: pattern rule. This cuts in-session build verification from ~54s (full
 #: make) to ~2-5s (single object). Falls back to the full build when no
 #: target rule exists. json-c uses cmake (awkward per-object targets).
+#: The commands are the corpus's own (C_BUILD_TARGET_COMMANDS): each is the
+#: family's registered build narrowed to the object, and carries every
+#: variable that build sets — a bare `make aof.o` built the allocator of a
+#: 2011 tree the registered command opts out of, and read a tree whose
+#: registered build passes as one that does not build (redis-0033).
 #: Hoisted to module scope for _oracle_builds (D10): the GATE_UNAVAILABLE
 #: doctrine compares the oracle against the gate the resolver FACED —
 #: the targeted build, not the full tree build.
-_C_BUILD_TARGETS = {
-    "sqlite-history": "make {stem}.lo",
-    "redis-history": "make {stem}.o",
-}
+_C_BUILD_TARGETS = C_BUILD_TARGET_COMMANDS
 
 #: The session's build-gate budget, in seconds (2026-11-25). For the C and
 #: C++ families the session's gate is a build, and it ran under the
@@ -4026,8 +4029,18 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
     if (case.language in ("c", "cpp", "c++")
             and probes and all(p["rc"] == 0 for p in probes.values())):
         stem = Path(case.path).stem
+        # The object's gate is the one the resolver's file gate runs: the
+        # registered per-file build where the family has one, every variable
+        # of its registered build included (_c_builds' own narrowing). A
+        # bare `make x.o` is tried, both suffixes, only where none is
+        # registered: on its own it built the allocator of a 2011 tree that
+        # the registered command opts out of (redis-0033).
+        from capybase.verification import _template_build_command
+        _object_gate = _template_build_command(
+            _C_BUILD_TARGETS.get(case.dataset, ""), case.path) or ""
         try:
-            for suffix in (".lo", ".o"):
+            for cmd in ((_object_gate,) if _object_gate
+                        else (f"make {stem}.lo", f"make {stem}.o")):
                 # RR28-19: the target-probe loop rides the SAME phase
                 # clock the main loop enforces — it runs only after all
                 # three main probes passed, but unbounded in aggregate
@@ -4038,7 +4051,6 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                         "rc": None, "error": "probe phase wall exceeded",
                     }
                     break
-                cmd = f"make {stem}{suffix}"
                 _suffix_ok = True
                 for name, text in (
                         ("oracle", case.expected_resolved),

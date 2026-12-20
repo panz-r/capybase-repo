@@ -664,7 +664,12 @@ def test_c_builds_targets_the_conflict_tu_for_template_datasets(tmp_path):
     h._run_shell_tree = _cap
     try:
         assert h._c_builds(repo, case) is True
-        assert cmds == ["make config.o"]  # targeted, not the full command
+        # the registered per-file build — the registered command narrowed
+        # to the object, its variables included: a bare `make config.o`
+        # opts nothing out (redis-0033: the vendored allocator of 2011 on
+        # today's libc, where the registered build passes)
+        assert cmds == [h._C_BUILD_TARGETS["redis-history"].format(stem="config")]
+        assert "FORCE_LIBC_MALLOC=yes" in cmds[0]
         assert "redis-history-9999" not in h._C_BUILD_FALLBACK  # a rule existed
         # a TU the compiler rejects: False on the same targeted gate
         # (drop the stale .o first — same-millisecond writes can read as
