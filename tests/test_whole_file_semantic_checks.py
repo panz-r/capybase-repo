@@ -334,28 +334,33 @@ def test_the_pristine_side_seats_name_the_side_they_verify():
     the F1 gates (the tier-1 takeover's check, the compile-clean probe of
     both sides, the tier-2 ballot's check, the tier-2 micro-repair's
     re-verify of the side-derived patched whole), the phase-2 whole-side
-    fallback, the no-progress rescue's compiling-side probe and the
-    deletion-respect swap. Without the name the check measured the side
-    against the pre-conflict base and vetoed compiling sides. (The seats
-    that pass ``pristine_side_texts`` with the side itself need no name:
-    the check reads the membership.)"""
+    fallback and the no-progress rescue's compiling-side probe. Without
+    the name the check measured the side against the pre-conflict base
+    and vetoed compiling sides. (The seats that pass
+    ``pristine_side_texts`` with the side itself need no name: the check
+    reads the membership. The deletion-respect swap was this inventory's
+    seventh seat; it names its side among the pristine-side texts now —
+    that arms the repair exemption a pristine side is owed — and its
+    family lives in its own module; the seat is pinned there, below.)"""
     import ast
     import inspect
 
-    from capybase import orchestrator
+    from capybase import deletion_respect, orchestrator
+
+    def _verify_calls(module):
+        for node in ast.walk(ast.parse(inspect.getsource(module))):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "verify_file"):
+                yield ({k.arg: k.value for k in node.keywords},
+                       node.args[2] if len(node.args) > 2 else None)
 
     # the texts the seats verify as a pristine side, by the name they carry
     side_names = {"_f1_text", "_side_text", "_f2_text", "_np_st", "cur",
                   "_patched"}
     named = {}
-    for node in ast.walk(ast.parse(inspect.getsource(orchestrator))):
-        if not (isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "verify_file"):
-            continue
-        kws = {k.arg: k.value for k in node.keywords}
+    for kws, baseline in _verify_calls(orchestrator):
         whole = kws.get("whole_text")
-        baseline = node.args[2] if len(node.args) > 2 else None
         if (isinstance(whole, ast.Name) and whole.id in side_names
                 and baseline is not None
                 and "original_worktree_text" in ast.unparse(baseline)
@@ -371,8 +376,18 @@ def test_the_pristine_side_seats_name_the_side_they_verify():
         ("_patched", "units[0].original_worktree_text or _base_f1 or ''"),
         ("_side_text", "unit.original_worktree_text or _base_p2 or ''"),
         ("_np_st", "unit.original_worktree_text or _np_base or ''"),
-        ("cur", "units[0].original_worktree_text or base_text"),
     }, set(named)
+    # the deletion-respect swap, in its own module: the side it verifies
+    # is named among the pristine-side texts
+    swap = [(kws, baseline) for kws, baseline in
+            _verify_calls(deletion_respect)
+            if isinstance(kws.get("whole_text"), ast.Name)
+            and kws["whole_text"].id == "cur"]
+    assert len(swap) == 1, len(swap)
+    kws, baseline = swap[0]
+    assert "original_worktree_text" in ast.unparse(baseline)
+    assert ast.unparse(kws["whole_is_pristine_side"]) == "True"
+    assert ast.unparse(kws["pristine_side_texts"]) == "[cur]"
 
 
 def test_side_derived_micro_repair_whole_takes_the_pristine_exemption(
