@@ -3631,7 +3631,19 @@ def _find_decl_start(
         if nl < 0:
             nl = brace_idx
         line = src[cut:nl].strip()
-        is_comment = line.startswith("//") or line.startswith("/*") or line.startswith("*")
+        # A line is a comment line when its CODE is blank, and code is read
+        # on the mask, where a comment is spaces. A line that opens with a
+        # block comment and carries the signature after it has code: it is
+        # the declaration. Its newline lies past the brace, so a skip to
+        # that newline landed inside the declaration's own body — the span
+        # named the signature's line and the body began without it.
+        if masked is not None:
+            is_comment = not _sep_src[cut:nl].strip()
+        else:
+            is_comment = (
+                line.startswith("//") or line.startswith("/*")
+                or line.startswith("*")
+            )
         is_access_label = bool(
             re.fullmatch(r"(public|private|protected)\s*:", line)
         )

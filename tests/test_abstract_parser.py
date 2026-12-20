@@ -5015,6 +5015,31 @@ def test_r44_go_package_not_absorbed_into_first_decl_body():
     )
 
 
+def test_a_declaration_line_that_opens_with_a_block_comment_keeps_its_signature():
+    """A declaration whose line opens with a block comment and carries the
+    signature after it — ``/* entry */ void f(void) {`` — was taken for a
+    full comment line and skipped whole. The line's newline lies past the
+    brace, so the skip landed inside the function's body: the span named
+    the signature line and the body began without it, and everything that
+    reads the body saw a function with no declaration. A line is a comment
+    line when its code is blank; this one's is not."""
+    f = _by_name(_flat("/* entry */ void f(void) {\n    return 1;\n}\n", "c"), "f")
+    assert f is not None
+    assert f.body.startswith("/* entry */ void f(void) {"), repr(f.body)
+    assert f.span[0] == 0
+    # a method inside a class: the same line shape
+    foo = _by_name(
+        _flat("class A {\n    /* entry */ int foo() { return 2; }\n}\n", "java"),
+        "foo")
+    assert foo is not None
+    assert foo.body.startswith("/* entry */ int foo() {"), repr(foo.body)
+    # the comment on its own line is still skipped
+    f2 = _by_name(
+        _flat("/* entry */\nvoid f(void) {\n    return 1;\n}\n", "c"), "f")
+    assert f2.body.startswith("void f(void) {"), repr(f2.body)
+    assert f2.span[0] == 1
+
+
 def test_r44_go_type_alias_at_toplevel():
     """r44: a Go top-level type alias ``type Handler func(x int) error``
     (newline-terminated, no ``{``) should surface as a field."""
