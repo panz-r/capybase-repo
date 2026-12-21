@@ -12,6 +12,8 @@ import os
 import subprocess
 import time
 
+import pytest
+
 from capybase.git_backend import run_git_bytes
 
 from tests.conftest import git
@@ -193,3 +195,39 @@ def test_a_cut_stream_is_refused_as_the_text_runner_refuses_it(tmp_path,
     assert read_blob(str(repo), "HEAD", "big.c") is None
     assert read_blob(str(repo), "HEAD", "small.c") == small.encode()
     assert read_blob(str(repo), "HEAD", "spelled.c") == spelled.encode()
+
+
+def test_the_result_returning_git_runner_refuses_a_cut_stream_too(tmp_path,
+                                                                  monkeypatch):
+    """`GitBackend._run` answers with a result rather than raising. A
+    stream the capped reader cut must come back not ok and name the
+    cap, and a checked call must refuse, as the two byte runners do;
+    its bounded arm answered ok with the cut head. A short stream that
+    merely spells the marker still succeeds. The cap is lowered for the
+    test; the reader and the runner are the real ones."""
+    import capybase.process_hygiene as hygiene
+    from capybase.git_backend import GitBackend, GitError
+
+    monkeypatch.setattr(hygiene, "_CAPTURE_CAP_BYTES", 4096)
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    big = "".join(f"line {i}\n" for i in range(600))            # past the cap
+    spelled = "/* [... capture truncated, 99 bytes dropped] */\n"
+    for name, text in (("big.txt", big), ("spelled.txt", spelled)):
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, *_WHO, "commit", "-q", "-m", "two blobs")
+    gb = GitBackend(repo)
+
+    cut = gb._run(["show", "HEAD:big.txt"])
+    assert cut.ok is False, len(cut.stdout)
+    assert "capture cap" in cut.stderr
+    with pytest.raises(GitError, match="capture cap"):
+        gb._run(["show", "HEAD:big.txt"], check=True)
+    # the checked door that returns the stdout must not return the head
+    with pytest.raises(GitError, match="capture cap"):
+        gb._run_ok(["show", "HEAD:big.txt"])
+
+    fine = gb._run(["show", "HEAD:spelled.txt"])
+    assert fine.ok is True and fine.stdout == spelled

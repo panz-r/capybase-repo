@@ -401,6 +401,7 @@ class GitBackend:
             _out = None
         _err = subprocess.PIPE if (capture or stdout_devnull) else None
         _wall = self.timeout_seconds or None
+        _cut = False  # the wall arm: the capped reader cut the child's stdout
         try:
             if (
                 _wall is not None
@@ -415,7 +416,8 @@ class GitBackend:
                 # expiry maps to this arm's existing result form:
                 # rc -1, the decoded captured head (the 10 s drain is
                 # the runner's own), "git command timed out" + stderr.
-                from capybase.process_hygiene import _run_bounded
+                from capybase.process_hygiene import (
+                    _CAPTURE_CAP_BYTES, _TRUNCATION_MARKER, _run_bounded)
                 bounded, expired = _run_bounded(
                     cmd, timeout=_wall, cwd=None, env=full_env,
                     text=False, input=input_bytes, stdout=_out)
@@ -425,6 +427,17 @@ class GitBackend:
                     err_s = (raw_err or b"").decode("utf-8", errors="replace") if isinstance(raw_err, bytes) else (raw_err or "")
                     tail = f"git command timed out\n{err_s}".strip() if err_s else "git command timed out"
                     return GitResult(ok=False, returncode=-1, stdout=out_s, stderr=tail)
+                # the cut-stream gate run_git_bytes and _run_raw carry: the
+                # capped reader appends its marker only past the cap, so a
+                # cut stream is always longer than it — a head the reader
+                # cut is not the whole output and must not read as one. The
+                # tail refuses it (a checked call raises); a short stream
+                # whose text spells the marker reads as present.
+                _raw_out = bounded.stdout
+                _cut = bool(
+                    isinstance(_raw_out, bytes)
+                    and len(_raw_out) > _CAPTURE_CAP_BYTES
+                    and _TRUNCATION_MARKER.encode() in _raw_out)
                 proc = bounded
             elif input_bytes is not None:
                 proc = subprocess.run(
@@ -461,6 +474,10 @@ class GitBackend:
             stderr=proc.stderr.decode("utf-8", errors="replace")
             if proc.stderr is not None else "",
         )
+        if _cut:
+            res = GitResult(
+                ok=False, returncode=res.returncode, stdout=res.stdout,
+                stderr=f"git {args[0]} output exceeded the capture cap")
         if check:
             res.ensure_ok(what or args[0])
         return res
