@@ -8567,8 +8567,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         Emits a journal event + a completion-report line with the aggregate
         preservation ratio across the window. When ``session_coverage_slo`` is
         set (> 0) and the ratio falls below it, also emits an advisory (still
-        advisory only — observability, not enforcement, per the). No-op
-        when no coverage was measured (clean rebase, unsupported languages).
+        advisory only — observability, not enforcement: it never blocks the
+        rebase). No-op when no coverage was measured (clean rebase,
+        unsupported languages).
         """
         try:
             rollup = self._session_coverage_rollup()
@@ -15786,8 +15787,8 @@ attach_brief_advisory(prompt, _brief, _budget)
 
     def _originals_for(self, path: str) -> str | None:
         """The original (pre-conflict) file text for ``path``, or None."""
-        # The originals dict is stashed on the instance by _resolve_step's
-        # caller (the Phase-2 loop). Access it defensively.
+        # The originals dict is stashed on the instance by _resolve_step
+        # itself. Access it defensively.
         originals = getattr(self, "_step_originals", None)
         if isinstance(originals, dict):
             return originals.get(path)
