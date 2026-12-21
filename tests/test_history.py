@@ -109,7 +109,14 @@ def test_region_key_from_function_unit():
     assert rk.name == "def parse(self):"
     assert rk.start_line == 10 and rk.end_line == 20
     assert rk.structural_hash == "abc123"
-    assert "src/config.py" in rk.display()
+    # the coordinate is separated by " > " throughout; the docstring's
+    # old "::" was never emitted
+    assert rk.display() == "src/config.py > function > def parse(self):"
+
+
+def test_region_key_display_is_the_path_alone_when_nothing_else_is_known():
+    rk = region_key_from_unit(_unit(meta={}))
+    assert rk.display() == "src/config.py"
 
 
 def test_region_key_degrades_to_unknown_without_metadata():

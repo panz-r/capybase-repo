@@ -182,13 +182,13 @@ class RegionKey:
     structural_hash: str  # the outside-fingerprint; "" when unavailable
 
     def display(self) -> str:
-        """A compact ``path :: kind > name`` coordinate for reports/bundles."""
+        """A compact ``path > kind > name`` coordinate for reports/bundles."""
         parts = [self.path]
         if self.kind and self.kind != "unknown":
             parts.append(self.kind)
         if self.name:
             parts.append(self.name)
-        return " :: ".join(parts[:1]) + ((" > " + " > ".join(parts[1:])) if len(parts) > 1 else "")
+        return " > ".join(parts)
 
 
 def _safe_int(value: Any) -> int | None:
