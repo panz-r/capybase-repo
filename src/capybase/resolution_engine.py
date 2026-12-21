@@ -5740,7 +5740,12 @@ class ResolutionEngine:
             _nm_tag = "#nm" if _NM_MARKER in outline_prompt else ""
             _f_tag = "#f" if _factoring_active(unit) else ""
             pv = PROMPT_RESOLVE + _f_tag + _nm_tag + prof_tag
-            parts = _resolve_prompt_parts(unit, context, budget=_budget)
+            # the trim list must describe the prompt just built: the parts
+            # are derived once more for it, so they take the seed decision
+            # the prompt took — derived with the default they could report
+            # the seed's draft as dropped, for a prompt that never had it
+            parts = _resolve_prompt_parts(unit, context, budget=_budget,
+                                          near_miss=_seed_ok)
             prompt_trims = _halved_note + list(parts["trims"] or [])
             return outline_prompt, pv, prompt_trims
 

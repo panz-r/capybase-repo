@@ -221,6 +221,27 @@ def test_obligations_outlive_the_near_miss_in_trim_order():
     assert not any(t["section"] == "obligations" for t in trims)
 
 
+def test_the_reported_trims_describe_the_prompt_that_was_built():
+    """A fresh resolve that arrives with a candidate of the model's own
+    takes no seed, and the prompt is built without one. The trim list
+    was derived a second time for a prompt that would have taken the
+    seed: under a tight budget it reported the seed's draft as dropped,
+    a drop the built prompt never made, and judged every other section
+    against a budget the draft had eaten into."""
+    u = _unit()
+    u.structural_metadata["_deterministic_near_miss"]["text"] = "x = 1\n" * 500
+    engine = ResolutionEngine(ModelConfig(
+        context_window=1200, completion_reserve=100))
+    prompt, pv, trims = engine.build_attempt_prompt(
+        u, _ctx(), prev_candidate=_cand())
+    assert _NM_MARKER not in prompt and "#nm" not in pv
+    assert not [t for t in trims if t["section"] == "near_miss"]
+    # control: the same budget with no candidate of the model's own
+    # does take the seed, and its drop is reported
+    _prompt2, _pv2, trims2 = engine.build_attempt_prompt(u, _ctx())
+    assert any(t["section"] == "near_miss" for t in trims2)
+
+
 # ---------------------------------------------------------------------------
 # 6+8. Orchestrator: flag off = nothing; flag on = stashed + used
 # ---------------------------------------------------------------------------
