@@ -7115,18 +7115,32 @@ def _coordinate_names_file(message: str, at: int, unit_path: str) -> bool:
              or re.match(r"[A-Za-z]:/", before) is not None))
 
 
+#: The head of a compiler's inclusion note, or of a continuation line of
+#: one: it names a file and a line only to say which line pulls in the
+#: file the failure is really in.
+_INCLUSION_FRAME_RE = re.compile(r"\s*(?:In file included )?from\s")
+
+
 def own_file_line(message: str, unit_path: str) -> "int | None":
     """The line a ``file:line:col`` coordinate in ``message`` names, when
     the file is the unit's own; None when it names another file or carries
-    no coordinate. One-based, as the diagnostic writes it."""
+    no coordinate. One-based, as the diagnostic writes it.
+
+    An inclusion note locates nothing: the compiler can name the unit's
+    file there, for the line that pulls in the file the failure is in,
+    and the first coordinate naming the unit was taken as the failing
+    line. A coordinate on such a line is passed over for the next one
+    that names the unit."""
     message = message or ""
-    m = re.search(r":(\d+):\d+", message)
-    if not m:
-        return None
-    if not _coordinate_names_file(message, m.start(),
-                                  (unit_path or "").replace("\\", "/")):
-        return None
-    return int(m.group(1))
+    for m in re.finditer(r":(\d+):\d+", message):
+        if not _coordinate_names_file(message, m.start(),
+                                      (unit_path or "").replace("\\", "/")):
+            continue
+        if _INCLUSION_FRAME_RE.match(
+                message[message.rfind("\n", 0, m.start()) + 1:m.start()]):
+            continue
+        return int(m.group(1))
+    return None
 
 
 #: A name the compiler quotes: ‘X’, `X` or 'X'.

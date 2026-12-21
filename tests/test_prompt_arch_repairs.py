@@ -446,6 +446,36 @@ def test_the_units_path_from_the_tree_root_or_an_absolute_one_is_its_own_file():
         assert f"{21:5d}| l20" in p, named
 
 
+def test_an_inclusion_frame_s_line_is_not_the_failing_line():
+    """The compiler names the unit's file first in its inclusion note,
+    to say which of the file's lines pulls in the file the failure is
+    really in. The reader took the first coordinate that named the
+    unit's file, so the window opened on the include line and was
+    called the failing region. The compiler's other spelling of the
+    same note writes no column, and escaped by accident."""
+    from capybase.resolution_engine import own_file_line
+
+    clang = ("In file included from src/main.c:2:1:\n"
+             "In file included from ./inc/a.h:3:9:\n"
+             "src/main.c:80:5: error: use of undeclared identifier 'x'\n")
+    gcc = ("In file included from src/main.c:2,\n"
+           "                 from ./inc/a.h:3,\n"
+           "src/main.c:80:5: error: 'x' undeclared\n")
+    assert own_file_line(clang, "src/main.c") == 80
+    assert own_file_line(gcc, "src/main.c") == 80
+    p = build_shattered_repair_prompt(
+        _header_unit(path="src/main.c"), _fifty_lines(), [_fail(clang)])
+    nums = _snippet_nums(p)
+    # file line 80, less the block's first line 59: the candidate's line 21
+    assert nums and nums[0] == 13 and nums[-1] == 29, nums
+    assert f"{21:5d}| l20" in p
+    # a note whose frame is the unit's file and whose failure is not
+    # locates nothing in the unit, as a coordinate of another file
+    only = ("In file included from src/main.c:2:1:\n"
+            "inc/a.h:7:1: error: expected a declarator\n")
+    assert own_file_line(only, "src/main.c") is None
+
+
 def test_a_failure_that_names_no_line_does_not_call_the_middle_the_failing_region():
     """libuv-history-0082: no line of this file was named, and the window
     — the candidate's middle — was presented to the model as "the failing
