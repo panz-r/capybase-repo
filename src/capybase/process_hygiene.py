@@ -276,12 +276,17 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
     communicate ends it: the broken pipe closes the writer and
     the read runs on to the child's end of output, so the caller
     sees the child's own exit code."""
+    # read by name, once: a process object with no stream attributes at
+    # all (the test runner's fake, which answers the library's own
+    # read) has neither, and must reach the fallback below
+    _stdout = getattr(proc, "stdout", None)
+    _stderr = getattr(proc, "stderr", None)
     pipes = []
-    for _stream in (proc.stdout, proc.stderr):
+    for _stream in (_stdout, _stderr):
         try:
             _stream.fileno()
         except (AttributeError, ValueError, OSError):
-            continue        # a non-pipe slot (a fake, or DEVNULL)
+            continue        # no stream, or a non-pipe slot (DEVNULL)
         pipes.append(_stream)
     if not pipes:
         # non-pipe procs (the runner tests' fakes): the legacy
@@ -301,8 +306,8 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
                 timeout=_remaining if _remaining is not None else None)
         _empty = "" if text else b""
         return out or _empty, err or _empty
-    bufs = {proc.stdout: [], proc.stderr: []}
-    trunc = {proc.stdout: 0, proc.stderr: 0}
+    bufs = {_stdout: [], _stderr: []}
+    trunc = {_stdout: 0, _stderr: 0}
     feed = input
     if isinstance(feed, str):
         feed = feed.encode("utf-8")
@@ -366,8 +371,8 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
                 # on the floor (every wall-killed prepare lost the
                 # configure output that explains the wall).
                 raise subprocess.TimeoutExpired(
-                    cmd, timeout, output=_render(proc.stdout),
-                    stderr=_render(proc.stderr))
+                    cmd, timeout, output=_render(_stdout),
+                    stderr=_render(_stderr))
             for key, _mask in sel.select(
                     timeout=max(0.05, remaining)
                     if remaining is not None else None):
@@ -430,7 +435,7 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
                     trunc[stream] += len(chunk)
     if stdin_key is not None:
         _close_stdin()
-    return _render(proc.stdout), _render(proc.stderr)
+    return _render(_stdout), _render(_stderr)
 
 
 def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL,

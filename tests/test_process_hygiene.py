@@ -303,6 +303,25 @@ def test_the_capped_reader_caps_the_pipes_a_devnull_command_still_has(
     assert proc.stderr.strip() == "one warning"
 
 
+def test_the_reader_takes_the_library_read_for_a_process_without_streams():
+    """The reader's documented fallback: a process object that has no
+    output streams at all (the test runner's fake, which answers the
+    library's own read) takes that read. The streams were read by
+    attribute outside the guard, so such a process raised before it
+    could fall back, and seven of the test runner's own tests failed in
+    a full run of the suite."""
+    from capybase.process_hygiene import capped_communicate
+
+    class _Bare:
+        """No ``stdout`` and no ``stderr`` attribute, like the runner's fake."""
+
+        def communicate(self, timeout=None):
+            return "out", "err"
+
+    out, err = capped_communicate(_Bare(), ["x"], 5, None)
+    assert (out, err) == ("out", "err")
+
+
 def test_fed_child_that_exits_at_startup_returns_its_exit_code(tmp_path):
     """(fails pre-fix): the stdin feed had no arm for a closed pipe. A
     child that exits at startup (git refusing a non-repository cwd)
