@@ -53,6 +53,21 @@ class TestRR38_87LoadCountsSkips:
         assert len(store.load()) == 1
         assert store.unreadable == 0
 
+    def test_an_absent_file_resets_the_previous_tally(self, tmp_path):
+        """The tally is the LAST load's: once the file is gone, a load
+        that reads nothing must not keep reporting the skips of the
+        load before it."""
+        import json as _json
+        from capybase.experience import ExperienceStore
+        p = tmp_path / "experience.jsonl"
+        p.write_text(_json.dumps(self._good()) + "\n" + "{not json\n",
+                     encoding="utf-8")
+        store = ExperienceStore(p)
+        assert len(store.load()) == 1 and store.unreadable == 1
+        p.unlink()
+        assert store.load() == []
+        assert store.unreadable == 0
+
 
 class TestRR38_90StrictBooleanAgree:
     """RR38-90: the agreement channel takes strict booleans — the

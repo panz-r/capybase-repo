@@ -280,11 +280,12 @@ class ExperienceStore:
 
     def load(self) -> list[RepairExperience]:
         """Tolerant read: a corrupt line skips, never fails — and
-        the skip COUNTS (self.unreadable)."""
+        the skip COUNTS (self.unreadable). The tally is the last
+        load's: every load resets it, a load that reads nothing too."""
+        self.unreadable = 0
         if not self.path.exists():
             return []
         out: list[RepairExperience] = []
-        self.unreadable = 0
         # RR22-38: the read is raced (exists() then read_text() — a
         # concurrent rotation/sweep unlinks between them; the RR18-54
         # law every tolerant reader in this codebase carries).
