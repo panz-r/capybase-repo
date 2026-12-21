@@ -413,3 +413,25 @@ def test_rr24_55_enforce_never_binds_without_exercised_rungs():
     assert d2.decision is ENFORCE
     assert d2.enforcement_levels == (1, 2)
     assert EnforcementDecision.from_dict(d2.to_dict()) is not None
+
+
+def test_a_root_reached_under_two_spellings_is_scanned_once(tmp_path):
+    """The scan's dedupe keys the RESOLVED session directory, as the
+    cost and contribution folds do: a session reached through a
+    symlink alias and a '..'-spelled root is one journal. The decision
+    collapses the rows by subject either way; the unreadable census
+    is what a double scan lies about."""
+    from capybase.semantic_enforcement import shadow_rows_from_roots
+
+    tmp = tmp_path / "spellings"
+    rows = [_payload(f"a{i}", swm=(i % 10 == 0)) for i in range(40)]
+    garbled = json.dumps({
+        "event_type": "semantic_assurance_shadow",
+        "payload": {"subject": "", "normal_accepted": "yes"}})
+    _write_shadow_journal(tmp / "sub" / "s1" / "journal.jsonl", rows,
+                          extra_lines=[garbled, "{torn json"])
+    (tmp / "sublink").symlink_to(tmp / "sub")
+    got, unreadable = shadow_rows_from_roots(
+        [tmp / "sub", tmp / "sublink", tmp / "./sub/../sub"])
+    assert unreadable == 2, "one scan's census, not one per spelling"
+    assert len(got) == 40

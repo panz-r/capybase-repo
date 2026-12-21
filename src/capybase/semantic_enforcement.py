@@ -269,7 +269,15 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
                 # journal.jsonl is not a journal — the funnel's
                 # own guard, mirrored
                 continue
-            session_dir = journal.parent
+            # the RESOLVED directory, as the cost and contribution
+            # folds key it: a session reached through a symlink alias
+            # or a '..'-spelled root is ONE journal to this scan, not
+            # one per spelling (a second scan doubled the unreadable
+            # census and re-read every row)
+            try:
+                session_dir = journal.parent.resolve()
+            except OSError:
+                continue
             if session_dir in seen:
                 continue
             seen.add(session_dir)
