@@ -41,8 +41,8 @@ NON_DEFERABLE = frozenset({CommentClass.MACHINE, CommentClass.LEGAL, CommentClas
 @dataclass(frozen=True)
 class ClassifiedComment:
     """One comment region with its classification."""
-    start: int               # byte offset (inclusive)
-    end: int                 # byte offset (exclusive)
+    start: int               # character offset (inclusive)
+    end: int                 # character offset (exclusive)
     text: str                # the comment text (text[start:end])
     cls: CommentClass        # the classification
     trust: str = "normal"    # "high" | "normal" — selective-reveal candidacy (J1)

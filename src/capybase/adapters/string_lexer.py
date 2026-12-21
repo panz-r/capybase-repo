@@ -934,12 +934,14 @@ def mask_deferable_comments(
 def enumerate_comment_spans(
     text: str, lang: str | None = None
 ) -> list[tuple[int, int, str]]:
-    """Every comment region in ``text`` as ``(start_byte, end_byte_exclusive, text)``.
+    """Every comment region in ``text`` as ``(start, end, text)``, in
+    character offsets.
 
     Runs the canonical char-scan state machine to detect comment regions (``//``
-    line, ``/* */`` block for Family A; ``#`` line for Family B), tracking byte-
-    exact spans. Comments INSIDE string literals are NOT counted (the string
-    absorbs them). Rust nested block comments (``/* /* */ */``) are handled.
+    line, ``/* */`` block for Family A; ``#`` line for Family B), tracking
+    exact spans in character offsets. Comments INSIDE string literals are NOT
+    counted (the string absorbs them). Rust nested block comments
+    (``/* /* */ */``) are handled.
 
     This is the foundation for the deferred-comment-reconciliation system:
     classify → mask → reconcile. The spans align exactly with the original text
@@ -998,7 +1000,7 @@ def _walk_string_comment_states(
     # two spans in the ledger view while the mask blanked both lines).
     slash, hash_c, line_cont = comment_style_table(lang)
     st = _LexState()
-    comment_start: int | None = None  # byte offset where the current comment began
+    comment_start: int | None = None  # character offset where the comment began
     # Rust nested block-comment depth (/* /* */ */ is ONE comment). Family A
     # block comments nest in Rust but NOT in C/C++/JS. Track depth for Rust only.
     block_depth = 0
