@@ -1119,9 +1119,9 @@ def _restore_trailing_newline(merged: str | None, base: str, current: str, repla
     terminator cell before diffing (RR39-24: cells keep their own ``\\r`` — a
     CRLF region merges CRLF, unlike the splitlines() that silently rewrote
     every ending to LF), so a result rebuilt with ``"\\n".join`` loses the
-    trailing newline present in the sides. Restoring it (when base,
-    current, AND replayed all end with ``"\\n"`` and the merged result
-    doesn't) keeps the spliced output from joining its last line to the
+    trailing newline present in the sides. Restoring it (when the base
+    ends with a newline, or both sides do, and the merged result doesn't)
+    keeps the spliced output from joining its last line to the
     following conflict marker. ``_try_insertion_union`` keeps its own
     terminator cell and is unaffected, so it need not call this.
     """
