@@ -5878,8 +5878,11 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     # RR-N-22: THE FRAMING EMISSION LAW. The merged entity bodies
     # return inside the container's framing (header + close) only
     # when that framing sits in the REPLACED region — the lines the
-    # rule's text will overwrite (the refined hunk sides when diff3
-    # refinement recorded one, else the raw side texts). When the
+    # rule's text will overwrite: the hunk's three texts, BOTH SIDES AND
+    # THEIR BASE (the refined hunk's when diff3 refinement recorded one,
+    # else the raw side texts and the raw base). The base counts because
+    # the rule overwrites the hunk as a whole — a framing line held by
+    # the base alone is replaced as much as one a side holds. When the
     # framing sits in the KEPT region — the refined_placement flanks
     # the composition re-attaches around the rule text, or the file
     # above/below an inner marker span — re-emitting it duplicates
