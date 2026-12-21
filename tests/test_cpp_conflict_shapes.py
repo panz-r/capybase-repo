@@ -675,6 +675,34 @@ def test_rr55_20_trailer_scan_refusals():
         ["void b() {\n    y();\n}"], "cpp") == ["    // trailing note", "}"]
 
 
+def test_a_trailing_documentation_block_is_one_comment_for_the_scan():
+    """The fallback scan that recovers a trailer decided what a comment
+    line is by the language adapter's prefixes, where the rest of the
+    resolver reads its own map. The adapter's map has no star-space
+    continuation line, so a documentation block above the close brace
+    stopped the scan at its first such line and the trailer kept only
+    the block's last line: every line above it was left out of the
+    container. Comment bytes only, and no gate reads them, so the loss
+    was silent."""
+    from capybase.structural_resolver import _container_trailer
+    assert _container_trailer(
+        ["class C {", "    void base();", "    /**", "     * note",
+         "     */", "}"],
+        ["void added();"], "cpp") == [
+        "    /**", "     * note", "     */", "}"]
+    # the same block in Rust, whose adapter map is the one without the
+    # continuation line
+    assert _container_trailer(
+        ["pub trait T {", "    fn base();", "    /**", "     * note",
+         "     */", "}"],
+        ["fn added();"], "rust") == [
+        "    /**", "     * note", "     */", "}"]
+    # a star with no space is code in the brace family: the scan still stops
+    assert _container_trailer(
+        ["class C {", "    void base();", "    *p = 5;", "    // note", "}"],
+        ["void added();"], "cpp") == ["    // note", "}"]
+
+
 def test_the_trailer_locator_finds_the_close_past_trailing_blank_lines():
     """The preamble that decides whether to emit a container's trailer
     reads the close as the text's last NON-BLANK line; the locator that

@@ -6739,11 +6739,11 @@ def _container_trailer(
         # from the close brace through trailing comment/blank lines: a comment
         # line (per the language's comment markers) or a blank line is trailer;
         # the first non-comment, non-blank line is the last entity's close.
-        from capybase.adapters.language import adapter_for
-        try:
-            prefixes = adapter_for(language).comment_line_prefixes
-        except Exception:
-            prefixes = ("//",)
+        # The module's own marker map, as the lead run and the swallow
+        # guard read it: the adapter's has no star-space continuation
+        # line, and a documentation block above the close stopped the
+        # scan at its first one.
+        prefixes = _comment_line_prefixes(language)
         trailer_start = len(enc_lines) - 1  # the close brace line
         for idx in range(len(enc_lines) - 2, 0, -1):  # skip header (idx 0)
             stripped_ln = enc_lines[idx].strip()
