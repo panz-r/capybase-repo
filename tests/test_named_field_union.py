@@ -618,3 +618,32 @@ def test_review_pass_formfed_comments_stay_index_aligned():
     out3 = text3[:s3] + r3 + text3[e3:]
     assert out3 == ("pub struct Config {\r\n    pub a: u64,\r\n"
                     "    pub b: u32,\r\n}\r\n")
+
+
+def test_a_field_commented_out_inside_the_live_struct_is_no_collision():
+    """The header hunt reads the masked text, where a commented-out
+    header is dead code. The collision scan inside the found struct read
+    the plain lines, so a field-shaped line inside a block comment in
+    the live struct counted as the field being present and the union
+    declined. Reproduced through the real union before the fix: the
+    struct holding only the commented copy answered exactly as the
+    struct holding the field."""
+    other = ("pub struct Config {\n    pub a: u32,\n"
+             "    pub retries: u64,\n}\n")
+    commented = ("pub struct Config {\n    pub a: u32,\n    /*\n"
+                 "    pub retries: u64,\n    */\n}\n")
+    r = propose_named_field_union(
+        commented, [_ob("    pub retries: u64,")], other_side_text=other)
+    assert r.status == STATUS_APPLIED, r.status
+    # the comment is untouched and the field lands in the live struct
+    assert r.text == (
+        "pub struct Config {\n    pub a: u32,\n    /*\n"
+        "    pub retries: u64,\n    */\n"
+        "    pub retries: u64,\n}\n")
+    # the honest collision: the field alive in the struct still declines
+    live = ("pub struct Config {\n    pub a: u32,\n"
+            "    pub retries: u32,\n}\n")
+    r2 = propose_named_field_union(
+        live, [_ob("    pub retries: u64,")], other_side_text=other)
+    assert r2.status == STATUS_NOT_APPLICABLE
+    assert r2.text == live

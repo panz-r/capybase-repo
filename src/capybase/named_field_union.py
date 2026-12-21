@@ -297,9 +297,12 @@ def _field_codec():
                 # codec is not; decline.
                 return None
             # SCOPE-QUALIFIED collision (claim 3): the name must not
-            # exist in THIS struct — not anywhere in the file.
+            # exist in THIS struct — not anywhere in the file. Read on
+            # the MASK, like the header hunt above: a field-shaped line
+            # inside a block comment is commented-out code, not a field
+            # the struct holds, and reading it raw declined the union.
             for k in range(header_idx + 1, close_line):
-                if _field_name(cand_lines_plain[k]) == field_name:
+                if _field_name(cand_masked[k]) == field_name:
                     return None
             # Detect indentation from existing fields.
             indent = ""
