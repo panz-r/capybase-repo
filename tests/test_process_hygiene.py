@@ -271,6 +271,38 @@ def test_the_capped_reader_closes_its_selector_when_the_wall_fires(monkeypatch, 
     assert closed == made
 
 
+def test_the_capped_reader_caps_the_pipes_a_devnull_command_still_has(
+        monkeypatch, tmp_path):
+    """A command whose stdout is discarded keeps its stderr on a pipe.
+    The reader turned back to the library's unbounded read as soon as
+    one stream was not a pipe, so that stderr had no cap: a child
+    writing a firehose of diagnostics grew the parent without limit
+    until the wall fired. The capped loop must run for the streams that
+    are pipes, and the discarded stream must come back empty. The cap
+    is lowered for the test; the runner and the reader are the real
+    ones."""
+    import subprocess
+
+    import capybase.process_hygiene as hygiene
+    from capybase.process_hygiene import _TRUNCATION_MARKER, _run_bounded
+
+    monkeypatch.setattr(hygiene, "_CAPTURE_CAP_BYTES", 4096)
+    firehose = " ".join(["warn"] * 2000)       # 10 KB, on one line
+    proc, expired = _run_bounded(
+        ["/bin/sh", "-c", f"echo done; echo {firehose} >&2; echo more >&2"],
+        timeout=60, cwd=str(tmp_path), stdout=subprocess.DEVNULL)
+    assert not expired and proc.returncode == 0
+    assert proc.stdout == ""
+    assert _TRUNCATION_MARKER in proc.stderr
+    assert len(proc.stderr) < 4096 + 200, len(proc.stderr)
+    # a short stderr under the same discarded stdout is read whole
+    proc, expired = _run_bounded(
+        ["/bin/sh", "-c", "echo done; echo 'one warning' >&2"],
+        timeout=60, cwd=str(tmp_path), stdout=subprocess.DEVNULL)
+    assert not expired and proc.stdout == ""
+    assert proc.stderr.strip() == "one warning"
+
+
 def test_fed_child_that_exits_at_startup_returns_its_exit_code(tmp_path):
     """(fails pre-fix): the stdin feed had no arm for a closed pipe. A
     child that exits at startup (git refusing a non-repository cwd)

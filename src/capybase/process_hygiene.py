@@ -276,13 +276,18 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
     communicate ends it: the broken pipe closes the writer and
     the read runs on to the child's end of output, so the caller
     sees the child's own exit code."""
-    try:
-        proc.stdout.fileno()
-        proc.stderr.fileno()
-    except (AttributeError, ValueError, OSError):
-        # non-pipe procs (the runner tests' fakes, or a DEVNULL
-        # slot): the legacy bounded-timeout communicate path — the
-        # capture caps apply only to real pipes.
+    pipes = []
+    for _stream in (proc.stdout, proc.stderr):
+        try:
+            _stream.fileno()
+        except (AttributeError, ValueError, OSError):
+            continue        # a non-pipe slot (a fake, or DEVNULL)
+        pipes.append(_stream)
+    if not pipes:
+        # non-pipe procs (the runner tests' fakes): the legacy
+        # bounded-timeout communicate path. ONE real pipe is enough to
+        # take the capped loop — a DEVNULL stdout demoted a child whose
+        # stderr was a pipe to the library's unbounded read.
         _remaining = (None if deadline is None
                       else deadline - time.monotonic())
         if _remaining is not None and _remaining <= 0:
@@ -338,8 +343,8 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
     # allocates little between two collections held one descriptor per call
     # open at once.
     with selectors.DefaultSelector() as sel:
-        sel.register(proc.stdout, selectors.EVENT_READ)
-        sel.register(proc.stderr, selectors.EVENT_READ)
+        for _stream in pipes:
+            sel.register(_stream, selectors.EVENT_READ)
         stdin_key = None
         if feed is not None:
             try:
@@ -347,7 +352,7 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
                 stdin_key = sel.register(proc.stdin, selectors.EVENT_WRITE)
             except (AttributeError, ValueError, OSError):
                 stdin_key = None
-        open_streams = 2
+        open_streams = len(pipes)
         while open_streams:
             remaining = (None if deadline is None
                          else deadline - time.monotonic())
@@ -447,8 +452,8 @@ def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL,
     _run_shell_tree reads): each stream is held at _CAPTURE_CAP_BYTES
     and the overflow DISCARDED, so a firehose child cannot grow the
     parent past the cap while the wall runs. ``stdout`` passes
-    through (the git backend's stdout_devnull wall arm keeps its
-    DEVNULL; the reader's legacy path covers it)."""
+    through: under a DEVNULL stdout the reader caps the stderr pipe
+    alone (a stream that is not a pipe is not registered)."""
     proc = subprocess.Popen(
         argv, stdout=stdout, stderr=subprocess.PIPE,
         text=text, start_new_session=True, cwd=cwd,
