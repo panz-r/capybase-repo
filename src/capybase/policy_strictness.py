@@ -173,9 +173,11 @@ class StrictnessPolicy:
         import math as _math
         _raw = getattr(candidate, "self_reported_confidence", 0.0)
         conf = float(_raw) if (isinstance(_raw, (int, float))
+                               and not isinstance(_raw, bool)
                                and _math.isfinite(_raw)) else 0.0
         _floor = (float(self.min_confidence)
                   if (isinstance(self.min_confidence, (int, float))
+                      and not isinstance(self.min_confidence, bool)
                       and _math.isfinite(self.min_confidence))
                   else 0.6)
         if conf < _floor:
@@ -254,7 +256,8 @@ def _deterministic_confidence(
     # 2. Intent coverage > 0.9
     cur_ratio = feats.get("current_preservation_ratio")
     rep_ratio = feats.get("replayed_preservation_ratio")
-    ratios = [r for r in (cur_ratio, rep_ratio) if isinstance(r, (int, float))]
+    ratios = [r for r in (cur_ratio, rep_ratio)
+              if isinstance(r, (int, float)) and not isinstance(r, bool)]
     if ratios and min(ratios) > 0.9:
         score += 0.3
     elif not ratios:

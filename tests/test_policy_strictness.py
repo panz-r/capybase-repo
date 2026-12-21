@@ -349,3 +349,45 @@ def test_rr25_02_needs_human_blocks_and_exact_deletion_earns_credit():
         prompt_version="v", resolved_text="x = 1\n",
         self_reported_confidence=0.1, provenance="plain_llm"),
         val) == (True, "")
+
+
+def test_a_bool_is_not_a_measurement_at_the_three_numeric_intakes():
+    """A bool is an int in Python; the policy's numeric intakes read it
+    as a number where every sibling wall refuses it by name. A True
+    self-report would clear the confidence floor, a True configured
+    floor would read as 1.0, and a True ratio would count as full
+    preservation. The candidate model coerces a bool to a float when it
+    validates one, so no producer that builds a candidate through the
+    model reaches the seat with a bool; the pin hands the policy a
+    candidate that carries one, as the non-finite confidence pin does."""
+    from types import SimpleNamespace as NS
+
+    from capybase.policy_strictness import _deterministic_confidence
+
+    unit, good = _unit(), _cand()
+    # 1. a True self-report reads as no report (0.0) -> under the floor
+    ok, reason = StrictnessPolicy(mode="unattended").should_accept(
+        unit, NS(resolved_text=good.resolved_text,
+                 self_reported_confidence=True), _validation())
+    assert ok is False
+    assert "confidence 0.00 < floor 0.60" in reason
+    # 2. min_confidence=True reads as the 0.6 default, not as a floor
+    # of 1.0
+    ok, reason = StrictnessPolicy(
+        mode="unattended", min_confidence=True).should_accept(
+            unit, _cand(confidence=0.5), _validation())
+    assert ok is False and "floor 0.60" in reason
+    # 3. a True preservation ratio is no measurement: it scores as no
+    # ratio at all, where two real 1.0 ratios score as full preservation
+    plain = _deterministic_confidence(unit, good, _validation())
+
+    def _det(**ratios):
+        return _deterministic_confidence(
+            unit, good, _validation(features=ratios))
+
+    both = {"current_preservation_ratio": None,
+            "replayed_preservation_ratio": None}
+    assert _det(**{**both, "current_preservation_ratio": True,
+                   "replayed_preservation_ratio": True}) == plain
+    assert _det(**{**both, "current_preservation_ratio": 1.0,
+                   "replayed_preservation_ratio": 1.0}) > plain
