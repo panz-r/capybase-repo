@@ -303,6 +303,38 @@ def test_r102a_return_type_plus_a_return_statement_edit_declines():
     assert any(d[0] == "token_disjoint_signature_coupled" for d in declines)
 
 
+def test_a_line_expansion_decline_is_written_to_the_census_channel():
+    """One side turned a one-line declaration into four lines while the
+    other edited a different token on it. The edits are disjoint by
+    index, so the collision and coupling guards stand down; the
+    line-expansion guard is the one that declines, and it alone wrote
+    nothing to the channel (parent-RED: declines=[])."""
+    declines: list = []
+    out = _try_token_disjoint(
+        "int a = 1;\n", "int a = (1\n+ 1\n+ 1\n+ 1);\n", "long a = 1;\n",
+        declines=declines)
+    assert out is None
+    assert [d[0] for d in declines] == ["token_disjoint_line_expansion"]
+    payload = declines[0][1]
+    assert payload["rule"] == "token_disjoint"
+    assert payload["rewriter"] == "current"
+    assert (payload["base_lines"], payload["current_lines"],
+            payload["replayed_lines"]) == (1, 4, 1)
+    # the mirrored shape: the other side is the rewrite
+    declines = []
+    assert _try_token_disjoint(
+        "int a = 1;\n", "long a = 1;\n", "int a = (1\n+ 1\n+ 1\n+ 1);\n",
+        declines=declines) is None
+    assert [d[0] for d in declines] == ["token_disjoint_line_expansion"]
+    assert declines[0][1]["rewriter"] == "replayed"
+    # a token edit on both sides, no rewrite: composed, nothing declined
+    declines = []
+    assert _try_token_disjoint("int a = 1;\n", "long a = 1;\n",
+                               "int a = 2;\n", declines=declines) == \
+        "long a = 2;\n"
+    assert declines == []
+
+
 def test_r102a_the_fragment_superset_insertion_shape_is_untouched():
     """A pinned ORACLE merge's shape, re-created: a WHOLE parameter line
     inserted on one side + the return type changed on the other, in a

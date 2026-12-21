@@ -2129,7 +2129,17 @@ def _try_token_disjoint(base: str, current: str, replayed: str,
             (_cur_expansion > 2.0 and _rep_expansion <= 1.5)
             or (_rep_expansion > 2.0 and _cur_expansion <= 1.5)
         ):
-            return None  # one side rewrote — not safe for token_disjoint
+            # one side rewrote — not safe for token_disjoint; the decline
+            # reaches the census channel like the two guards above it
+            if declines is not None:
+                declines.append((
+                    "token_disjoint_line_expansion",
+                    {"rule": "token_disjoint",
+                     "rewriter": ("current" if _cur_expansion > 2.0
+                                  else "replayed"),
+                     "base_lines": _base_nb, "current_lines": _cur_nb,
+                     "replayed_lines": _rep_nb}))
+            return None
     return result_text
 
 
