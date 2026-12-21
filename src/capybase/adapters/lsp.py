@@ -507,9 +507,9 @@ def _first_error_line(stderr: str) -> str:
 def _parse_rust_analyzer_output(stdout: str, tmp_path: str) -> list[Diagnostic]:
     """Parse ``rust-analyzer diagnostics`` text output.
 
-    The CLI emits lines like ``<file>:<line>:<col> <severity>: <message>``.
-    This is a best-effort parse; the cargo JSON path is preferred when
-    available.
+    The CLI emits lines like ``<file>:<line>:<col>: <severity>: <message>``
+    — a colon after the column, before the severity. This is a best-effort
+    parse; the cargo JSON path is preferred when available.
     """
     diags: list[Diagnostic] = []
     # Verdict-gate readers split on "\n" ONLY (the cargo reader's law):
@@ -531,7 +531,7 @@ def _parse_rust_analyzer_output(stdout: str, tmp_path: str) -> list[Diagnostic]:
             ln, col = 0, 0
         msg_part = rest[3].strip()
         # RR37-05: severity is POSITIONAL (the docstring's own grammar:
-        # ``<file>:<line>:<col> <severity>: <message>``) — the old
+        # ``<file>:<line>:<col>: <severity>: <message>``) — the old
         # substring find promoted a warning saying "error-prone" to an
         # error and truncated its text at the match.
         severity = "warning"
