@@ -160,6 +160,23 @@ def test_nested_path_in_replayed_sequence(repo: Path):
     assert "src/sub/mod/deep.py" in seq[0]["touched_files"]
 
 
+def test_a_body_carrying_tabs_is_read_whole(repo: Path):
+    """The sequence's log format separates the hash, the parents, the
+    subject and the body with tab characters, and a commit body may hold
+    tabs of its own. The parser took the fourth field as the whole body
+    and dropped everything after the body's first tab. The commit is
+    real and so is the log; the body is a table row."""
+    base = _commit(repo, "base", {"f.py": "x\n"})
+    body = "left\tmiddle\tright"
+    git(repo, "commit", "-q", "--allow-empty", "-m", "a table row",
+        "-m", body)
+    seq = GitBackend(repo).replayed_commit_sequence(
+        base, git(repo, "rev-parse", "HEAD").stdout.strip())
+    assert len(seq) == 1
+    assert seq[0]["subject"] == "a table row"
+    assert seq[0]["body_summary"] == "left middle right"
+
+
 def test_commit_patch_recursive_for_nested_paths(repo: Path):
     """commit_patch uses recursive (-r) diff output, so a nested file's patch
     is included (not just top-level dirs)."""

@@ -1607,7 +1607,10 @@ class GitBackend:
             if len(fields) < 4 or not _is_oid(fields[0]):
                 i += 1
                 continue
-            oid, parent_oid, subject, body = fields[0], fields[1], fields[2], fields[3]
+            # the body is everything past the third separator: it may hold
+            # tabs of its own, and the fourth field alone cut it at the first
+            oid, parent_oid, subject = fields[0], fields[1], fields[2]
+            body = "\t".join(fields[3:])
             touched: list[str] = []
             diffstat: dict[str, int] = {}
             i += 1
