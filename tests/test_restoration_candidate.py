@@ -330,6 +330,30 @@ def test_a_replaced_unit_is_not_asked_about_at_the_file_gate(tmp_path):
     assert _at_the_file_gate(orch, result) is None and events == []
 
 
+def test_a_spanless_unit_in_the_file_s_pairs_is_left_out_of_the_splice(
+        tmp_path):
+    """The file's standing pairs can hold a whole-file unit, which has no
+    marker span and nothing to compose in the marker text. The run loop's
+    answer line leaves such a pair out. The file gate's seat composed it,
+    the splicer raised on the missing span, and the answer declined with
+    the raise for its reason instead of being judged."""
+    orch, result, events = _line(tmp_path)
+    ou, = result.outcomes
+    spanless = _unit("f:wf").model_copy(
+        update={"marker_span": None, "unit_kind": "whole_file"})
+    pairs = [(ou.unit, ou.accepted), (spanless, _candidate(_CURRENT, "f:wf"))]
+    got = orch._answer_line_at_file_gate(result, "f.cpp", pairs, _BASE)
+    assert got is not None, _events_of(events, "answer_line_declined")
+    landed, buffer, spans, val = got
+    # the file's pairs: the restored unit's re-pointed to its answer,
+    # the whole-file unit's as it stands
+    assert landed[0] == (ou.unit, ou.accepted)
+    assert ou.accepted.resolved_text == _ANSWER
+    assert landed[1] == pairs[1]
+    assert (buffer, spans) == (_ANSWER, [((0, 3), _ANSWER)])
+    assert _events_of(events, "answer_line_declined") == []
+
+
 def test_the_answer_line_holds_at_the_file_gates_last_door_too():
     """The wiring: the seat is asked once, at the file gate's escalation
     exit — after the ship gate's final probe re-judged the shipped buffer

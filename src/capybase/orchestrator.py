@@ -5977,7 +5977,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             (unit.marker_span,
              answers[unit.unit_id].resolved_text
              if unit.unit_id in answers else cand.resolved_text)
-            for unit, cand in accepted]
+            for unit, cand in accepted
+            # a whole-file unit has no marker span to compose in: left
+            # out, as the run loop's line leaves it out
+            if unit.marker_span is not None]
         target = Path(str(self.git.repo)) / path
         try:
             entered = CandidateFile(self, target)
