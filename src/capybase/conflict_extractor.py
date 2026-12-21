@@ -2101,9 +2101,10 @@ def compute_severity(unit: "ConflictUnit") -> str:
     - **Both sides changed the SAME lines** (real conflict): a genuine
       both-modified overlap is harder than a disjoint-edits case.
 
-    "high" = large AND touches a definition; "low" = small with no same-line
-    overlap; otherwise "medium". These are hand-sensible defaults; the goal is a
-    stable pre-resolution triage signal, not a precise oracle.
+    "high" = large AND touches a definition, or large with a same-line
+    overlap; "low" = at most 6 lines, touching no definition, with no
+    same-line overlap; otherwise "medium". These are hand-sensible defaults;
+    the goal is a stable pre-resolution triage signal, not a precise oracle.
     """
     # RR39-43: the hunk grain — the whole-file base for marker units
     # made _same_line_overlap structurally constant-True (every base
