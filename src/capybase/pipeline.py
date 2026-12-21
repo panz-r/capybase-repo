@@ -38,11 +38,14 @@ from capybase.routing_features import POST_CANDIDATE as _POST_CANDIDATE
 
 
 # ---------------------------------------------------------------------------
-# Stages: the ordered sequence of the failure path
+# Stages: the points of the failure path a mechanism can register for.
+# Nothing reads the enum's order; the caller sequences the stages.
 # ---------------------------------------------------------------------------
 
 class Stage(enum.Enum):
-    """Ordered pipeline stages. Mechanisms register for one or more."""
+    """The pipeline stages. Mechanisms register for one or more; the
+    enum carries no order (the caller sequences the stages, as the
+    Pipeline class states)."""
 
     # Initial resolution: before any model call
     PRE_RESOLVE = "pre_resolve"
