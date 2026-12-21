@@ -306,8 +306,12 @@ def _try_include_local_dedup(
                                      errors="replace")
         except OSError:
             continue  # not in this tree — not ours to adjudicate
-        # the def regex per header line (a body or a bare decl both count
-        # — the header is the DECLARATION home either way)
+        # the definition regex per header line: a name the header DEFINES
+        # (a body follows) counts. A bare forward declaration in the
+        # header does not — it only names what the buffer goes on to
+        # define, so the two do not collide and the include stays. The
+        # conservative reading: a header is dropped only for a name it
+        # defines itself.
         hdr_names = set()
         for ln2 in hdr_text.split("\n"):
             mm = _rx_def.match(ln2)
