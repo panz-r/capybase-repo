@@ -57,7 +57,7 @@ def _failure_messages(failures) -> str:
     decisions.py for the same reason)."""
     return "\n".join(
         getattr(f, "message", "") or str(f) for f in (failures or []))
-from capybase.diagnostic_text import _FIXIT_RE, _count_gcc_errors, _fixit_slice_bounds, _python_seam_delimiter_variants, _unescape_fixit_text
+from capybase.diagnostic_text import _FIXIT_RE, _count_gcc_errors, _fixit_char_bounds, _python_seam_delimiter_variants, _unescape_fixit_text
 from capybase.edit_patterns import (
     _code_tokens, _is_statement_line, _same_statement_head,
 )
@@ -931,7 +931,8 @@ def _try_gcc_fixit_repair(
         # (multi-line fix-its are rare and complex to apply safely).
         if sl != el:
             continue
-        col_start, col_end = _fixit_slice_bounds(sc, ec)
+        # the hint's columns are bytes; the slice below is characters
+        col_start, col_end = _fixit_char_bounds(line, sc, ec)
         # S28-279: an unescaped fix-it may still carry REAL newlines (a
         # multi-line insertion, e.g. gcc's missing-include hints). Splice
         # the first line in place and insert the remainder as new lines;

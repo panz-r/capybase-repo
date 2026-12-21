@@ -10,6 +10,8 @@ monkeypatch seams that resolve through orchestrator's globals).
 
 from __future__ import annotations
 
+import bisect
+
 from capybase.context_builder import _parse_failure_line
 import re
 
@@ -735,6 +737,32 @@ def _fixit_slice_bounds(sc: int, ec: int) -> tuple[int, int]:
     col_start = max(0, sc - 1)
     col_end = col_start if ec < sc else max(0, ec - 1)
     return col_start, col_end
+
+
+def _fixit_char_bounds(line: str, sc: int, ec: int) -> tuple[int, int]:
+    """The same slice bounds, in the CHARACTERS of ``line``.
+
+    gcc's columns count BYTES: the fix-it pass compiles under
+    ``LC_ALL=C``, and a non-ASCII character is two to four of them
+    (measured on the compiler — one two-byte character left of a hint
+    raises its start column by one, three raise it by three). The
+    slice that applies the hint indexes a str, where that character is
+    one. Taken straight, the bounds cut to the right of the hint by the
+    number of extra bytes: the suggested repair landed in the wrong
+    place on every line carrying a multibyte character before it. An
+    ASCII line needs no map; a column inside a multibyte character (the
+    compiler does not emit one) reads as the boundary after it.
+    """
+    col_start, col_end = _fixit_slice_bounds(sc, ec)
+    if line.isascii():
+        return col_start, col_end
+    # the byte offset of every character start; a lone surrogate is the
+    # one raw byte it carries (surrogateescape), as the compiler saw it
+    offsets = [0]
+    for ch in line:
+        offsets.append(offsets[-1] + len(ch.encode("utf-8", "surrogateescape")))
+    return (bisect.bisect_left(offsets, col_start),
+            bisect.bisect_left(offsets, col_end))
 
 def _failure_lines_out_of_span(
     failures: list,

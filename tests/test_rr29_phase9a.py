@@ -69,6 +69,36 @@ def test_rr29_43_gcc_insertion_fixit_splices_exactly():
     assert line[:cs3] + "x" + line[ce3:] == "    a = x"
 
 
+def test_a_fixit_column_counts_bytes_and_the_slice_counts_characters():
+    """gcc's fix-it columns count bytes; the slice that applies the
+    hint indexes characters. Every column below is one the compiler
+    printed for that line under LC_ALL=C: with one two-byte character
+    left of the hint the start column is one past the hint's character
+    column, with three it is three past, and a lone non-UTF-8 byte
+    carried as a surrogate is one of each. The bounds for a line carry
+    the byte columns across to that line's own characters."""
+    from capybase.diagnostic_text import (
+        _fixit_char_bounds, _fixit_slice_bounds)
+
+    line = "int f(void) { /* é */ return fooo; }"
+    cs, ce = _fixit_char_bounds(line, 31, 35)        # {2:31-2:35}:"foo"
+    assert line[:cs] + "foo" + line[ce:] == \
+        "int f(void) { /* é */ return foo; }"
+    carrier = "int f(void) { /* \udce9 */ return fooo; }"
+    cs, ce = _fixit_char_bounds(carrier, 30, 34)     # {2:30-2:34}:"foo"
+    assert carrier[:cs] + "foo" + carrier[ce:] == \
+        "int f(void) { /* \udce9 */ return foo; }"
+    # an insertion, in gcc's start = end + 1 encoding, after three
+    wide = "    int x; /* ééé */ x 1;"               # {2:26-2:26}:";"
+    cs, ce = _fixit_char_bounds(wide, 26, 26)
+    assert wide[:cs] + ";" + wide[ce:] == "    int x; /* ééé */ x; 1;"
+    # an ASCII line: the character bounds are the byte bounds
+    assert _fixit_char_bounds("    a = b", 11, 10) == \
+        _fixit_slice_bounds(11, 10)
+    assert _fixit_char_bounds("    a = b", 9, 10) == \
+        _fixit_slice_bounds(9, 10)
+
+
 def test_rr29_44_type_remover_declines_forward_declarations():
     """RR29-44 (fails pre-fix): `struct Peer;` matched the type-start
     regex; the brace scan never opened and swallowed the next

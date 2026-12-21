@@ -57,6 +57,39 @@ def test_gcc_fixit_second_write_roundtrips_surrogateescape_carriers():
     assert "\udce9" in out[0][1].resolved_text
 
 
+@pytest.mark.skipif(not GCC, reason="gcc not installed")
+def test_gcc_fixit_columns_are_bytes_on_a_multibyte_line():
+    """gcc's fix-it columns count bytes, and the run compiles under
+    LC_ALL=C; the applier slices the line as characters. One two-byte
+    character left of the hint shifted the splice one character right:
+    the suggested repair was cut into a line that no longer compiled,
+    and the re-gate refused it. The hint must land where gcc put it."""
+    src = (
+        "int foo = 1;\n"
+        "int f(void) { /* é */ return fooo; }\n"
+    )
+    unit = _wf_unit("src/a.c", "c", src, src)
+    cand = _cand(unit, src)
+    failures = [SimpleNamespace(
+        message="src/a.c:2:30: error: 'fooo' undeclared (first use in this function)"
+    )]
+    out = _try_gcc_fixit_repair(failures, src, [(unit, cand)], 0)
+    assert out is not None, "the compiler's own repair was refused"
+    text = out[0][1].resolved_text
+    assert "int f(void) { /* é */ return foo; }" in text
+    # a wider gap: three two-byte characters left of the hint
+    src3 = (
+        "int foo = 1;\n"
+        "int f(void) { /* ééé */ return fooo; }\n"
+    )
+    unit3 = _wf_unit("src/a.c", "c", src3, src3)
+    out3 = _try_gcc_fixit_repair(
+        [SimpleNamespace(message="src/a.c:2:34: error: 'fooo' undeclared")],
+        src3, [(unit3, _cand(unit3, src3))], 0)
+    assert out3 is not None
+    assert "int f(void) { /* ééé */ return foo; }" in out3[0][1].resolved_text
+
+
 def test_side_consensus_brace_arms_append_missing_and_remove_extra():
     """brace_delta is opens - closes: a candidate missing its closing '}' has
     delta +1 (> sides' 0) and must append '}'; one with an extra '}' has

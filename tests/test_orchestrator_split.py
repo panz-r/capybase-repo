@@ -242,7 +242,9 @@ SEAM_MODULE_SIDE_SITES = {
     "_era_vote_decisive": {"whole_file_sides"},
     "_error_class": {"diagnostic_text"},
     "_find_def_context": {"dup_definition_evidence"},
-    "_fixit_slice_bounds": {"deterministic_rungs"},
+    # its one bare caller is the character-bounds helper beside it (the
+    # fix-it applier calls that one; no test patches this name)
+    "_fixit_slice_bounds": {"diagnostic_text"},
     "_fragment_share": {"whole_file_outcomes", "whole_file_sides"},
     "_has_python_project": {"test_execution"},
     "_is_statement_line": {"deterministic_rungs"},
