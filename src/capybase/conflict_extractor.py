@@ -2499,7 +2499,14 @@ def _enclosing_symbol(worktree_text: str, block: MarkerBlock) -> str | None:
         if ind is not None and ind < body_indent:
             stripped = line.strip()
             if stripped.startswith(("def ", "class ", "async def ")):
-                return stripped.split("(", 1)[0].split(" ", 1)[-1]
+                # the BARE name — readers match it by equality against
+                # the structural units; a cut at the first space kept
+                # the keyword of an async header and the colon of a
+                # class header
+                head = stripped.split("(", 1)[0]
+                for kw in ("async def ", "def ", "class "):
+                    if head.startswith(kw):
+                        return head[len(kw):].rstrip(":").strip()
     return None
 
 

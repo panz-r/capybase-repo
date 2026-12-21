@@ -342,3 +342,34 @@ def _candidate(text):
         candidate_id="c", unit_id="u", model_name="m", prompt_version="v",
         resolved_text=text,
     )
+
+
+_CONFLICT = (
+    "<<<<<<< HEAD\n"
+    "        return 1\n"
+    "=======\n"
+    "        return 2\n"
+    ">>>>>>> commit\n"
+)
+
+
+def _enclosing(header: str) -> str | None:
+    from capybase.adapters.parsers import parse_marker_blocks
+    from capybase.conflict_extractor import _enclosing_symbol
+
+    text = header + _CONFLICT
+    (block,) = parse_marker_blocks(text)
+    return _enclosing_symbol(text, block)
+
+
+def test_the_indent_fallback_returns_the_bare_name():
+    """The fallback's answer is matched by name equality against the
+    structural units and printed in the prompts. It cut the header at
+    its first space and at its first parenthesis, which kept the keyword
+    of an async definition and the colon of a class header."""
+    assert _enclosing("    async def bar(x):\n") == "bar"
+    assert _enclosing("class Foo:\n") == "Foo"
+    # the shapes the old cut already read aright are unchanged
+    assert _enclosing("    def foo(a):\n") == "foo"
+    assert _enclosing("class Bar(Base):\n") == "Bar"
+    assert _enclosing("def baz():\n") == "baz"
