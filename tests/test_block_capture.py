@@ -486,6 +486,39 @@ def test_homing_evidence_finds_the_move():
     assert hev["stray_private"] == []
 
 
+def test_homing_evidence_line_numbers_are_the_file_s_own():
+    """The evidence reports each binding and each ``__all__`` listing with
+    a line number, and the decision prompt prints it beside the text. The
+    numbers were positions in the clean region — the file with every
+    marker block removed — so each marker block above a line moved the
+    number up by the block's length, and the prompt pointed the model at
+    the wrong line of a file it can see. A reported line must be the
+    file's own: the worktree line at that number is the one quoted."""
+    from capybase.adapters.parsers import parse_marker_blocks
+    from capybase.resolution_engine import homing_evidence
+
+    unit = _scikit_0002_unit()
+    # one more marker block ABOVE the import the evidence reports
+    settled = "<<<<<<< HEAD\na = 1\n=======\na = 2\n>>>>>>> topic\n"
+    worktree = settled + unit.original_worktree_text
+    keeper_span = parse_marker_blocks(worktree)[1].span
+    unit = unit.model_copy(update={"original_worktree_text": worktree,
+                                   "marker_span": keeper_span})
+    grid = worktree.split("\n")
+
+    hev = homing_evidence(unit)
+    assert hev["available"] and hev["decisive"]
+    (binding,) = hev["bindings"]["StepEncoder"]
+    assert grid[binding["line"] - 1] == "from ._steps import StepEncoder"
+    assert binding["line"] == 9
+    assert grid[hev["all_listed"]["StepEncoder"] - 1].startswith("__all__")
+    assert hev["all_listed"]["StepEncoder"] == 11
+    # with nothing above, the numbers are the same as the file's
+    plain = homing_evidence(_scikit_0002_unit())
+    assert plain["bindings"]["StepEncoder"][0]["line"] == 4
+    assert plain["all_listed"]["StepEncoder"] == 6
+
+
 def test_top_level_definition_names_walk_the_one_splitter_grid():
     """The definition scan feeds the homing evidence, which walks the
     split("\\n") grid (the one-splitter law): splitlines() also breaks at

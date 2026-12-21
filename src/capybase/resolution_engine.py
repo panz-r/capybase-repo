@@ -2758,15 +2758,20 @@ def homing_evidence(unit: ConflictUnit) -> dict:
     # boundary class (\x0c et al.) shifted every subsequent index and
     # the clean region RETAINED raw conflict markers on
     # exotic-separator corpora (the parsers.py grid law).
-    clean_lines = [l for i, l in enumerate(worktree.split("\n"))
-                   if i not in drop]
+    grid = worktree.split("\n")
+    clean_lines = [l for i, l in enumerate(grid) if i not in drop]
+    # the FILE's own line number of each clean line: the evidence reports
+    # line numbers beside quoted text and the decision prompt prints them,
+    # so a position in the cleaned list (every marker block removed) would
+    # point above the quoted line by the length of each block above it
+    file_line = [i + 1 for i in range(len(grid)) if i not in drop]
     bindings: dict[str, list[dict]] = {}
-    for idx, line in enumerate(clean_lines, 1):
+    for idx, line in enumerate(clean_lines):
         for bound in _import_bound_names(line, lang) or ():
             for d in defs:
                 if bound == d["name"]:
                     bindings.setdefault(d["name"], []).append(
-                        {"line": idx, "text": line.strip()[:160]})
+                        {"line": file_line[idx], "text": line.strip()[:160]})
     # __all__ (python): the module's public surface listing the name. The
     # list commonly spans lines, so collect from the assignment line until
     # the bracket closes (bounded — a missing close just stops the scan).
@@ -2784,7 +2789,7 @@ def homing_evidence(unit: ConflictUnit) -> dict:
             for d in defs:
                 if d["name"] not in all_listed and (
                         f"\"{d['name']}\"" in body or f"'{d['name']}'" in body):
-                    all_listed[d["name"]] = idx + 1
+                    all_listed[d["name"]] = file_line[idx]
             idx += 1
     stray_private: list[str] = []
     clean_text = "\n".join(clean_lines)
