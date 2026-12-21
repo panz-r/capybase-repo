@@ -164,3 +164,145 @@ class TestVendorRustDepsRestore:
         monkeypatch.setattr(subprocess, "run", exploding_vendor)
         assert _ler._vendor_rust_deps(repo, "sea-orm-history") is False
         assert (repo / "Cargo.toml").read_bytes() == original
+
+
+#: The graph the index resolved for a sea-orm tree on the day tokio 1.55.0
+#: was newest.
+_TODAYS_LOCK = """version = 4
+
+[[package]]
+name = "sea-orm"
+version = "0.17.0"
+
+[[package]]
+name = "tokio"
+version = "1.55.0"
+
+[[package]]
+name = "lock_api"
+version = "0.5.0"
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+"""
+
+#: The same graph under the held tokio.
+_HELD_LOCK = """version = 4
+
+[[package]]
+name = "sea-orm"
+version = "0.17.0"
+
+[[package]]
+name = "tokio"
+version = "1.54.2"
+"""
+
+
+class _Cargo:
+    """Answers the cargo calls the vendoring makes, from the tree's lock.
+
+    ``update`` is the one call whose success is in doubt: made with
+    ``refuse_update`` it answers the resolver's refusal and leaves the
+    lock as it was."""
+
+    def __init__(self, refuse_update=False):
+        self.calls = []          # every argv, in order
+        self.refuse_update = refuse_update
+
+    def __call__(self, argv, cwd=None, capture_output=None, text=None,
+                 timeout=None):
+        import subprocess
+        self.calls.append(list(argv))
+        repo = Path(cwd)
+        lock = repo / "Cargo.lock"
+        rc, err = 0, ""
+        if argv[1] == "generate-lockfile":
+            if not lock.exists():
+                lock.write_text(_TODAYS_LOCK)
+        elif argv[1] == "update":
+            if self.refuse_update:
+                rc, err = 101, "failed to select a version for `tokio`"
+            else:
+                lock.write_text(_HELD_LOCK)
+        elif argv[1] == "vendor":
+            (repo / "vendor").mkdir()
+        return subprocess.CompletedProcess(argv, rc, "", err)
+
+
+class TestRustDepPins:
+
+    def test_a_tree_without_a_lock_holds_the_pinned_crate_before_vendoring(
+            self, tmp_path, monkeypatch):
+        """Upstream sea-orm commits no Cargo.lock, so vendoring resolved
+        each tree from the index on the day of the run. The day tokio
+        1.55.0 was newest the graph took it; it requires parking_lot
+        0.13, whose generation (parking_lot_core 0.10.0, lock_api 0.5.0)
+        declares rustc 1.95, and on a host with rustc 1.92.0 the gate
+        refused every leg — the family read era-dead with its own code
+        untouched. The lock is resolved first, the pinned crate is
+        stepped down in it, and vendoring copies what the lock names."""
+        repo = tmp_path / "r"
+        repo.mkdir()
+        (repo / "Cargo.toml").write_text('[dependencies]\ntokio = "1"\n')
+        cargo = _Cargo()
+        import subprocess
+        monkeypatch.setattr(subprocess, "run", cargo)
+
+        assert _ler._vendor_rust_deps(repo, "sea-orm-history") is True
+
+        assert [c[1] for c in cargo.calls] == [
+            "generate-lockfile", "update", "vendor"]
+        assert cargo.calls[1] == [
+            "cargo", "update", "-p", "tokio@1.55.0", "--precise", "1.54.2"]
+        assert cargo.calls[2] == ["cargo", "vendor", "vendor"]
+        import tomllib
+        held = tomllib.loads((repo / "Cargo.lock").read_text())["package"]
+        assert [(p["name"], p["version"]) for p in held] == [
+            ("sea-orm", "0.17.0"), ("tokio", "1.54.2")]
+        assert (repo / "vendor").is_dir()
+        assert (repo / ".cargo" / "config.toml").is_file()
+
+    def test_an_eras_own_lock_is_neither_resolved_again_nor_raised(
+            self, tmp_path, monkeypatch):
+        """A tree that commits its lock keeps it: resolving again would
+        move every crate in it to the day's newest, and the pin is a
+        ceiling, not a floor — an era's older tokio stays."""
+        repo = tmp_path / "r"
+        repo.mkdir()
+        (repo / "Cargo.toml").write_text('[dependencies]\ntokio = "1"\n')
+        era_lock = _TODAYS_LOCK.replace(
+            'version = "1.55.0"', 'version = "1.21.0"')
+        (repo / "Cargo.lock").write_text(era_lock)
+        cargo = _Cargo()
+        import subprocess
+        monkeypatch.setattr(subprocess, "run", cargo)
+
+        assert _ler._vendor_rust_deps(repo, "sea-orm-history") is True
+
+        assert cargo.calls == [["cargo", "vendor", "vendor"]]
+        assert (repo / "Cargo.lock").read_text() == era_lock
+
+    def test_a_pin_the_resolver_refuses_leaves_the_days_resolution(
+            self, tmp_path, monkeypatch):
+        """The pin is a hold on one crate, not a requirement of the tree:
+        when nothing satisfies the graph under it, the vendoring goes on
+        with what the index resolved, and the gate says what it says."""
+        repo = tmp_path / "r"
+        repo.mkdir()
+        (repo / "Cargo.toml").write_text('[dependencies]\ntokio = "1"\n')
+        cargo = _Cargo(refuse_update=True)
+        import subprocess
+        monkeypatch.setattr(subprocess, "run", cargo)
+
+        assert _ler._vendor_rust_deps(repo, "sea-orm-history") is True
+
+        assert [c[1] for c in cargo.calls] == [
+            "generate-lockfile", "update", "vendor"]
+        assert (repo / "Cargo.lock").read_text() == _TODAYS_LOCK
+        assert (repo / "vendor").is_dir()

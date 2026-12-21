@@ -507,6 +507,22 @@ RUST_DEP_REWRITES: dict[str, list[tuple[str, str]]] = {
     ],
 }
 
+#: Crates the vendoring holds to one release, resolved only downward.
+#: Upstream sea-orm commits no Cargo.lock, so each of its trees resolves
+#: from the crates.io index on the day of the run, and every crate in the
+#: graph takes the newest release its requirement admits. tokio 1.55.0
+#: requires parking_lot 0.13, and that generation (parking_lot 0.13.0,
+#: parking_lot_core 0.10.0, lock_api 0.5.0) declares rustc 1.95: on a host
+#: whose rustc is older the gate refuses every leg with "is not supported
+#: by the following packages", and the family reads era-dead with its own
+#: code untouched. The resolver cannot pick around it — the requirement is
+#: tokio's own, and its rust-version-aware preference still locks the
+#: crate — so tokio is held to the newest release that still takes
+#: parking_lot 0.12 (1.54.2). A lock the tree itself commits is kept.
+RUST_DEP_PINS: dict[str, dict[str, str]] = {
+    "sea-orm-history": {"tokio": "1.54.2"},
+}
+
 
 def _merge_patch_entries(toml_text: str, patch_entries: list[str]) -> str:
     """Add patch entries to the manifest keeping ONE [patch.crates-io].
@@ -537,8 +553,63 @@ def _merge_patch_entries(toml_text: str, patch_entries: list[str]) -> str:
             + "".join(e + "\n" for e in patch_entries))
 
 
+def _release_tuple(version: str) -> tuple[int, int, int] | None:
+    """A plain release (`1`, `1.54`, `1.54.2`), or None for any other
+    version text: a pre-release, a branch head's version."""
+    m = re.fullmatch(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", version)
+    if not m:
+        return None
+    return tuple(int(g or 0) for g in m.groups())
+
+
+def _pin_rust_deps(repo: Path,
+                   pins: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """Hold the resolved versions of ``pins`` ({crate: release}), downward
+    only; returns the steps taken, {crate: (was, now)}.
+
+    A tree with no lockfile gets one from the resolver — what vendoring
+    would have resolved anyway, only now in hand to edit. A crate is
+    stepped down when its version in the lock is above its pin; a crate
+    at or below it is left alone. A step the resolver refuses (nothing
+    satisfies the graph under the pin) is skipped and the vendoring goes
+    on with the lock as it is. Best-effort: no step, no change.
+    """
+    if not pins:
+        return {}
+    import subprocess as _sp
+    import tomllib as _toml
+    lock = repo / "Cargo.lock"
+    if not lock.exists():
+        r = _sp.run(["cargo", "generate-lockfile"], cwd=str(repo),
+                    capture_output=True, text=True, timeout=600)
+        if r.returncode != 0 or not lock.exists():
+            return {}
+    try:
+        have: dict[str, set[str]] = {}
+        for pkg in _toml.loads(lock.read_text(encoding="utf-8"))["package"]:
+            have.setdefault(pkg["name"], set()).add(pkg["version"])
+    except Exception:  # noqa: BLE001 — the pin is best-effort
+        return {}
+    steps: dict[str, tuple[str, str]] = {}
+    for name, want in pins.items():
+        ceiling = _release_tuple(want)
+        if ceiling is None:
+            continue
+        for cur in sorted(have.get(name, ())):
+            was = _release_tuple(cur)
+            if was is None or was <= ceiling:
+                continue
+            r = _sp.run(
+                ["cargo", "update", "-p", f"{name}@{cur}", "--precise", want],
+                cwd=str(repo), capture_output=True, text=True, timeout=600)
+            if r.returncode == 0:
+                steps[name] = (cur, want)
+    return steps
+
+
 def _vendor_rust_deps(repo: Path, dataset: str) -> bool:
-    """Patch yanked/broken deps, cargo vendor, and wire the offline config.
+    """Patch yanked/broken deps, hold the pinned crates, cargo vendor, and
+    wire the offline config.
 
     Returns True when a vendor/ dir was created (the gate then builds
     offline via the source replacement). Best-effort: any failure leaves
@@ -548,6 +619,7 @@ def _vendor_rust_deps(repo: Path, dataset: str) -> bool:
     rewrites = RUST_DEP_REWRITES.get(dataset)
     if not patches and not rewrites:
         return False
+    pins = RUST_DEP_PINS.get(dataset) or {}
     ct = repo / "Cargo.toml"
     if not ct.exists() or (repo / "vendor").is_dir():
         return False
@@ -590,6 +662,9 @@ def _vendor_rust_deps(repo: Path, dataset: str) -> bool:
                 _merge_patch_entries(
                     ct.read_text(encoding="utf-8"), entries),
                 encoding="utf-8")
+        for _name, (_was, _now) in _pin_rust_deps(repo, pins).items():
+            print(f"  [vendor] {dataset}: {_name} {_was} held to {_now} "
+                  f"(RUST_DEP_PINS)", flush=True)
         v = _sp.run(
             ["cargo", "vendor", "vendor"],
             cwd=str(repo), capture_output=True, text=True, timeout=600)
