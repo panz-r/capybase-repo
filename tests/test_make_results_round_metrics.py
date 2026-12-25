@@ -214,3 +214,49 @@ def test_no_prior_means_no_delta_column(tmp_path):
     meta = _run_main(tmp_path, [
         {"id": "a", "language": "c", "verdict": "PASS"}])
     assert "Δ P+W |" not in meta["recount"]["readme_table"]
+
+
+# --- the fields a comparison with the next round needs ------------------
+
+def test_extra_fields_are_carried_into_the_rows(tmp_path):
+    recs = [
+        {"id": "a", "language": "c", "verdict": "PASS",
+         "resolved_sha256": "aa", "case_fingerprint": "f1"},
+        {"id": "b", "language": "c", "verdict": "TEST_FAILURE",
+         "resolved_sha256": "bb"},
+    ]
+    _run_main(tmp_path, recs, extra_args=[
+        "--extra-field", "resolved_sha256",
+        "--extra-field", "case_fingerprint",
+        "--extra-field", "resolved_sha256"])    # a repeat adds nothing
+    rows = [json.loads(line) for line in
+            (tmp_path / "out" / "t-c.jsonl").read_text().splitlines()]
+    by_id = {r["id"]: r for r in rows}
+    # the standard fields lead the row, the extras follow
+    assert list(by_id["a"])[:len(_mod._FIELDS)] == list(_mod._FIELDS)
+    assert by_id["a"]["resolved_sha256"] == "aa"
+    assert by_id["a"]["case_fingerprint"] == "f1"
+    # a row without the field carries null, never a dropped key
+    assert by_id["b"]["resolved_sha256"] == "bb"
+    assert by_id["b"]["case_fingerprint"] is None
+
+
+def test_recount_censuses_every_row_and_verdict(tmp_path):
+    """A round scored in its own verdict vocabulary still recounts from
+    its extract: every row is counted, skips included, and each verdict
+    is counted by its name — while the s22 denominators keep their law
+    (the infra row is a skip; the rest ride)."""
+    recs = [
+        {"id": "a", "language": "c", "verdict": "PASS"},
+        {"id": "b", "language": "c", "verdict": "BUILD_FAILURE"},
+        {"id": "c", "language": "c", "verdict": "TEST_FAILURE"},
+        {"id": "d", "language": "c", "verdict": "ERA_DEAD"},
+        {"id": "e", "language": "c", "verdict": "ESCALATE",
+         "terminal_reason": "INFRA_LOST"},
+    ]
+    r = _run_main(tmp_path, recs)["recount"]
+    assert r["rows"] == 5
+    assert r["verdicts"] == {
+        "PASS": 1, "BUILD_FAILURE": 1, "TEST_FAILURE": 1,
+        "ERA_DEAD": 1, "ESCALATE": 1}
+    assert r["total"] == 4 and r["pass"] == 1

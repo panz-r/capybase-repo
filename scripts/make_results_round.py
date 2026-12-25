@@ -12,7 +12,10 @@ Usage:
 
 The s22r2 rows carry: id, language, dataset, verdict, terminal_reason,
 matches_oracle, escalated, elapsed, repeat_verdicts, reason — plus the
-era/toolchain fields the flip audit reads (toolchain_dead).
+era/toolchain fields the flip audit reads (toolchain_dead). A round whose
+comparison with the next one needs more per-case fields carries them
+with ``--extra-field`` (the s30 extract carries the resolved file's
+content hash and the case fingerprint this way).
 """
 from __future__ import annotations
 
@@ -270,6 +273,12 @@ def main() -> None:
         help="The prior round's results JSON. Emits delta_pw_adj per "
              "language + total: difference of UNROUNDED P+W adj values, "
              "rounded once (the round-table Δ convention).")
+    ap.add_argument(
+        "--extra-field", action="append", default=None, metavar="NAME",
+        dest="extra_fields",
+        help="A per-case field of the results rows to carry into each "
+             "extract row besides the standard ones (repeatable); a row "
+             "without the field carries null.")
     args = ap.parse_args()
 
     records = json.loads(Path(args.results).read_text())
@@ -300,10 +309,14 @@ def main() -> None:
     for rec in records:
         rec["mechanism"] = _row_mechanism(rec, flights_root)
 
+    extra_fields = list(dict.fromkeys(args.extra_fields or []))
+
     by_lang: dict[str, list] = {}
     for rec in records:
         row = {k: rec.get(k) for k in _FIELDS}
         row["mechanism"] = rec.get("mechanism")
+        for name in extra_fields:
+            row[name] = rec.get(name)
         by_lang.setdefault(rec.get("language") or "?", []).append(row)
 
     for lang, rows in sorted(by_lang.items()):
@@ -521,10 +534,26 @@ def main() -> None:
         for m, n in sorted(part.items(), key=lambda kv: -kv[1])
     ]
 
+    # The census of the results file as it is: every row, skips included,
+    # and every verdict counted by its own name. The denominators above
+    # read the s22 vocabulary (PASS, WORKING, era-dead as a flag); a round
+    # that scores other verdicts (s30: BUILD_FAILURE, TEST_FAILURE,
+    # ERA_DEAD) still recounts from its extract through these two.
+    verdict_census: dict[str, int] = {}
+    for rec in records:
+        v = rec.get("verdict") or ""
+        verdict_census[v] = verdict_census.get(v, 0) + 1
+    verdicts = {
+        v: n for v, n in sorted(verdict_census.items(),
+                                key=lambda kv: (-kv[1], kv[0]))
+    }
+
     meta = {
         "round": args.round,
         "source": args.results,
         "recount": {
+            "rows": len(records),
+            "verdicts": verdicts,
             "total": total,
             "pass": passes,
             "working": working,
