@@ -1112,7 +1112,7 @@ in a fresh worktree with an empty experience store.
 
 | Property | Value |
 |---|---|
-| Evaluation commit | `46769be9f` |
+| Evaluation commit | `7bd59d358` |
 | Run | 2026-12-21 to 2026-12-24 |
 | Admitted cases accounted for | 431 of 431 |
 | Corpus manifest | `v2@9b565e8d68c6` |
