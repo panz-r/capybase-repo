@@ -64,10 +64,13 @@ to push.
 
 ### Commit messages
 
-Format is enforced by `hooks/commit-msg`: `<type>: ` from the closed set,
-subject ≤72 characters, no trailing period, body required for
-fix/feat/refactor/perf. The hook checks format only; the content rules
-below are yours to keep.
+Format, scopes, identity and size targets follow `commitmsgstyle.md`.
+`hooks/commit-msg` enforces the mechanical parts — a scope in every
+subject, and for a fix, feat, refactor or perf both the change bullets
+and a file section — and checks format only. The content rules below are
+yours to keep.
+
+The content rules, which the hook cannot check:
 
 - **Describe the actual problem a commit fixes.** Say what was wrong in
   the code's own terms; never cite a label a public-repo reader cannot
@@ -75,8 +78,7 @@ below are yours to keep.
   ids — any local-ledger label, whatever its lettering). Tracked files,
   commits and corpus case ids resolve; when in doubt, name the
   mechanism, file, or behavior.
-- Say what changed, why, and what was checked. State the verification as
-  it was: passed, failed, not run, or not applicable.
+- Say what changed and why.
 - One causally coherent change per commit. Bundling unrelated edits
   because one session produced them is not a unit.
 - Describe only what the commit contains. Never present planned or
@@ -105,9 +107,7 @@ activity that prompted it:
 - `review` — reserved: adds or revises review artifacts. A code change
   prompted by review is `fix`/`feat`.
 
-Avoid mega-subjects (the subject is a summary; the body is the
-narrative), bullet-only bodies with no mechanism story, and subjects that
-name files instead of reasons.
+Avoid mega-subjects and subjects that name files instead of reasons.
 
 ## Scratch hygiene (/tmp is RAM — do not use it)
 

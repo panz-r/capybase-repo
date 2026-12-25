@@ -5,8 +5,8 @@
 #
 # Failure behavior when no interpreter exists: fail OPEN (warn, exit 0).
 # This hook is a local formatting guardrail — passing it certifies
-# formatting only, not message accuracy, coherence, or verification
-# claims (the commit-message law in AGENTS.md).
+# formatting only, not message accuracy, the choice of scope, or the
+# mood of the subject (the commit-message law in AGENTS.md).
 msg="$1"
 dir=${0%/*}
 
