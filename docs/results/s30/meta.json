@@ -1,0 +1,730 @@
+{
+  "round": "s30",
+  "source": "/var/tmp/capybase-trials/harvest-s30-final-20261221-1929/results.json",
+  "recount": {
+    "rows": 431,
+    "verdicts": {
+      "PASS": 379,
+      "TEST_FAILURE": 27,
+      "BUILD_FAILURE": 17,
+      "ESCALATE": 5,
+      "ERA_DEAD": 3
+    },
+    "total": 428,
+    "pass": 379,
+    "working": 0,
+    "era_dead": 0,
+    "gate_dead": 0,
+    "accepted": 426,
+    "pass_pct": 88.6,
+    "adj_pct": 88.6,
+    "pw_adj_pct": 88.6,
+    "by_language": {
+      "c": {
+        "cases": 319,
+        "pass": 281,
+        "working": 0,
+        "era_dead": 0,
+        "llm": 212,
+        "pass_pct": 88.1,
+        "adj_pct": 88.1,
+        "pw_adj_pct": 88.1
+      },
+      "cpp": {
+        "cases": 52,
+        "pass": 48,
+        "working": 0,
+        "era_dead": 0,
+        "llm": 32,
+        "pass_pct": 92.3,
+        "adj_pct": 92.3,
+        "pw_adj_pct": 92.3
+      },
+      "python": {
+        "cases": 2,
+        "pass": 2,
+        "working": 0,
+        "era_dead": 0,
+        "llm": 0,
+        "pass_pct": 100.0,
+        "adj_pct": 100.0,
+        "pw_adj_pct": 100.0
+      },
+      "rust": {
+        "cases": 55,
+        "pass": 48,
+        "working": 0,
+        "era_dead": 0,
+        "llm": 44,
+        "pass_pct": 87.3,
+        "adj_pct": 87.3,
+        "pw_adj_pct": 87.3
+      }
+    },
+    "mechanism_histogram": [
+      {
+        "mechanism": "deterministic_structural",
+        "cases": 132,
+        "pass": 116,
+        "working": 0,
+        "pw_pct": 87.9
+      },
+      {
+        "mechanism": "deterministic_source_current_only",
+        "cases": 62,
+        "pass": 49,
+        "working": 0,
+        "pw_pct": 79.0
+      },
+      {
+        "mechanism": "(unclassified)",
+        "cases": 43,
+        "pass": 43,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "plain_llm",
+        "cases": 30,
+        "pass": 24,
+        "working": 0,
+        "pw_pct": 80.0
+      },
+      {
+        "mechanism": "deterministic_source_current_only_stage",
+        "cases": 28,
+        "pass": 25,
+        "working": 0,
+        "pw_pct": 89.3
+      },
+      {
+        "mechanism": "combination_search",
+        "cases": 21,
+        "pass": 19,
+        "working": 0,
+        "pw_pct": 90.5
+      },
+      {
+        "mechanism": "deterministic_source_replayed_only",
+        "cases": 19,
+        "pass": 18,
+        "working": 0,
+        "pw_pct": 94.7
+      },
+      {
+        "mechanism": "deterministic_coherence_repair",
+        "cases": 15,
+        "pass": 12,
+        "working": 0,
+        "pw_pct": 80.0
+      },
+      {
+        "mechanism": "deterministic_empty_side",
+        "cases": 14,
+        "pass": 14,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "model_merge_adjudicated",
+        "cases": 11,
+        "pass": 10,
+        "working": 0,
+        "pw_pct": 90.9
+      },
+      {
+        "mechanism": "deterministic_generated_file_side",
+        "cases": 10,
+        "pass": 10,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "plain_llm+intent_coverage",
+        "cases": 8,
+        "pass": 8,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "deterministic_import_dedup",
+        "cases": 7,
+        "pass": 6,
+        "working": 0,
+        "pw_pct": 85.7
+      },
+      {
+        "mechanism": "deterministic_source_current_only+deletion_union",
+        "cases": 6,
+        "pass": 6,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "deterministic_source_replayed_only_stage",
+        "cases": 4,
+        "pass": 4,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "deterministic_framed_union",
+        "cases": 3,
+        "pass": 3,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "deterministic_side_consistency_repair",
+        "cases": 2,
+        "pass": 2,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "plain_llm+shattered_splice",
+        "cases": 2,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 50.0
+      },
+      {
+        "mechanism": "deterministic_side_flip_adjudicated",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "deterministic_gate_pass_cache",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "model_composition_reopen",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "llm_whole_file_region",
+        "cases": 1,
+        "pass": 0,
+        "working": 0,
+        "pw_pct": 0.0
+      },
+      {
+        "mechanism": "deterministic_wholesale_floor_current",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "deterministic_cc_repair",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "block_capture",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "deterministic_source_replayed_only+deletion_union",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "model_side_take_reopen",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "deterministic_source_rep_cur",
+        "cases": 1,
+        "pass": 1,
+        "working": 0,
+        "pw_pct": 100.0
+      },
+      {
+        "mechanism": "(unresolved)",
+        "cases": 1,
+        "pass": 0,
+        "working": 0,
+        "pw_pct": 0.0
+      }
+    ],
+    "mechanism_participation": [
+      {
+        "mechanism": "deterministic_structural",
+        "cases": 159,
+        "pct_of_corpus": 37.1
+      },
+      {
+        "mechanism": "deterministic_source_current_only",
+        "cases": 87,
+        "pct_of_corpus": 20.3
+      },
+      {
+        "mechanism": "plain_llm",
+        "cases": 58,
+        "pct_of_corpus": 13.6
+      },
+      {
+        "mechanism": "deterministic_source_current_only_stage",
+        "cases": 28,
+        "pct_of_corpus": 6.5
+      },
+      {
+        "mechanism": "combination_search",
+        "cases": 28,
+        "pct_of_corpus": 6.5
+      },
+      {
+        "mechanism": "deterministic_source_replayed_only",
+        "cases": 27,
+        "pct_of_corpus": 6.3
+      },
+      {
+        "mechanism": "deterministic_empty_side",
+        "cases": 20,
+        "pct_of_corpus": 4.7
+      },
+      {
+        "mechanism": "intent_coverage",
+        "cases": 15,
+        "pct_of_corpus": 3.5
+      },
+      {
+        "mechanism": "deterministic_coherence_repair",
+        "cases": 15,
+        "pct_of_corpus": 3.5
+      },
+      {
+        "mechanism": "model_merge_adjudicated",
+        "cases": 11,
+        "pct_of_corpus": 2.6
+      },
+      {
+        "mechanism": "deterministic_generated_file_side",
+        "cases": 10,
+        "pct_of_corpus": 2.3
+      },
+      {
+        "mechanism": "deterministic_import_dedup",
+        "cases": 7,
+        "pct_of_corpus": 1.6
+      },
+      {
+        "mechanism": "deletion_union",
+        "cases": 7,
+        "pct_of_corpus": 1.6
+      },
+      {
+        "mechanism": "deterministic_source_replayed_only_stage",
+        "cases": 4,
+        "pct_of_corpus": 0.9
+      },
+      {
+        "mechanism": "deterministic_framed_union",
+        "cases": 4,
+        "pct_of_corpus": 0.9
+      },
+      {
+        "mechanism": "shattered_splice",
+        "cases": 3,
+        "pct_of_corpus": 0.7
+      },
+      {
+        "mechanism": "deterministic_side_consistency_repair",
+        "cases": 2,
+        "pct_of_corpus": 0.5
+      },
+      {
+        "mechanism": "block_capture",
+        "cases": 2,
+        "pct_of_corpus": 0.5
+      },
+      {
+        "mechanism": "model_side_take_reopen",
+        "cases": 2,
+        "pct_of_corpus": 0.5
+      },
+      {
+        "mechanism": "deterministic_side_flip_adjudicated",
+        "cases": 1,
+        "pct_of_corpus": 0.2
+      },
+      {
+        "mechanism": "deterministic_gate_pass_cache",
+        "cases": 1,
+        "pct_of_corpus": 0.2
+      },
+      {
+        "mechanism": "model_composition_reopen",
+        "cases": 1,
+        "pct_of_corpus": 0.2
+      },
+      {
+        "mechanism": "llm_whole_file_region",
+        "cases": 1,
+        "pct_of_corpus": 0.2
+      },
+      {
+        "mechanism": "deterministic_wholesale_floor_current",
+        "cases": 1,
+        "pct_of_corpus": 0.2
+      },
+      {
+        "mechanism": "deterministic_cc_repair",
+        "cases": 1,
+        "pct_of_corpus": 0.2
+      },
+      {
+        "mechanism": "import_union",
+        "cases": 1,
+        "pct_of_corpus": 0.2
+      },
+      {
+        "mechanism": "deterministic_source_rep_cur",
+        "cases": 1,
+        "pct_of_corpus": 0.2
+      }
+    ],
+    "readme_table": "| lang | cases | PASS | WORKING | era-dead | llm | PASS % | adj % | P+W adj % |\n|------|-------|------|---------|----------|-----|--------|-----------|-----------|\n| python | 2 | 2 | 0 | 0 | 0 | 100.0% | 100.0% | 100.0% |\n| c | 319 | 281 | 0 | 0 | 212 | 88.1% | 88.1% | 88.1% |\n| cpp | 52 | 48 | 0 | 0 | 32 | 92.3% | 92.3% | 92.3% |\n| rust | 55 | 48 | 0 | 0 | 44 | 87.3% | 87.3% | 87.3% |\n| **total** | **428** | **379** | **0** | **0** | **288** | **88.6%** | **88.6%** | **88.6%** |"
+  },
+  "description": "Sprint-30 evaluation: per-case verdict extracts of the run on commit 46769be9f (2026-12-21 to 2026-12-24), 431 admitted cases of the corpus at manifest v2@9b565e8d68c6, graded by the rule resolved+built+registered-suite-passed/2026-11-25. Base fields as in the s22r2 extracts; the rows also carry the fields a comparison with the next round needs (see \"schema\"). The recorded result is PASS over all admitted cases; see outcome_summary.",
+  "mechanism_commit": "46769be9f (dev; the evaluation commit — the launch and every resume ran on it)",
+  "state": "Generative model Gemma 4 E4B QAT Q4_K_XL through a local provider configuration with its calibration profile; a second endpoint (SystemOne) serving typed decisions from a separate decision model, d3-flash 9B Q4_K_M. Sampling: temperature 0.2, one sample, self-consistency off. Verifier-model critic on for conflicts up to 120 lines (33 sessions), off above (401). Semantic assurance on as a non-enforcing check; counterfactual shadow off; blame screen and its adjudication on; the learned routing policy loaded in shadow only; experience retrieval disabled (the evaluation anchors an empty store). Registered suite gate: the family's build then its suite, once per content. The run was held under a 7 GB memory ceiling with swapping disabled; three Redis cases were lost to it (INFRA_LOST).",
+  "command_template": "python scripts/make_results_round.py --results <trial>/results.json --out docs/results/s30 --round s30 --flights <trial>/flights --extra-field resolved_sha256 --extra-field case_fingerprint --extra-field acceptance_tier --extra-field acceptance_decision --extra-field model_resolution_involved --extra-field model_comment_involved --extra-field baseline_build --extra-field baseline_tests --extra-field verdict_law --extra-field corpus_manifest   (then complete meta.json as here)",
+  "ran": "2026-12-21 19:29:33 -> 2026-12-24 13:12:41; 15 resumes, all on the evaluation commit",
+  "verification": "Every figure in outcome_summary and comparison_with_s29 recomputes from these files (the s29 figures from the s29 trial record, which is not in this repository); the README's s30 tables, rates and counts were checked against them. Case identity: every row carries its case fingerprint and the corpus manifest stamp.",
+  "schema": {
+    "base_fields": [
+      "id",
+      "language",
+      "dataset",
+      "verdict",
+      "terminal_reason",
+      "matches_oracle",
+      "escalated",
+      "elapsed",
+      "repeat_verdicts",
+      "reason",
+      "toolchain_dead",
+      "resolution_bucket",
+      "provenance_mix",
+      "model_involved",
+      "mechanism"
+    ],
+    "extra_fields": {
+      "resolved_sha256": "SHA-256 of the resolved conflict file as the session left it (one file, not the tree); absent on rows that shipped nothing",
+      "case_fingerprint": "the corpus manifest's content fingerprint of the case",
+      "acceptance_tier": "the session's acceptance grade: A (AUTO_APPLY), B (PROPOSE_FOR_REVIEW), C (STOP); absent where none was recorded",
+      "acceptance_decision": "the grade's decision name",
+      "model_resolution_involved": "a generative request was made for the conflict resolution",
+      "model_comment_involved": "a generative request was made for comment reconciliation",
+      "baseline_build": "the human-resolution baseline built in this run",
+      "baseline_tests": "the human-resolution baseline passed its suite in this run",
+      "verdict_law": "the verdict rule the row was graded under",
+      "corpus_manifest": "the corpus manifest stamp"
+    },
+    "notes": [
+      "Verdict vocabulary of this round: PASS, BUILD_FAILURE, TEST_FAILURE, ESCALATE, ERA_DEAD. toolchain_dead is false on every row: the ERA_DEAD verdict replaces the earlier flag.",
+      "recount.rows and recount.verdicts count every row, the three INFRA_LOST rows included. The s22 denominators (recount.total, pass_pct, adj_pct, pw_adj_pct) treat INFRA_LOST as a skip: 379/428 = 88.6%. The recorded result is 379/431.",
+      "model_involved counts generative requests only; questions to the decision endpoint are a separate channel."
+    ]
+  },
+  "outcome_summary": {
+    "recorded_result": "379 PASS / 431 admitted = 87.94%",
+    "verdicts": {
+      "PASS": 379,
+      "TEST_FAILURE": 27,
+      "BUILD_FAILURE": 17,
+      "ESCALATE": 5,
+      "ERA_DEAD": 3
+    },
+    "retained_rows_without_era_dead": 428,
+    "pass_rate_without_era_dead": "379/428 = 88.55%",
+    "evaluated_rows_without_era_dead_and_lost_evaluations": 425,
+    "pass_rate_without_era_dead_and_lost_evaluations": "379/425 = 89.18%",
+    "mean_token_similarity_retained": 0.9894,
+    "rows_with_content_hash": 428,
+    "rows_equal_to_human_resolution_byte_for_byte": {
+      "PASS": 156,
+      "TEST_FAILURE": 2
+    },
+    "pass_rows_by_acceptance_tier": {
+      "B": 189,
+      "C": 88,
+      "A": 57,
+      "none": 45
+    },
+    "retained_rows_generative_model_free": 140,
+    "retained_rows_with_generative_request": 285,
+    "retained_rows_generative_request_for_resolution": 281,
+    "retained_rows_generative_request_for_comments": 25,
+    "by_family": {
+      "axum-history": {
+        "cases": 11,
+        "PASS": 11,
+        "BUILD_FAILURE": 0,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "clap-history": {
+        "cases": 6,
+        "PASS": 6,
+        "BUILD_FAILURE": 0,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "duckdb-history": {
+        "cases": 2,
+        "PASS": 2,
+        "BUILD_FAILURE": 0,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "flask-history": {
+        "cases": 2,
+        "PASS": 2,
+        "BUILD_FAILURE": 0,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "fmt-history": {
+        "cases": 5,
+        "PASS": 5,
+        "BUILD_FAILURE": 0,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "jsonc-history": {
+        "cases": 14,
+        "PASS": 14,
+        "BUILD_FAILURE": 0,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "libgit2-history": {
+        "cases": 4,
+        "PASS": 3,
+        "BUILD_FAILURE": 1,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "libuv-history": {
+        "cases": 49,
+        "PASS": 47,
+        "BUILD_FAILURE": 1,
+        "TEST_FAILURE": 1,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "nlohmann-json-history": {
+        "cases": 45,
+        "PASS": 41,
+        "BUILD_FAILURE": 0,
+        "TEST_FAILURE": 3,
+        "ESCALATE": 1,
+        "ERA_DEAD": 0
+      },
+      "php-history": {
+        "cases": 162,
+        "PASS": 145,
+        "BUILD_FAILURE": 7,
+        "TEST_FAILURE": 10,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "redis-history": {
+        "cases": 23,
+        "PASS": 14,
+        "BUILD_FAILURE": 2,
+        "TEST_FAILURE": 2,
+        "ESCALATE": 3,
+        "ERA_DEAD": 2
+      },
+      "sea-orm-history": {
+        "cases": 15,
+        "PASS": 11,
+        "BUILD_FAILURE": 3,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 1,
+        "ERA_DEAD": 0
+      },
+      "serde-history": {
+        "cases": 19,
+        "PASS": 16,
+        "BUILD_FAILURE": 1,
+        "TEST_FAILURE": 2,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      },
+      "sqlite-history": {
+        "cases": 70,
+        "PASS": 58,
+        "BUILD_FAILURE": 2,
+        "TEST_FAILURE": 9,
+        "ESCALATE": 0,
+        "ERA_DEAD": 1
+      },
+      "tokio-history": {
+        "cases": 4,
+        "PASS": 4,
+        "BUILD_FAILURE": 0,
+        "TEST_FAILURE": 0,
+        "ESCALATE": 0,
+        "ERA_DEAD": 0
+      }
+    },
+    "by_language": {
+      "c": {
+        "rows": 322,
+        "pass": 281
+      },
+      "cpp": {
+        "rows": 52,
+        "pass": 48
+      },
+      "python": {
+        "rows": 2,
+        "pass": 2
+      },
+      "rust": {
+        "rows": 55,
+        "pass": 48
+      }
+    }
+  },
+  "comparison_with_s29": {
+    "source": "/var/tmp/capybase-harvest-m10/results.json",
+    "note": "The s29 record is not in this repository; these figures were computed from it and the s30 extract.",
+    "paired_cases": 322,
+    "s29_pass": 299,
+    "s30_pass": 290,
+    "transitions": {
+      "PASS -> PASS": 270,
+      "Non-PASS -> PASS": 20,
+      "PASS -> Non-PASS": 29,
+      "Non-PASS -> Non-PASS": 3
+    },
+    "mean_token_similarity_s29": 0.9837,
+    "mean_token_similarity_s30": 0.9899,
+    "paired_rows_with_content_hash_in_both": 319,
+    "paired_rows_with_byte_identical_conflict_file": 141,
+    "by_family": {
+      "axum-history": {
+        "paired": 11,
+        "s29_pass": 10,
+        "s30_pass": 11,
+        "lost": 0,
+        "gained": 1
+      },
+      "clap-history": {
+        "paired": 2,
+        "s29_pass": 2,
+        "s30_pass": 2,
+        "lost": 0,
+        "gained": 0
+      },
+      "duckdb-history": {
+        "paired": 2,
+        "s29_pass": 2,
+        "s30_pass": 2,
+        "lost": 0,
+        "gained": 0
+      },
+      "fmt-history": {
+        "paired": 3,
+        "s29_pass": 2,
+        "s30_pass": 3,
+        "lost": 0,
+        "gained": 1
+      },
+      "jsonc-history": {
+        "paired": 13,
+        "s29_pass": 11,
+        "s30_pass": 13,
+        "lost": 0,
+        "gained": 2
+      },
+      "libuv-history": {
+        "paired": 46,
+        "s29_pass": 42,
+        "s30_pass": 44,
+        "lost": 2,
+        "gained": 4
+      },
+      "nlohmann-json-history": {
+        "paired": 35,
+        "s29_pass": 34,
+        "s30_pass": 33,
+        "lost": 2,
+        "gained": 1
+      },
+      "php-history": {
+        "paired": 107,
+        "s29_pass": 100,
+        "s30_pass": 99,
+        "lost": 7,
+        "gained": 6
+      },
+      "redis-history": {
+        "paired": 19,
+        "s29_pass": 17,
+        "s30_pass": 13,
+        "lost": 5,
+        "gained": 1
+      },
+      "sea-orm-history": {
+        "paired": 15,
+        "s29_pass": 12,
+        "s30_pass": 11,
+        "lost": 3,
+        "gained": 2
+      },
+      "sqlite-history": {
+        "paired": 65,
+        "s29_pass": 63,
+        "s30_pass": 55,
+        "lost": 10,
+        "gained": 2
+      },
+      "tokio-history": {
+        "paired": 4,
+        "s29_pass": 4,
+        "s30_pass": 4,
+        "lost": 0,
+        "gained": 0
+      }
+    },
+    "retained_rows_not_in_s29": 106,
+    "verdicts_of_rows_not_in_s29": {
+      "PASS": 89,
+      "BUILD_FAILURE": 8,
+      "TEST_FAILURE": 7,
+      "ESCALATE": 2
+    }
+  }
+}
